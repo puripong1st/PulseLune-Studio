@@ -393,11 +393,13 @@ dependencies = [
 
 [[package]]
 name = "pulselink-obs"
-version = "1.0.0-rc.3"
+version = "2.0.0-alpha.1"
 dependencies = [
+ "pulselink-dsp",
  "pulselink-proto",
  "serde",
  "serde_json",
+ "windows",
  "windows-sys",
  "zune-jpeg",
 ]
@@ -408,7 +410,7 @@ version = "2.1.3"
 
 [[package]]
 name = "pulselink-studio"
-version = "1.0.0-rc.3"
+version = "2.0.0-alpha.1"
 dependencies = [
  "jpeg-encoder",
  "pulselink-dsp",

@@ -53,6 +53,58 @@ pub struct ReplaySaveResult {
     pub chunks_saved: usize,
 }
 
+/// Phase 2.3: Vertical 9:16 Replay Clip metadata (TikTok / YouTube Shorts / Reels).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerticalClipMeta {
+    pub id: String,
+    pub title: String,
+    pub source_path: String,
+    pub duration_secs: u32,
+    /// Horizontal center offset in [0.0, 1.0] (0.5 = center crop).
+    pub crop_center_x: f32,
+    pub privacy_clean: bool,
+    pub created_unix_ms: u64,
+}
+
+impl VerticalClipMeta {
+    /// Computes `(crop_x, crop_y, crop_w, crop_h)` for a 9:16 vertical export from `src_w x src_h`.
+    pub fn compute_9x16_crop(&self, src_w: u32, src_h: u32) -> (u32, u32, u32, u32) {
+        let crop_w = ((src_h.saturating_mul(9)) / 16).min(src_w).max(2) & !1;
+        let max_x = src_w.saturating_sub(crop_w);
+        let center = (self.crop_center_x.clamp(0.0, 1.0) * src_w as f32) as i64;
+        let crop_x = (center - (crop_w as i64 / 2)).clamp(0, max_x as i64) as u32 & !1;
+        (crop_x, 0, crop_w, src_h & !1)
+    }
+}
+
+/// Bounded in-memory Replay Clip Wall metadata store (Streaming PC only, zero Gaming PC cost).
+pub struct ClipWall {
+    clips: VecDeque<VerticalClipMeta>,
+    max_items: usize,
+}
+
+impl Default for ClipWall {
+    fn default() -> Self {
+        Self { clips: VecDeque::new(), max_items: 50 }
+    }
+}
+
+impl ClipWall {
+    pub fn push(&mut self, meta: VerticalClipMeta) {
+        if !meta.privacy_clean {
+            return; // Never expose privacy-tainted clips on Clip Wall.
+        }
+        if self.clips.len() >= self.max_items {
+            self.clips.pop_front();
+        }
+        self.clips.push_back(meta);
+    }
+
+    pub fn list(&self) -> Vec<VerticalClipMeta> {
+        self.clips.iter().cloned().collect()
+    }
+}
+
 /// Zero-disk-I/O bounded RAM ring buffer. Writes to disk only on explicit `save_to_file`.
 pub struct ReplayBuffer {
     cfg: ReplayConfig,
@@ -323,6 +375,28 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertical_clip_wall_computes_9x16_and_blocks_private_clips() {
+        let mut wall = ClipWall::default();
+        let priv_clip = VerticalClipMeta {
+            id: "c1".into(), title: "Private".into(), source_path: "a.mkv".into(),
+            duration_secs: 30, crop_center_x: 0.5, privacy_clean: false, created_unix_ms: 1,
+        };
+        wall.push(priv_clip);
+        assert!(wall.list().is_empty());
+
+        let clean = VerticalClipMeta {
+            id: "c2".into(), title: "Clutch!".into(), source_path: "b.mkv".into(),
+            duration_secs: 30, crop_center_x: 0.5, privacy_clean: true, created_unix_ms: 2,
+        };
+        let (x, y, w, h) = clean.compute_9x16_crop(1920, 1080);
+        assert_eq!((y, h), (0, 1080));
+        assert!(w >= 606 && w <= 608);
+        assert!(x + w <= 1920);
+        wall.push(clean);
+        assert_eq!(wall.list().len(), 1);
+    }
 
     #[test]
     fn replay_buffer_respects_ram_duration_privacy_and_disk_guards() {

@@ -1,6 +1,36 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`1.0.0-rc.3`** (เฟส A · Release Candidate)
+## สถานะล่าสุด · 2026-12-24 · **`2.0.0-alpha.1`** (v2 เฟส 2.1 + 2.2 + 2.3 + ตัวติดตั้งสองภาษาใหม่)
+
+ทำครบทั้ง 3 เฟสย่อยของ v2 ตามผล `/grill-me` แล้ว พร้อมตัวติดตั้งสองภาษาใหม่ (`Thai.isl` + `Default.isl` + แบนเนอร์ Obsidian Dark + กฎ Firewall เฉพาะ Private/LAN + หน้าอธิบายบทบาทและขั้นต่อไป):
+- [2.1 Zero-Copy D3D11 + HW H.264/HEVC + Installer](docs/phases/2.1-zero-copy-h264-hevc.md)
+- [2.2 Stream Hub + Auto-Pilot + Self-Heal](docs/phases/2.2-stream-hub-autopilot-selfheal.md)
+- [2.3 Offloaded VoiceFX + Zero-Lag Privacy Shield + 9:16 Replay](docs/phases/2.3-voicefx-privacy-replay.md)
+
+### หลักฐานที่ผ่านจริงบน `2.0.0-alpha.1`
+- **Intel QSV H.264 (D3D11 + `IMFDXGIDeviceManager`):** **`openable=true`, `0.6 ms` (unit) / `0.9 ms` (release HTTP probe), `218 bytes` Annex-B NAL, `err=None`**
+- `cargo test --workspace --offline`: **80/80 ผ่าน** (5 DSP + 22 OBS + 5 proto + 48 Sender)
+- `libobs 33.0.3`: โหลด `v2.0.0-alpha.1` ครบ 4 รายการ + Tools panel (อัปเดต `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` ตรง hash)
+- Live E2E (พอร์ตแยก `48380`): **ผ่านทุกกรณี** + LAN security block `/api/obs/status=403` + `/deck` `/glass.css` `/icon.png=200`
+- `/api/screen/preview`: คืน `200 image/jpeg` (9,747 B) เมื่ออยู่นอก Panic และปฏิเสธ `500` ถูกต้องระหว่าง Panic
+- Pure idle 15s (i5-12500H / 16 logical / Win11 26200): CPU **0.0455%**, peak WS **22.65 MiB**, peak private **5.07 MiB** (หลังเปิด DXGI/D3D11 preview: peak WS **52.48 MiB**)
+- SHA-256:
+  - `PulseLune-Studio-2.0.0-alpha.1-Setup.exe`: `a46540dcc2b6a6655c7efddaf3ff67aa73dc2d724ca602c1aebe28332320c9f4`
+  - `PulseLune-Studio-2.0.0-alpha.1-source.zip`: `4d75177ef702f0efb9cf85e2ba4dbab05a9ffc38234f917ec4a008e2cade7fe5`
+  - `PulseLune-Sender.exe`: `daa6a976e973c01a96ea26b20734e93b66b3a9d4b884c0d4915c9ee59b9a40ea`
+  - `pulselune-obs.dll`: `fb2b6b847d8728401c7dcf971f2d43c9027c260b78419f8ae908929a9e1ea895`
+
+### บั๊กที่พบและรายงานตรงไปตรงมา
+1. **แก้แล้ว:** `resolve_obs_bridge_target` deadlock (`1.0.0-rc.3`)
+2. **แก้แล้ว:** `voice_fx.rs` wrong type `MicProcessor` → `MicDspProcessor` + `CueKind::PttDown | PttUp`
+3. **แก้แล้ว:** Media Foundation H.264 MFT ไม่ปล่อย NAL จนกว่าจะผูก `D3D11CreateDevice` + `ID3D11Multithread` + `IMFDXGIDeviceManager`
+4. **Warning ในตัวติดตั้ง:** `UsedUserAreasWarning` (`PrivilegesRequired=admin` + optional `HKCU\...\Run` autostart)
+5. **ควรปรับต่อ (`2.0.0-alpha.2`):** throttle `PrivacyShield`'s `enumerate_windows()` (เช่น 250ms cache / WinEventHook) + ส่ง `ForceKeyFrame` เป็นระยะให้ decoder ที่ต่อเข้ากลางสตรีม + ต่อ `autopilot`/`self_heal`/`voice_fx`/`ClipWall` เข้าหน้า OBS Custom Dock GUI และ live PCM path
+6. **สถานะเครื่องนี้:** ยังมี `C:\Program Files\PulseLune Studio\PulseLune-Sender.exe` รุ่นเก่า (`1.0.0-rc.1`, PID 7148) ทำงานบนพอร์ต `48280` — รัน `PulseLune-Studio-2.0.0-alpha.1-Setup.exe` (UAC) เพื่ออัปเกรดและลบปลั๊กอิน `bin\64bit\` แบบ Legacy
+
+---
+
+## ประวัติเดิม · **`1.0.0-rc.3`** (เฟส A · Release Candidate)
 
 เสร็จสิ้น **เฟส A (`1.0.0-rc.3`)** แล้ว: เพิ่มสะพานควบคุม **OBS Control Bridge จริง** (TCP+JSON port `48286` + pairing PIN/localhost auto-pair), **Panic BRB แตะเดียว** (สร้างและสลับฉาก `"PulseLune BRB"` + ปิดเสียงทั้งสองเครื่อง), **Pure-local SVG QR Code** (`ui/qr.js`), และ **60-Second Setup Wizard** ใน `ui/index.html` + `/deck?pin=...` ดูรายละเอียดครบถ้วนใน [เฟส A](docs/phases/1.1-phase-a.md) และ [บันทึกความคืบหน้า](docs/PROGRESS.md)
 

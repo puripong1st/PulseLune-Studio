@@ -1,6 +1,18 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`1.0.0-rc.3`** (เฟส A · Release Candidate) · ดูรายละเอียดเฟส A ที่ [1.1-phase-a.md](docs/phases/1.1-phase-a.md), รายงานฐานที่ [release-1.0.0-rc.1.md](docs/release-1.0.0-rc.1.md), และรายการตรวจรับสองเครื่องที่ [two-pc-checklist.md](docs/two-pc-checklist.md)
+รุ่นปัจจุบัน: **`2.0.0-alpha.1`** (v2 เฟส 2.1–2.3 + ตัวติดตั้งสองภาษาใหม่) · ดูรายละเอียดที่ [2.1](docs/phases/2.1-zero-copy-h264-hevc.md), [2.2](docs/phases/2.2-stream-hub-autopilot-selfheal.md), [2.3](docs/phases/2.3-voicefx-privacy-replay.md), และ [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `2.0.0-alpha.1`
+
+- **2.1 Zero-Copy D3D11 + HW H.264/HEVC:** ผูก `IMFDXGIDeviceManager` ทำให้ **Intel Quick Sync ปล่อย Annex-B H.264 NAL จริงใน `0.6–0.9 ms` (`err=None`)** + เพิ่ม Media Foundation H.264/HEVC decoder ใน `pulselune-obs.dll` พร้อม Smart Auto-Fallback เป็น CPU JPEG อัตโนมัติ
+- **2.2 Stream Auto-Pilot & Network Self-Heal:** `autopilot.rs` + `self_heal.rs` + op ใหม่ใน `control_bridge.rs` (0 ภาระฝั่งเครื่องเกม)
+- **2.3 Offloaded VoiceFX + Zero-Lag Privacy Shield + 9:16 ClipWall:** `voice_fx.rs` (ย้าย RNNoise/EQ/Comp/Cue มาฝั่งเครื่องสตรีม), `privacy_shield.rs` (ปิดบังหน้าต่างธนาคาร/รหัสผ่าน/2FA/Steam Key/Discord DM/`.env` อัตโนมัติก่อนออกจากเครื่องเกม), `ClipWall` (crop แนวตั้ง 9:16)
+- **ตัวติดตั้ง `.exe` สองภาษาใหม่ (`Thai.isl` + `Default.isl`):** แบนเนอร์ Obsidian Dark, หน้าอธิบายบทบาทชัดเจน, กฎ Windows Firewall เฉพาะ **Private/LAN**, ตรวจ `obs64.exe` และหน้าสรุป "ขั้นต่อไปต้องทำอะไร"
+- **ผลตรวจจริง:** `cargo test` **80/80**, Live E2E **PASS**, `libobs 33.0.3` **PASS**, pure idle 15s CPU **0.0455%** / peak WS **22.65 MiB**
+
+---
+
+## ประวัติเดิม · **`1.0.0-rc.3`** (เฟส A · Release Candidate)
 
 ## สิ่งใหม่ใน `1.0.0-rc.3` (เฟส A)
 

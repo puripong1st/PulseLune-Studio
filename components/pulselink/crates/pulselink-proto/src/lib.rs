@@ -18,6 +18,7 @@ pub const CAM_HEADER_SIZE: usize = 20;
 pub const CAM_FLAG_PRIVACY_MUTED: u8 = 1 << 0;
 pub const CAM_FLAG_MIRROR: u8 = 1 << 1;
 pub const CAM_FLAG_H264: u8 = 1 << 2;
+pub const CAM_FLAG_HEVC: u8 = 1 << 3;
 
 // Video capability & multi-source negotiation flags (Phase 0.5+)
 pub const VIDEO_CAP_SINGLE: u32 = 1 << 0;
@@ -604,6 +605,11 @@ impl CamFrameHeader {
     #[inline]
     pub fn is_h264(&self) -> bool {
         (self.flags & CAM_FLAG_H264) != 0
+    }
+
+    #[inline]
+    pub fn is_hevc(&self) -> bool {
+        (self.flags & CAM_FLAG_HEVC) != 0
     }
 }
 

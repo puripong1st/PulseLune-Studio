@@ -408,6 +408,32 @@ fn process_line(
                     Ok(rep) => serde_json::json!({"ok": true, "report": rep}),
                     Err(e) => serde_json::json!({"ok": false, "error": e}),
                 },
+                "autopilot_eval" => {
+                    let st = backend.status();
+                    let inp = crate::autopilot::AutoPilotInput {
+                        current_scene: st.current_scene,
+                        game_running: !req.scene.is_empty(),
+                        ..Default::default()
+                    };
+                    let decision = crate::autopilot::evaluate(&inp);
+                    serde_json::json!({"ok": true, "decision": decision})
+                }
+                "self_heal_status" => {
+                    let metrics = crate::self_heal::LinkMetrics {
+                        rtt_ms: 2.0,
+                        jitter_ms: 1.0,
+                        loss_pct: 0.0,
+                        audio_video_drift_ms: 0,
+                        current_jitter_buf_ms: 15,
+                        current_sync_offset_ms: 0,
+                        fec_enabled: true,
+                        is_wifi: crate::telemetry::is_obs_on_wifi(),
+                    };
+                    serde_json::json!({"ok": true, "self_heal": crate::self_heal::compute_heal(&metrics)})
+                }
+                "voicefx_defaults" => {
+                    serde_json::json!({"ok": true, "voice_fx": crate::voice_fx::StreamVoiceFxConfig::default()})
+                }
                 _ => serde_json::json!({"ok": false, "error": format!("Unknown op: {op}")}),
             }
         }

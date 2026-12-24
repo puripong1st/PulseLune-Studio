@@ -45,6 +45,8 @@ static HEIGHT: AtomicU32 = AtomicU32::new(0);
 static QUALITY: AtomicU32 = AtomicU32::new(0);
 static SESSION: AtomicU64 = AtomicU64::new(0);
 static PRIVACY_MASKS_APPLIED: AtomicU64 = AtomicU64::new(0);
+static PRIVACY_SHIELD_HITS: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_CODEC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // 0=jpeg, 1=h264-hw
 static TRANSITION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 static ERROR: OnceLock<Mutex<String>> = OnceLock::new();
@@ -132,7 +134,9 @@ pub fn status() -> serde_json::Value {
         "kbps": KBPS.load(Ordering::Relaxed),
         "width": WIDTH.load(Ordering::Relaxed),
         "height": HEIGHT.load(Ordering::Relaxed),
+        "video_codec": if ACTIVE_CODEC.load(Ordering::Relaxed) == 1 { "h264-hw" } else { "jpeg" },
         "privacy_masks_applied": PRIVACY_MASKS_APPLIED.load(Ordering::Relaxed),
+        "privacy_shield_hits": PRIVACY_SHIELD_HITS.load(Ordering::Relaxed),
     })
 }
 
@@ -634,16 +638,29 @@ impl Capture {
             CaptureSourceKind::Window => Some(validate_locked_window(studio_cfg, cfg, &self.display)?),
         };
 
-        // Collect private-app rects overlapping this display before encoding.
-        let private_rects: Vec<(i32, i32, i32, i32)> = if !studio_cfg.private_video_apps.is_empty() {
-            enumerate_windows(studio_cfg)
-                .into_iter()
-                .filter(|w| w.is_private && !w.is_minimized)
-                .map(|w| (w.x, w.y, w.x + w.w as i32, w.y + w.h as i32))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Collect both user private-app rects and Zero-Lag Privacy Shield auto-detected windows.
+        let shield_cfg = crate::privacy_shield::PrivacyShieldConfig::default();
+        let mut shield_hits = 0u64;
+        let private_rects: Vec<(i32, i32, i32, i32)> = enumerate_windows(studio_cfg)
+            .into_iter()
+            .filter(|w| {
+                if w.is_minimized {
+                    return false;
+                }
+                if w.is_private {
+                    return true;
+                }
+                if crate::privacy_shield::match_sensitive_window(&shield_cfg, &w.exe_name, &w.title).is_some() {
+                    shield_hits += 1;
+                    return true;
+                }
+                false
+            })
+            .map(|w| (w.x, w.y, w.x + w.w as i32, w.y + w.h as i32))
+            .collect();
+        if shield_hits > 0 {
+            PRIVACY_SHIELD_HITS.fetch_add(shield_hits, Ordering::Relaxed);
+        }
 
         unsafe {
             let mut info = Default::default();
@@ -918,7 +935,17 @@ fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenC
     })
 }
 
-pub fn serve_slot(mut stream: TcpStream, state: Arc<SharedState>, raw_source_id: &str) {
+#[allow(dead_code)]
+pub fn serve_slot(stream: TcpStream, state: Arc<SharedState>, raw_source_id: &str) {
+    serve_slot_ex(stream, state, raw_source_id, false);
+}
+
+pub fn serve_slot_ex(
+    mut stream: TcpStream,
+    state: Arc<SharedState>,
+    raw_source_id: &str,
+    prefer_h264: bool,
+) {
     let source_id = normalize_source_id(raw_source_id);
     let is_primary = source_id == "primary";
     let peer = stream.peer_addr().ok().map(|a| a.ip());
@@ -987,6 +1014,10 @@ pub fn serve_slot(mut stream: TcpStream, state: Arc<SharedState>, raw_source_id:
     let mut sample_bytes = 0u64;
     let mut pacing = Pacing::default();
     let mut generation = SESSION.load(Ordering::Acquire);
+    let mut hw_enc: Option<crate::h264_mf::HwH264Encoder> = None;
+    let mut hw_enc_size: (u32, u32, u32) = (0, 0, 0);
+    let mut hw_disabled = !prefer_h264;
+    let mut nal_buf: Vec<u8> = Vec::new();
     let mut cfg = {
         let s = state.config.lock().unwrap();
         slot_config_for(&s, &source_id).unwrap_or_else(|| s.screen.clone())
@@ -1073,17 +1104,59 @@ pub fn serve_slot(mut stream: TcpStream, state: Arc<SharedState>, raw_source_id:
                 if !is_active() || generation != SESSION.load(Ordering::Acquire) {
                     continue;
                 }
+                let mut sent_flags = 0u8;
+                let mut sent_len = c.jpeg.len();
+                let mut used_hw = false;
+                if !hw_disabled {
+                    let target_key = (width as u32, height as u32, cfg.fps);
+                    if hw_enc.is_none() || hw_enc_size != target_key {
+                        let bitrate = ((width as u32) * (height as u32) * cfg.fps / 12).clamp(2_000_000, 18_000_000);
+                        match crate::h264_mf::HwH264Encoder::open(width as u32, height as u32, cfg.fps, bitrate) {
+                            Ok(enc) => {
+                                hw_enc = Some(enc);
+                                hw_enc_size = target_key;
+                            }
+                            Err(_) => {
+                                hw_enc = None;
+                                hw_disabled = true;
+                                ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    if let Some(enc) = hw_enc.as_mut() {
+                        match enc.encode_bgra(&c.pixels, &mut nal_buf) {
+                            Ok(true) if !nal_buf.is_empty() => {
+                                sent_flags = pulselink_proto::CAM_FLAG_H264;
+                                sent_len = nal_buf.len();
+                                used_hw = true;
+                                ACTIVE_CODEC.store(1, Ordering::Relaxed);
+                            }
+                            Ok(_) => {
+                                // Warming up pipeline; skip sending duplicate JPEG frame on first frame.
+                                continue;
+                            }
+                            Err(_) => {
+                                hw_enc = None;
+                                hw_disabled = true;
+                                ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                } else {
+                    ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                }
+                let payload: &[u8] = if used_hw { &nal_buf } else { &c.jpeg };
                 let header = CamFrameHeader {
-                    flags: 0,
+                    flags: sent_flags,
                     width,
                     height,
                     fps: cfg.fps as u16,
                     sync_offset_ms: 0,
-                    payload_len: c.jpeg.len() as u32,
+                    payload_len: sent_len as u32,
                 };
                 if stream
                     .write_all(&header.encode())
-                    .and_then(|_| stream.write_all(&c.jpeg))
+                    .and_then(|_| stream.write_all(payload))
                     .is_err()
                 {
                     break;
@@ -1102,7 +1175,7 @@ pub fn serve_slot(mut stream: TcpStream, state: Arc<SharedState>, raw_source_id:
                     m.error.clear();
                 }
                 sample_frames += 1;
-                sample_bytes += c.jpeg.len() as u64;
+                sample_bytes += sent_len as u64;
                 heartbeat = Instant::now();
             }
             Ok(None) => {

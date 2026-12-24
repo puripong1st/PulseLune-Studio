@@ -1,16 +1,24 @@
 //! PulseLune OBS sources for desktop video, webcam, LAN audio and return audio.
 
 #[allow(dead_code)]
+mod autopilot;
+#[allow(dead_code)]
 mod control_bridge;
 #[allow(dead_code)]
 mod recovery;
 #[allow(dead_code)]
 mod replay;
 #[allow(dead_code)]
+mod self_heal;
+#[allow(dead_code)]
 mod telemetry;
 mod tools_panel;
 #[allow(dead_code)]
 mod updater;
+#[allow(dead_code)]
+mod video_decoder;
+#[allow(dead_code)]
+mod voice_fx;
 
 use pulselink_proto::{
     decode_discovery_beacon, decode_pong, encode_discovery_beacon_v2, encode_dtx_keepalive,
@@ -988,7 +996,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         };
         let caps = pulselink_proto::video_capabilities_flags(true);
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nConnection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nConnection: close\r\n\r\n"
         );
         if stream.write_all(req.as_bytes()).is_err() || !skip_http_headers(&mut stream, &shared) {
             thread::sleep(Duration::from_millis(500));
@@ -1009,6 +1017,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let mut fps_win_frames: u32 = 0;
         let mut last_decode_done = Instant::now() - Duration::from_secs(1);
         let mut skip_streak: u8 = 0;
+        let mut mf_dec: Option<video_decoder::MfVideoDecoder> = None;
 
         while !shared.stop.load(Ordering::Relaxed)
             && shared.visible.load(Ordering::Relaxed)
@@ -1049,24 +1058,42 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             }
             skip_streak = 0;
 
-            let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
-            let mut dec = JpegDecoder::new_with_options(Cursor::new(&jpeg_buf[..]), opts);
-            if dec.decode_headers().is_err() {
-                continue;
-            }
-            let Some((w, h)) = dec.dimensions() else {
-                continue;
+            let (w, h) = if hdr.is_h264() || hdr.is_hevc() {
+                let codec = if hdr.is_hevc() {
+                    video_decoder::VideoCodec::Hevc
+                } else {
+                    video_decoder::VideoCodec::H264
+                };
+                if mf_dec.as_ref().is_none_or(|d| d.codec != codec) {
+                    mf_dec = video_decoder::MfVideoDecoder::open(codec, hdr.width as u32, hdr.height as u32).ok();
+                }
+                let Some(dec) = mf_dec.as_mut() else { continue };
+                match dec.decode_annexb(&jpeg_buf, &mut rgba_buf) {
+                    Ok(Some(dims)) => dims,
+                    _ => continue,
+                }
+            } else {
+                let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+                let mut dec = JpegDecoder::new_with_options(Cursor::new(&jpeg_buf[..]), opts);
+                if dec.decode_headers().is_err() {
+                    continue;
+                }
+                let Some((jw, jh)) = dec.dimensions() else {
+                    continue;
+                };
+                let needed = jw.saturating_mul(jh).saturating_mul(4);
+                if jw == 0 || jh == 0 || needed == 0 || needed > 36 * 1024 * 1024 {
+                    continue;
+                }
+                if rgba_buf.len() < needed {
+                    rgba_buf.resize(needed, 0);
+                }
+                if dec.decode_into(&mut rgba_buf[..needed]).is_err() {
+                    continue;
+                }
+                (jw, jh)
             };
             let needed = w.saturating_mul(h).saturating_mul(4);
-            if w == 0 || h == 0 || needed == 0 || needed > 36 * 1024 * 1024 {
-                continue;
-            }
-            if rgba_buf.len() < needed {
-                rgba_buf.resize(needed, 0);
-            }
-            if dec.decode_into(&mut rgba_buf[..needed]).is_err() {
-                continue;
-            }
             last_decode_done = Instant::now();
 
             if hdr.is_mirrored() {

@@ -16,6 +16,9 @@
 | [0.9](0.9.md) | ตรวจรับสองเครื่อง | โค้ด recovery/timeline ผ่าน (รอเครื่องเกมที่สองจริง) |
 | [1.0](1.0.md) | เตรียมจำหน่าย | `1.0.0-rc.2` build/package/SHA256 ครบ (รอลงนามและผล 0.9 จริง) |
 | [เฟส A](1.1-phase-a.md) | OBS Control Bridge จริง + 60-Second Setup Wizard + QR PulseLune Deck | `1.0.0-rc.3` ผ่านในเครื่องเดียว (รอทดสอบสองเครื่องจริง / OBS GUI) |
+| [2.1](2.1-zero-copy-h264-hevc.md) | Zero-Copy D3D11 + HW H.264/HEVC Encode/Decode + ตัวติดตั้งสองภาษาใหม่ | `2.0.0-alpha.1` ผ่านในเครื่องเดียว (QSV H.264 `0.6–0.9 ms`!) |
+| [2.2](2.2-stream-hub-autopilot-selfheal.md) | Stream Hub + Smart Stream Auto-Pilot + Dual-PC Sync & Network Self-Heal | `2.0.0-alpha.1` core/bridge/unit ผ่าน (รอ UI Dock เต็มรูป) |
+| [2.3](2.3-voicefx-privacy-replay.md) | Offloaded VoiceFX/Soundboard + Zero-Lag Privacy Shield + 9:16 Replay Clip Wall | `2.0.0-alpha.1` core/unit/shield ผ่าน (รอต่อ live PCM / GUI) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 
