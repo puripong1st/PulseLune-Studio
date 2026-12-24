@@ -307,7 +307,7 @@ impl Default for ScreenConfig {
     fn default() -> Self {
         Self {
             display: String::new(),
-            fps: 30,
+            fps: 60,
             max_width: 1920,
             quality: 85,
             adaptive: true,
@@ -374,6 +374,8 @@ pub struct StudioConfig {
     pub volume_unit: String, // "pct" | "db"
     #[serde(default)]
     pub advanced_mode: bool,
+    #[serde(default)]
+    pub setup_completed: bool,
     pub target_ip: String, // "auto" or explicit IPv4
     pub game_port: u16,
     pub chat_port: u16,
@@ -517,6 +519,7 @@ impl Default for StudioConfig {
             lang: "th".to_string(),
             volume_unit: "pct".to_string(),
             advanced_mode: false,
+            setup_completed: false,
             target_ip: "auto".to_string(),
             game_port: DEFAULT_GAME_PORT,
             chat_port: DEFAULT_CHAT_PORT,

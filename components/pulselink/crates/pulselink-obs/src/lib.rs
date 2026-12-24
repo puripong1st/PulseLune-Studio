@@ -1127,53 +1127,78 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     }
                     _ => {}
                 }
-                match usock.recv_from(&mut udp_pkt_buf) {
-                    Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
-                        got_any_udp = true;
-                        let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut jpeg_buf) else {
+                // Zero-queue UDP shard drain: drain queued shards immediately until a frame completes.
+                // Never skip completed H.264/HEVC P-frames (preserves reference chain with 0 corruption).
+                // Privacy-muted empty frames also break immediately so video blanks with 0 delay.
+                let mut newest_done: Option<pulselink_proto::CompletedVideoFrame> = None;
+                let mut err_break: Option<&'static str> = None;
+                for _ in 0..256 {
+                    match usock.recv_from(&mut udp_pkt_buf) {
+                        Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
+                            got_any_udp = true;
+                            if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut jpeg_buf) {
+                                newest_done = Some(done);
+                            }
                             if udp_asm.take_pli() && last_pli_sent.elapsed() >= Duration::from_millis(100) {
-                                let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: 0, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
+                                let pli = VideoCtrlPacket {
+                                    kind: VKIND_PLI,
+                                    flags: 0,
+                                    last_frame_id: newest_done.map(|d| d.frame_id).unwrap_or(0),
+                                    ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
+                                };
                                 let _ = usock.send_to(&pli.encode(), ctrl_addr);
                                 last_pli_sent = Instant::now();
                                 shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
                             }
                             shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
-                            continue;
-                        };
-                        shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
-                        if udp_asm.take_pli() && last_pli_sent.elapsed() >= Duration::from_millis(100) {
-                            let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: done.frame_id, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
-                            let _ = usock.send_to(&pli.encode(), ctrl_addr);
-                            last_pli_sent = Instant::now();
-                            shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                            if let Some(done) = newest_done {
+                                if (done.cam_flags & pulselink_proto::CAM_FLAG_PRIVACY_MUTED) != 0
+                                    || (done.cam_flags & pulselink_proto::CAM_FLAG_H264) != 0
+                                    || (done.cam_flags & pulselink_proto::CAM_FLAG_HEVC) != 0
+                                {
+                                    break;
+                                }
+                                // JPEG frames are self-contained: poll non-blocking to drop stale queued JPEGs.
+                                let _ = usock.set_nonblocking(true);
+                            }
                         }
-                        CamFrameHeader {
-                            flags: done.cam_flags,
-                            width: done.width,
-                            height: done.height,
-                            fps: done.fps,
-                            sync_offset_ms: 0,
-                            payload_len: jpeg_buf.len() as u32,
-                        }
-                    }
-                    Ok(_) => continue,
-                    Err(e)
-                        if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::TimedOut =>
-                    {
-                        if !got_any_udp && udp_start.elapsed() >= Duration::from_millis(1800) {
-                            // Firewall may block UDP -> fall back seamlessly to TCP for 30s.
-                            force_tcp_until = Some(Instant::now() + Duration::from_secs(30));
-                            disconnect_reason = "udp-timeout-tcp-fallback";
+                        Ok(_) => continue,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
                             break;
                         }
-                        continue;
+                        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                        Err(_) => {
+                            err_break = Some("udp-err");
+                            break;
+                        }
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
-                    Err(_) => {
-                        disconnect_reason = "udp-err";
+                }
+                if newest_done.is_some() {
+                    let _ = usock.set_nonblocking(false);
+                    let _ = usock.set_read_timeout(Some(Duration::from_millis(10)));
+                }
+                if let Some(r) = err_break {
+                    disconnect_reason = r;
+                    break;
+                }
+                let Some(done) = newest_done else {
+                    if !got_any_udp && udp_start.elapsed() >= Duration::from_millis(1800) {
+                        force_tcp_until = Some(Instant::now() + Duration::from_secs(30));
+                        disconnect_reason = "udp-timeout-tcp-fallback";
                         break;
                     }
+                    continue;
+                };
+                CamFrameHeader {
+                    flags: done.cam_flags,
+                    width: done.width,
+                    height: done.height,
+                    fps: done.fps,
+                    sync_offset_ms: 0,
+                    payload_len: jpeg_buf.len() as u32,
                 }
             } else {
                 if !read_exact_or_stop(&mut stream, &mut hdr_buf, &shared) {
@@ -1209,14 +1234,15 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 }
             }
 
-            // Wi-Fi Burst Stale-Frame Skip Guard: if a TCP burst delivers back-to-back queued frames (<2ms apart),
-            // skip decoding intermediate stale frames to keep laptop CPU low and lip-sync tight!
-            if last_decode_done.elapsed() < Duration::from_millis(2) && skip_streak < 3 {
+            // Wi-Fi Burst Stale-Frame Skip Guard: ONLY for intra-frame JPEG bursts (<2ms apart).
+            // Never skip H.264/HEVC P-frames, or the decoder reference chain breaks until next IDR!
+            if !hdr.is_h264() && !hdr.is_hevc() && last_decode_done.elapsed() < Duration::from_millis(2) && skip_streak < 3 {
                 skip_streak += 1;
                 continue;
             }
             skip_streak = 0;
 
+            let decode_t0 = Instant::now();
             let (w, h) = if hdr.is_h264() || hdr.is_hevc() {
                 let codec = if hdr.is_hevc() {
                     video_decoder::VideoCodec::Hevc
@@ -1263,6 +1289,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 (jw, jh)
             };
             let needed = w.saturating_mul(h).saturating_mul(4);
+            shared.metrics.decode_us.store(decode_t0.elapsed().as_micros() as u32, Ordering::Relaxed);
             last_decode_done = Instant::now();
 
             if hdr.is_mirrored() {

@@ -162,6 +162,7 @@ struct ConfigPatch {
     network_mode: Option<String>,
     frame_ms: Option<u32>,
     obs_auto_standby: Option<bool>,
+    setup_completed: Option<bool>,
     private_new_apps: Option<bool>,
     dtx_silence_skip: Option<bool>,
     auto_start: Option<bool>,
@@ -1243,6 +1244,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.obs_auto_standby {
                             cfg.obs_auto_standby = v;
                         }
+                        if let Some(v) = p.setup_completed {
+                            cfg.setup_completed = v;
+                        }
                         if let Some(v) = p.private_new_apps {
                             cfg.private_new_apps = v;
                         }
@@ -1814,7 +1818,7 @@ fn handle_obs_pair(stream: &mut TcpStream, state: &SharedState, body: &str, keep
         crate::obs_bridge::pair_with_pin(&host, port, &req.pin, &sender_name)
     }.map_err(|e| {
         if e.contains("10061") {
-            format!("ติดต่อ OBS Control Bridge ที่ {host}:{port} ไม่ได้ — ตรวจว่าเปิด OBS Studio รุ่น v2.3.2 บนเครื่องสตรีม ({host}) แล้ว และเปิด Firewall พอร์ต TCP {port} ({e})")
+            format!("ติดต่อ OBS Control Bridge ที่ {host}:{port} ไม่ได้ — ตรวจว่าเปิด OBS Studio ที่มีปลั๊กอิน PulseLune Studio (v{}) บนเครื่องสตรีม ({host}) แล้ว และเปิด Firewall พอร์ต TCP {port} ({e})", env!("CARGO_PKG_VERSION"))
         } else {
             e
         }

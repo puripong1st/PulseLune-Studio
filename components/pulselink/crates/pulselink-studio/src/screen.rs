@@ -1179,10 +1179,11 @@ pub fn serve_slot_ex(
         let vflags = cam_flags_to_vshard(cam_flags, is_annexb_keyframe(cam_flags, payload));
         let n = encode_video_fec_shards(fid, vflags, w, h, fps, fec_k, payload, shards);
         let mut sent = 0u64;
+        // Wired LAN fires immediately into the 2 MB kernel buffer; only gently pace Wi-Fi bursts.
+        let pace_wifi = fec_k <= 4;
         for (idx, pkt) in shards[..n].iter().enumerate() {
-            // Pace large IDR keyframe bursts gently so Wi-Fi/NIC queues never overflow.
-            if idx > 0 && (idx % 16) == 0 {
-                std::thread::sleep(Duration::from_micros(60));
+            if pace_wifi && idx > 0 && (idx % 24) == 0 {
+                std::thread::sleep(Duration::from_micros(30));
             }
             let mut retries = 0u8;
             loop {
@@ -1604,7 +1605,7 @@ mod tests {
             p.observe(&cfg, Duration::from_millis(50));
         }
         assert_eq!(p.quality(&cfg), 60);
-        for _ in 0..60 {
+        for _ in 0..(cfg.fps * 2) {
             p.observe(&cfg, Duration::from_millis(8));
         }
         assert_eq!(p.quality(&cfg), 62);

@@ -223,6 +223,7 @@ pub struct CamSourceMetrics {
     pub frames_total: AtomicU64,
     pub udp_fec_recovered: AtomicU64,
     pub pli_sent: AtomicU64,
+    pub decode_us: AtomicU32,
 }
 
 impl CamSourceMetrics {
@@ -237,6 +238,7 @@ impl CamSourceMetrics {
             frames_total: AtomicU64::new(0),
             udp_fec_recovered: AtomicU64::new(0),
             pli_sent: AtomicU64::new(0),
+            decode_us: AtomicU32::new(0),
         })
     }
 }

@@ -1,6 +1,18 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v2.4.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v3.0.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v3.0.0` (Precision Broadcast Console + Setup 5 ขั้นตอน + Hardware Deck + Low-Latency Video)
+- **Precision Broadcast Console (Zero-Blur OLED `#090C12`):** ออกแบบใหม่ทั้งหมด (`design-system/pulselune-studio/MASTER.md`) — ไร้ `backdrop-filter: blur()`, ไร้ emoji, Left Rail 5 หน้า (`หน้าแรก` | `หน้าจอ` | `เสียง` | `กล้อง & Deck` | `ตั้งค่า`), `48px` Top Telemetry Bar และ `52px` Bottom Console Bar พอดีจอ `1280×800`
+- **Fullscreen 5-Step First-Run Setup Wizard:** เปิดครั้งแรกพาตั้งค่าทีละขั้น (`1. เชื่อม OBS → 2. แชร์หน้าจอ & ทดสอบภาพ → 3. ไมค์ & ทดสอบเสียง → 4. กล้อง → 5. Deck QR`) ข้ามได้ทุกขั้นและเปิดใหม่ได้ตลอด
+- **Pro Hardware Mobile Deck (`/deck`):** ปุ่ม Keycap สไตล์ Elgato (`3×2` ทั้งแนวตั้งและแนวนอนเมื่อมี ≤6 ปุ่ม) + **Vertical Tactile Mixer** (ฟีดเดอร์แนวตั้ง + VU meter เต็มราง 4 ช่อง + ปุ่ม `ปิดเสียง` แดง) + แท็บ **ฉาก OBS** สด + Wake Lock + ปุ่ม `BRB` แยกขวา
+- **Moonlight-Grade Low-Latency Video Pipeline:** เปิด `MF_LOW_LATENCY = 1` ในตัวถอดรหัส (ตัด DPB reorder lag 4–16 เฟรม), `nv12_to_rgba` 2×2 quad (~2× เร็วขึ้น), zero-queue UDP drain loop (พร้อมกันไม่ข้าม H.264/HEVC P-frame และไม่ข้าม Privacy Mute), ค่าเริ่มต้น `60 FPS`, และตัด sleep ระหว่าง burst บน LAN
+- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, `l10n.js` `430` keys (`0` dups), Sustained 3s UDP+FEC E2E (`48380`): `tcp_eof=False`, `plkv_rx=1449`, `frames=98`, `kbps=3081`, `h264-hw`, `udp-fec`, `CLEAN_QUIT_RC=0`, และตรวจภาพหน้าจอจริงครบ `1280×800` / true `390×844` / `844×390`
+- **อัปเดตจากรุ่นเก่า (`v2.3.2` / `v2.4.0`):** เปิดโปรแกรมแล้วกดปุ่ม **`อัปเดตทันที`** ในแถบแจ้งเตือนได้เลย (Silent in-app update + ตรวจ SHA-256 อัตโนมัติ)
+
+---
+
+## ประวัติเดิม · **`v2.4.0`**
 
 ## สิ่งใหม่ใน `v2.4.0` (แก้บั๊ก UDP Keyframe Drop + จับมือทำ 3 ขั้นตอน + ลบ Source ซ้ำทุก Scene)
 - **แก้บั๊กจริงที่ทำให้ภาพไม่ขึ้น (พบจาก OBS Log จริง!):** ขยาย kernel UDP buffer เป็น **2 MB Send / 4 MB Receive**, เพิ่ม burst pacing ทุก 16 datagrams, retry `WSAEWOULDBLOCK` แทนการตัด TCP session, และข้าม ICMP `10054` — **Sustained 3s E2E: `tcp_eof=False`, `plkv_rx=810 / 827`, `frames=55`, `h264-gpu-0copy`, `2.16 Mbps`**

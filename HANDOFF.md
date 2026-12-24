@@ -1,6 +1,22 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v2.4.0`** (Fix UDP Keyframe Drop Bug + 3-Step Hand-Holding Onboarding + All-Scene Dedup)
+## สถานะล่าสุด · 2026-12-24 · **`v3.0.0`** (Precision Broadcast Console OLED Redesign + 5-Step Setup Wizard + Pro Hardware Deck + Moonlight-Grade Low Latency)
+
+**PulseLune Studio `v3.0.0`** เสร็จสมบูรณ์ (**0 warnings, 86/86 tests passed, `libobs 33.0.3` PASS, Sustained 3s UDP+FEC E2E PASS, Headless Edge Visual Check PASS across Desktop + Mobile `390×844` / `844×390`, OBS DLL deployed on `192.168.1.41`**):
+- **Precision Broadcast Console UI (`design-system/pulselune-studio/MASTER.md`, `ui/glass.css`, `ui/index.html`, `ui/l10n.js`):** ออกแบบใหม่ทั้งหมดด้วย **OLED Dark `#090C12`** (**0 `backdrop-filter: blur()`, 0 emoji**), Left Rail `216px` (5 หน้า: `หน้าแรก` | `หน้าจอ` | `เสียง` | `กล้อง & Deck` | `ตั้งค่า`), `48px` Top Telemetry Bar (codec/FPS/Mbps/status/`ปิด`), `52px` Bottom Console Bar (Mic meter/Mute + ปุ่ม `ฉุกเฉิน BRB` แยกฝั่งขวา) — พอดีจอ `1280×800` ไร้ scroll
+- **Fullscreen 5-Step First-Run Setup Wizard (`setup_completed`):** จับมือทำครั้งแรก `1. เชื่อม OBS → 2. แชร์หน้าจอ & ทดสอบภาพจริง → 3. ไมค์ & ทดสอบเสียง → 4. กล้อง (ข้ามได้) → 5. PulseLune Deck QR` ข้ามได้ทีละขั้น และเปิดใหม่ได้ตลอดจากปุ่ม `ตัวช่วยตั้งค่า` (ไม่ reset dropdown ระหว่าง background poll)
+- **Pro Hardware Mobile Deck (`ui/deck.html`):** Keycap Grid สไตล์ Elgato (`3×2` portrait และ `fit-6` landscape ไร้ซ้อนทับ) + **Vertical Tactile Mixer** (4 ฟีดเดอร์แนวตั้ง + VU meter สูงเต็มรางซิงก์ด้วย `ResizeObserver` + ปุ่ม `ปิดเสียง` แดง) + แท็บ **ฉาก OBS** สด + Wake Lock + ซ่อน bottombar ในหน้าจับคู่ + `BRB` แยกขวา
+- **Moonlight-Grade Video Latency Tuning:**
+  - `video_decoder.rs`: เปิด `MF_LOW_LATENCY = 1` (ตัด DPB reorder lag 4–16 เฟรม), แปลง `nv12_to_rgba` แบบ 2×2 quad (~2× เร็วขึ้น), drain เหลือเฟรมล่าสุด
+  - `pulselink-obs/src/lib.rs`: zero-queue UDP drain loop (อ่านสูงสุด 256 datagrams/รอบ พร้อมกันไม่ข้าม P-frame H.264/HEVC และตัดออกทันทีเมื่อ Privacy Mute!), เพิ่ม `decode_us` telemetry
+  - `config.rs` / `screen.rs`: ค่าเริ่มต้น **`60 FPS`**, wired LAN ส่งเต็มสปีดไม่ sleep (pacing `30 µs` เฉพาะ Wi-Fi)
+- **ผลตรวจจริง:** `node --check` ผ่านทั้ง 4 ไฟล์ (`l10n.js`: `430` keys, `0` dups), `cargo test --workspace --offline` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, **Sustained 3s E2E (`48380`): `tcp_eof=False`, `plkv_rx=1449`, `frames=98`, `kbps=3081`, `h264-hw`, `udp-fec`, `err=''`, `CLEAN_QUIT_RC=0`** (และรอบก่อนหน้า `frames=89`, `fps=49.6`, `kbps=2506`), ตรวจภาพหน้าจอจริงครบ `1280×800`, true `390×844` iframe และ `844×390`
+- **SHA-256 (`v3.0.0`):** Setup `dc0f4138a98094e37e01b3d925371c47c68748f4657e45c3726b89d822499aab`, source.zip `558652ec62295183bce64d7f9008be1444a9e5d61b172a0d9c3abc358598973d`, Sender `e22119fb19b90919fa2b221fc8b6c2d37e0db9c8cffe97a75fa95a6f10fab5d0`, OBS DLL `27374e587fd192eae4843fc170b57d9d56121b65e92d04248e949bbc56214a3a`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **ข้อจำกัดที่โปร่งใส:** ยังต้องทดสอบจริง 2 เครื่อง (Gaming PC `192.168.1.39` ↔ OBS PC `192.168.1.41`) + มือถือจริง + ตรวจกฎ Firewall (แนะนำรัน `Setup.exe` 1 ครั้งทั้ง 2 เครื่องเพื่อสร้างกฎ TCP `48280,48286` / UDP `48300–48309`); หมายเหตุ `gpu0c=False` ใน E2E รอบ headless Edge ใช้ DXGI fallback `h264-hw` ตามปกติบน Intel UHD
+
+---
+
+## ประวัติเดิม · 2026-12-24 · **`v2.4.0`** (Fix UDP Keyframe Drop Bug + 3-Step Hand-Holding Onboarding + All-Scene Dedup)
 
 **PulseLune Studio `v2.4.0`** เสร็จสมบูรณ์ (**0 warnings, 86/86 tests passed, Sustained 3s UDP+FEC+0-Copy E2E PASS, OBS DLL deployed on `192.168.1.41`**):
 - **แก้บั๊กจริงที่ทำให้ภาพไม่ขึ้น (พบจาก OBS Log จริง `2026-12-24 17-31-12.txt`!):**
