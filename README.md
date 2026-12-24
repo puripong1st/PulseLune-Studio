@@ -1,8 +1,15 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`1.0.0-rc.1`** (Release Candidate) · ดูรายงานส่งมอบฉบับเต็มที่ [release-1.0.0-rc.1.md](docs/release-1.0.0-rc.1.md) และรายการที่ยังต้องทดสอบด้วยอุปกรณ์จริงที่ [two-pc-checklist.md](docs/two-pc-checklist.md)
+รุ่นปัจจุบัน: **`1.0.0-rc.3`** (เฟส A · Release Candidate) · ดูรายละเอียดเฟส A ที่ [1.1-phase-a.md](docs/phases/1.1-phase-a.md), รายงานฐานที่ [release-1.0.0-rc.1.md](docs/release-1.0.0-rc.1.md), และรายการตรวจรับสองเครื่องที่ [two-pc-checklist.md](docs/two-pc-checklist.md)
 
-> **ข้อควรทราบ:** `1.0.0-rc.1` ผ่านชุดทดสอบอัตโนมัติในเครื่องพัฒนาเดียวครบแล้ว (`cargo test` 64/64, live E2E, libobs 33.0.3, idle CPU **0.0065%**) แต่ **ยังไม่ได้ลงนามโค้ด** และ **ยังไม่ได้ทดสอบสองเครื่องจริง ไมค์ฮาร์ดแวร์ หรือมือถือ iOS/Android (TLS)** จึงใช้ป้ายรุ่น `rc.1` เพื่อความโปร่งใส
+## สิ่งใหม่ใน `1.0.0-rc.3` (เฟส A)
+
+- **OBS Control Bridge จริง (`pulselune-obs`, port `48286`):** เชื่อมต่อตรงระหว่าง Sender ↔ ปลั๊กอิน OBS ด้วย TCP+JSON + pairing PIN (ไม่ต้องเปิด/ตั้งรหัส OBS WebSocket เอง), รองรับสลับฉาก, อัดคลิป (ยืนยัน 2 จังหวะตอนหยุด), Save Replay, Auto-Setup, และ **Panic BRB แตะเดียว** (สร้าง/สลับฉาก `"PulseLune BRB"` + ปิดเสียงทั้งสองฝั่ง)
+- **60-Second Setup Wizard:** หน้าต่างแนะนำ 4 ขั้นตอนจากหน้าแรก (จับคู่ OBS Bridge → สร้างฉาก + BRB อัตโนมัติ → ตรวจ GPU/ความหน่วง → สแกน QR เปิด Deck)
+- **Pure-local SVG QR Code (`ui/qr.js`):** เข้ารหัส `http://<lan_ip>:<port>/deck?pin=<6digit>` โดยไม่พึ่งอินเทอร์เน็ต/CDN สแกนเปิดมือถือและกรอก PIN อัตโนมัติ
+- **หลักฐานตรวจในเครื่องเดียว:** `cargo test --workspace --locked --offline` **72/72**, live E2E Bridge+Deck **PASS**, `libobs 33.0.3` **PASS**, idle 15.15s CPU **0.0387%** / peak WS **15.87 MiB** / write **0**
+
+> **ข้อควรทราบ:** `1.0.0-rc.3` ยังไม่ได้ลงนามโค้ด และยังไม่ได้ทดสอบกับ OBS Studio GUI จริง สองเครื่องจริง ไมค์ฮาร์ดแวร์ หรือมือถือ iOS/Android (TLS) จึงใช้ป้ายรุ่น `rc.3` เพื่อความโปร่งใส
 
 ## สรุปความสามารถใหม่ใน `1.0.0-rc.1` (เฟส 0.4–1.0)
 

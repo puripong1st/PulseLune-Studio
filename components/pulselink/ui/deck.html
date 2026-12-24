@@ -35,6 +35,8 @@
     <div class="deck-status">
       <span id="senderBadge" class="deck-badge">Sender: —</span>
       <span id="obsBadge" class="deck-badge">OBS: —</span>
+      <span id="recBadge" class="deck-badge" hidden>REC</span>
+      <span id="liveBadge" class="deck-badge bad" hidden>LIVE</span>
     </div>
   </header>
   <nav id="deckTabs" class="deck-tabs" hidden></nav>
@@ -56,7 +58,9 @@
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let token=localStorage.getItem("pl_deck_token")||"", layout=null, activePage=0, reqSeq=1;
+let token=localStorage.getItem("pl_deck_token")||"", layout=null, obsBridge=null, activePage=0, reqSeq=1;
+const urlPin=new URLSearchParams(location.search).get("pin");
+if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){$("pinInput").value=urlPin;$("pairMsg").textContent="สแกน QR สำเร็จ กดยืนยันเพื่อเชื่อมต่อ"}
 function headers(){return {"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})}}
 function reqId(){return Date.now()+"-"+(reqSeq++)+"-"+Math.random().toString(16).slice(2,8)}
 async function call(path,body){
@@ -77,30 +81,45 @@ function renderTabs(){
 function renderButtons(){
   const grid=$("gridView");grid.replaceChildren();
   const page=layout?.pages?.[activePage];if(!page)return;
+  const runCmd=async(btn)=>{
+    let confirmed=false;
+    if(btn.confirm_required){confirmed=confirm("ยืนยันคำสั่ง: "+btn.label_th+" ?");if(!confirmed)return}
+    try{
+      const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action:btn.action,confirmed});
+      $("deckNotice").textContent=`Sender: ${res.sender.ok?"OK":res.sender.detail} · OBS: ${res.obs.ok?"OK":res.obs.detail}`;
+      await sync();
+    }catch(e){$("deckNotice").textContent=e.message}
+  };
   for(const btn of page.buttons){
     const el=document.createElement("button");el.className="deck-btn";
     el.style.borderColor=btn.color;el.textContent=btn.label_th;
-    el.onclick=async()=>{
-      let confirmed=false;
-      if(btn.confirm_required){confirmed=confirm("ยืนยันคำสั่ง: "+btn.label_th+" ?");if(!confirmed)return}
-      try{
-        const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action:btn.action,confirmed});
-        $("deckNotice").textContent=`Sender: ${res.sender.ok?"OK":res.sender.detail} · OBS: ${res.obs.ok?"OK":res.obs.detail}`;
-        await sync();
-      }catch(e){$("deckNotice").textContent=e.message}
-    };
+    el.onclick=()=>runCmd(btn);
     grid.append(el);
+  }
+  if(page.id==="broadcast"&&Array.isArray(obsBridge?.scenes)&&obsBridge.scenes.length){
+    for(const scName of obsBridge.scenes){
+      const el=document.createElement("button");el.className="deck-btn";
+      const isCur=obsBridge.current_scene===scName;
+      el.style.borderColor=isCur?"#22c55e":"#38bdf8";
+      el.textContent=(isCur?"● ":"")+scName;
+      el.onclick=()=>runCmd({label_th:"สลับฉาก "+scName,action:"obs_scene:"+scName,confirm_required:false});
+      grid.append(el);
+    }
   }
 }
 async function sync(){
   if(!token){$("pairView").hidden=false;$("gridView").hidden=true;$("deckTabs").hidden=true;return}
   try{
     const s=await call("/api/deck/state");
-    layout=s.layout;
+    layout=s.layout;obsBridge=s.obs_bridge||null;
     $("pairView").hidden=true;$("gridView").hidden=false;$("deckTabs").hidden=false;
     $("senderBadge").textContent=s.panic_active?"Sender: PANIC":s.mic_muted?"Sender: ไมค์ปิด":"Sender: ปกติ";
     $("senderBadge").className="deck-badge "+(s.panic_active?"bad":s.mic_muted?"":"ok");
-    $("obsBadge").textContent=s.obs_connected?"OBS: เชื่อมต่อ":"OBS: รอเชื่อมต่อ";
+    $("obsBadge").textContent=obsBridge?.current_scene?"OBS: "+obsBridge.current_scene:(s.obs_connected?"OBS: เชื่อมต่อ":"OBS: รอเชื่อมต่อ");
+    $("obsBadge").className="deck-badge "+(s.obs_connected?"ok":"");
+    $("recBadge").hidden=!obsBridge?.recording;
+    $("recBadge").className="deck-badge ok";
+    $("liveBadge").hidden=!obsBridge?.streaming;
     $("deckNotice").textContent=s.panic_active?"โหมดฉุกเฉินทำงาน · ออกได้ที่เครื่องหลักเท่านั้น":"พร้อมใช้งาน";
     renderTabs();renderButtons();
   }catch(e){

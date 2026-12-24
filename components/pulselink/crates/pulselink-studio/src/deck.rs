@@ -184,6 +184,27 @@ impl Default for DeckLayout {
                             action: "stop_screen".into(), required_perm: "obs_control".into(), confirm_required: false,
                         },
                         DeckButton {
+                            id: "obs_replay_save".into(), label_th: "บันทึก Replay".into(), label_en: "Save Replay".into(),
+                            icon: "bookmark".into(), color: "#38bdf8".into(), target: DeckTarget::Obs,
+                            action: "obs_replay_save".into(), required_perm: "obs_control".into(), confirm_required: false,
+                        },
+                        DeckButton {
+                            id: "obs_rec_start".into(), label_th: "เริ่มอัดคลิป".into(), label_en: "Start Rec".into(),
+                            icon: "circle".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
+                            action: "obs_record_start".into(), required_perm: "obs_control".into(), confirm_required: false,
+                        },
+                        DeckButton {
+                            id: "obs_rec_stop".into(), label_th: "หยุดอัดคลิป".into(), label_en: "Stop Rec".into(),
+                            icon: "square".into(), color: "#f97316".into(), target: DeckTarget::Obs,
+                            action: "obs_record_stop".into(), required_perm: "obs_control".into(), confirm_required: true,
+                        },
+                        DeckButton {
+                            id: "obs_brb_scene".into(), label_th: "ฉาก BRB".into(), label_en: "BRB Scene".into(),
+                            icon: "eye-off".into(), color: "#8b5cf6".into(), target: DeckTarget::Obs,
+                            action: format!("obs_scene:{}", pulselink_proto::PANIC_BRB_SCENE_NAME),
+                            required_perm: "scene".into(), confirm_required: false,
+                        },
+                        DeckButton {
                             id: "obs_live_start".into(), label_th: "เริ่มไลฟ์".into(), label_en: "Go Live".into(),
                             icon: "radio".into(), color: "#ef4444".into(), target: DeckTarget::Obs,
                             action: "live_start".into(), required_perm: "broadcast".into(), confirm_required: true,
@@ -367,7 +388,17 @@ impl DeckRuntime {
             a if a.starts_with("profile:") => perms.mixer,
             "camera_on" | "camera_off" | "camera_privacy_toggle" => perms.camera,
             "scene_switch" => perms.scene,
-            "stop_screen" | "obs_record_start" | "obs_record_stop" => perms.obs_control,
+            a if a.starts_with("obs_scene:") => perms.scene && a.len() > "obs_scene:".len(),
+            "stop_screen" | "obs_record_start" | "obs_replay_save" | "obs_replay_start" => perms.obs_control,
+            "obs_record_stop" => {
+                if !perms.obs_control {
+                    return Err("OBS control permission is disabled for this device".into());
+                }
+                if !req.confirmed {
+                    return Err("Explicit confirmation required to stop recording".into());
+                }
+                true
+            }
             "live_start" | "live_stop" => {
                 if !perms.broadcast {
                     return Err("Broadcast permission is disabled for this device".into());
@@ -499,6 +530,36 @@ mod tests {
         let json = export_layout_sanitized(&deck.layout).unwrap();
         assert!(!json.contains(&dev.token));
         assert!(!json.contains(&ch.pin));
+        // Layout export check
         assert!(json.contains("mic_mute"));
+    }
+
+    #[test]
+    fn obs_bridge_actions_require_permissions_and_confirmation() {
+        let mut deck = DeckRuntime::default();
+        let basic = DeckPermissions::default();
+        let now = 50_000;
+        let cmd = |id: &str, action: &str, confirmed: bool| DeckCommandRequest {
+            request_id: id.into(),
+            issued_at_ms: now,
+            ttl_ms: 5_000,
+            action: action.into(),
+            confirmed,
+            value: None,
+        };
+        assert!(deck.validate_command(&basic, &cmd("b1", "obs_replay_save", false), now).is_err());
+        assert!(deck.validate_command(&basic, &cmd("b2", "obs_scene:Gaming", false), now).is_err());
+
+        let ctrl = DeckPermissions {
+            obs_control: true,
+            scene: true,
+            ..Default::default()
+        };
+        assert!(deck.validate_command(&ctrl, &cmd("b3", "obs_replay_save", false), now).is_ok());
+        assert!(deck.validate_command(&ctrl, &cmd("b4", "obs_scene:Gaming", false), now).is_ok());
+        assert!(deck.validate_command(&ctrl, &cmd("b5", "obs_record_start", false), now).is_ok());
+        assert!(deck.validate_command(&ctrl, &cmd("b6", "obs_record_stop", false), now).is_err());
+        assert!(deck.validate_command(&ctrl, &cmd("b7", "obs_record_stop", true), now).is_ok());
+        assert!(deck.validate_command(&ctrl, &cmd("b8", "live_stop", true), now).is_err());
     }
 }

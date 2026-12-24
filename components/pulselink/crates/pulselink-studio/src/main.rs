@@ -11,6 +11,7 @@ mod encoder;
 mod h264_mf;
 mod icons;
 mod mixer;
+mod obs_bridge;
 mod screen;
 mod server;
 mod updater;

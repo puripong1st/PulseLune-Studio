@@ -1,6 +1,8 @@
 //! PulseLune OBS sources for desktop video, webcam, LAN audio and return audio.
 
 #[allow(dead_code)]
+mod control_bridge;
+#[allow(dead_code)]
 mod recovery;
 #[allow(dead_code)]
 mod replay;
@@ -190,11 +192,35 @@ struct ObsApi {
     obs_data_set_int: Option<unsafe extern "C" fn(*mut c_void, *const c_char, i64)>,
     obs_data_set_string: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
     obs_data_release: Option<unsafe extern "C" fn(*mut c_void)>,
+    bfree: Option<unsafe extern "C" fn(*mut c_void)>,
+    obs_scene_create: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
+    obs_scene_get_source: Option<unsafe extern "C" fn(*const c_void) -> *mut c_void>,
+    obs_scene_release: Option<unsafe extern "C" fn(*mut c_void)>,
+    obs_source_set_muted: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    obs_source_get_output_flags: Option<unsafe extern "C" fn(*const c_void) -> u32>,
+}
+
+#[repr(C)]
+struct ObsFrontendSourceList {
+    array: *mut *mut c_void,
+    num: usize,
+    capacity: usize,
 }
 
 struct ObsFrontendApi {
     obs_frontend_get_current_scene: Option<unsafe extern "C" fn() -> *mut c_void>,
+    obs_frontend_set_current_scene: Option<unsafe extern "C" fn(*mut c_void)>,
+    obs_frontend_get_scenes: Option<unsafe extern "C" fn(*mut ObsFrontendSourceList)>,
     obs_frontend_get_main_window_handle: Option<unsafe extern "C" fn() -> *mut c_void>,
+    obs_frontend_recording_start: Option<unsafe extern "C" fn()>,
+    obs_frontend_recording_stop: Option<unsafe extern "C" fn()>,
+    obs_frontend_recording_active: Option<unsafe extern "C" fn() -> bool>,
+    obs_frontend_streaming_start: Option<unsafe extern "C" fn()>,
+    obs_frontend_streaming_stop: Option<unsafe extern "C" fn()>,
+    obs_frontend_streaming_active: Option<unsafe extern "C" fn() -> bool>,
+    obs_frontend_replay_buffer_save: Option<unsafe extern "C" fn()>,
+    obs_frontend_replay_buffer_start: Option<unsafe extern "C" fn()>,
+    obs_frontend_replay_buffer_active: Option<unsafe extern "C" fn() -> bool>,
 }
 
 unsafe impl Send for ObsFrontendApi {}
@@ -274,6 +300,12 @@ unsafe fn init_obs_api() -> bool {
         obs_data_set_int: resolve_sym(hmod, b"obs_data_set_int\0"),
         obs_data_set_string: resolve_sym(hmod, b"obs_data_set_string\0"),
         obs_data_release: resolve_sym(hmod, b"obs_data_release\0"),
+        bfree: resolve_sym(hmod, b"bfree\0"),
+        obs_scene_create: resolve_sym(hmod, b"obs_scene_create\0"),
+        obs_scene_get_source: resolve_sym(hmod, b"obs_scene_get_source\0"),
+        obs_scene_release: resolve_sym(hmod, b"obs_scene_release\0"),
+        obs_source_set_muted: resolve_sym(hmod, b"obs_source_set_muted\0"),
+        obs_source_get_output_flags: resolve_sym(hmod, b"obs_source_get_output_flags\0"),
     });
     true
 }
@@ -1958,13 +1990,326 @@ unsafe extern "C" fn tools_menu_clicked(_private_data: *mut c_void) {
     tools_panel::open_panel();
 }
 
+struct RealObsBackend;
+
+unsafe fn with_obs_scenes<F, R>(f: F) -> Option<R>
+where
+    F: FnOnce(&ObsApi, &ObsFrontendApi, &[*mut c_void]) -> R,
+{
+    let api = OBS_API.get()?;
+    let fe = OBS_FRONTEND_API.get()?;
+    let get_scenes = fe.obs_frontend_get_scenes?;
+    let rel_src = api.obs_source_release?;
+    let mut list = ObsFrontendSourceList {
+        array: ptr::null_mut(),
+        num: 0,
+        capacity: 0,
+    };
+    get_scenes(&mut list);
+    let slice = if list.array.is_null() || list.num == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(list.array, list.num)
+    };
+    let out = f(api, fe, slice);
+    for &src in slice {
+        if !src.is_null() {
+            rel_src(src);
+        }
+    }
+    if !list.array.is_null() {
+        if let Some(bfree) = api.bfree {
+            bfree(list.array as *mut c_void);
+        }
+    }
+    Some(out)
+}
+
+impl control_bridge::BridgeBackend for RealObsBackend {
+    fn status(&self) -> control_bridge::BridgeStatusSnapshot {
+        run_on_obs_ui_thread(|| {
+            let mut snap = control_bridge::BridgeStatusSnapshot {
+                obs_connected: true,
+                plugin_version: telemetry::PLUGIN_VERSION.to_string(),
+                ..Default::default()
+            };
+            unsafe {
+                if let (Some(api), Some(fe)) = (OBS_API.get(), OBS_FRONTEND_API.get()) {
+                    if let (Some(get_cur), Some(get_name), Some(rel)) = (
+                        fe.obs_frontend_get_current_scene,
+                        api.obs_source_get_name,
+                        api.obs_source_release,
+                    ) {
+                        let s = get_cur();
+                        if !s.is_null() {
+                            snap.current_scene = read_c_string(get_name(s));
+                            rel(s);
+                        }
+                    }
+                    if let Some(rec) = fe.obs_frontend_recording_active {
+                        snap.recording = rec();
+                    }
+                    if let Some(str_a) = fe.obs_frontend_streaming_active {
+                        snap.streaming = str_a();
+                    }
+                    if let Some(rep) = fe.obs_frontend_replay_buffer_active {
+                        snap.replay_active = rep();
+                    }
+                    with_obs_scenes(|api, _, scenes| {
+                        if let Some(get_name) = api.obs_source_get_name {
+                            for &s in scenes {
+                                if !s.is_null() {
+                                    snap.scenes.push(read_c_string(get_name(s)));
+                                }
+                            }
+                        }
+                    });
+                    snap.brb_scene_exists = snap
+                        .scenes
+                        .iter()
+                        .any(|n| n == pulselink_proto::PANIC_BRB_SCENE_NAME);
+                }
+            }
+            snap
+        })
+        .unwrap_or_default()
+    }
+
+    fn switch_scene(&self, scene_name: &str) -> Result<String, String> {
+        let target = scene_name.to_string();
+        run_on_obs_ui_thread(move || -> Result<String, String> {
+            unsafe {
+                with_obs_scenes(|api, fe, scenes| {
+                    let set_cur = fe
+                        .obs_frontend_set_current_scene
+                        .ok_or("obs_frontend_set_current_scene unavailable")?;
+                    let get_name = api
+                        .obs_source_get_name
+                        .ok_or("obs_source_get_name unavailable")?;
+                    for &s in scenes {
+                        if !s.is_null() && read_c_string(get_name(s)) == target {
+                            set_cur(s);
+                            return Ok(target);
+                        }
+                    }
+                    Err(format!("Scene '{target}' not found in OBS"))
+                })
+                .ok_or_else(|| "OBS scene list API unavailable".to_string())?
+            }
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+    }
+
+    fn mute_audio_sources(&self, muted: bool) -> Result<usize, String> {
+        run_on_obs_ui_thread(move || -> Result<usize, String> {
+            let api = OBS_API.get().ok_or("OBS API unavailable")?;
+            let enum_fn = api.obs_enum_sources.ok_or("obs_enum_sources unavailable")?;
+            let set_muted = api
+                .obs_source_set_muted
+                .ok_or("obs_source_set_muted unavailable")?;
+            let get_flags = api
+                .obs_source_get_output_flags
+                .ok_or("obs_source_get_output_flags unavailable")?;
+            struct Ctx {
+                muted: bool,
+                count: usize,
+                set_muted: unsafe extern "C" fn(*mut c_void, bool),
+                get_flags: unsafe extern "C" fn(*const c_void) -> u32,
+            }
+            unsafe extern "C" fn cb(param: *mut c_void, source: *mut c_void) -> bool {
+                let ctx = &mut *(param as *mut Ctx);
+                if ((ctx.get_flags)(source) & OBS_SOURCE_AUDIO) != 0 {
+                    (ctx.set_muted)(source, ctx.muted);
+                    ctx.count += 1;
+                }
+                true
+            }
+            let mut ctx = Ctx {
+                muted,
+                count: 0,
+                set_muted,
+                get_flags,
+            };
+            unsafe {
+                enum_fn(cb, &mut ctx as *mut Ctx as *mut c_void);
+            }
+            Ok(ctx.count)
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+    }
+
+    fn panic_brb(&self, brb_name: &str) -> Result<control_bridge::PanicOutcome, String> {
+        let name = brb_name.to_string();
+        let muted_sources = self.mute_audio_sources(true).unwrap_or(0);
+        let switch_res = run_on_obs_ui_thread(move || -> Result<(bool, bool), String> {
+            unsafe {
+                let existed = with_obs_scenes(|api, fe, scenes| {
+                    let set_cur = fe.obs_frontend_set_current_scene?;
+                    let get_name = api.obs_source_get_name?;
+                    for &s in scenes {
+                        if !s.is_null() && read_c_string(get_name(s)) == name {
+                            set_cur(s);
+                            return Some(true);
+                        }
+                    }
+                    Some(false)
+                })
+                .flatten()
+                .unwrap_or(false);
+                if existed {
+                    return Ok((false, true));
+                }
+                let api = OBS_API.get().ok_or("OBS API unavailable")?;
+                let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+                let scene_create = api.obs_scene_create.ok_or("obs_scene_create unavailable")?;
+                let scene_src_fn = api
+                    .obs_scene_get_source
+                    .ok_or("obs_scene_get_source unavailable")?;
+                let scene_rel = api.obs_scene_release.ok_or("obs_scene_release unavailable")?;
+                let set_cur = fe
+                    .obs_frontend_set_current_scene
+                    .ok_or("obs_frontend_set_current_scene unavailable")?;
+                let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+                let scene = scene_create(cname.as_ptr());
+                if scene.is_null() {
+                    return Err("Failed to create BRB scene".into());
+                }
+                let src = scene_src_fn(scene);
+                let switched = if !src.is_null() {
+                    set_cur(src);
+                    true
+                } else {
+                    false
+                };
+                scene_rel(scene);
+                Ok((true, switched))
+            }
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))?;
+        Ok(control_bridge::PanicOutcome {
+            brb_scene: brb_name.to_string(),
+            brb_created: switch_res.0,
+            switched_to_brb: switch_res.1,
+            muted_sources,
+        })
+    }
+
+    fn recording_set(&self, active: bool) -> Result<bool, String> {
+        run_on_obs_ui_thread(move || -> Result<bool, String> {
+            let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+            unsafe {
+                if active {
+                    (fe.obs_frontend_recording_start.ok_or("recording_start unavailable")?)();
+                } else {
+                    (fe.obs_frontend_recording_stop.ok_or("recording_stop unavailable")?)();
+                }
+                Ok(fe.obs_frontend_recording_active.map(|f| f()).unwrap_or(active))
+            }
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+    }
+
+    fn streaming_set(&self, active: bool) -> Result<bool, String> {
+        run_on_obs_ui_thread(move || -> Result<bool, String> {
+            let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+            unsafe {
+                if active {
+                    (fe.obs_frontend_streaming_start.ok_or("streaming_start unavailable")?)();
+                } else {
+                    (fe.obs_frontend_streaming_stop.ok_or("streaming_stop unavailable")?)();
+                }
+                Ok(fe.obs_frontend_streaming_active.map(|f| f()).unwrap_or(active))
+            }
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+    }
+
+    fn replay_save(&self) -> Result<String, String> {
+        run_on_obs_ui_thread(|| -> Result<String, String> {
+            let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+            unsafe {
+                let active = fe.obs_frontend_replay_buffer_active.map(|f| f()).unwrap_or(false);
+                if !active {
+                    return Err("Replay Buffer is not active in OBS".into());
+                }
+                (fe.obs_frontend_replay_buffer_save.ok_or("replay_buffer_save unavailable")?)();
+                Ok("Replay saved".into())
+            }
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+    }
+
+    fn replay_start(&self) -> Result<bool, String> {
+        run_on_obs_ui_thread(|| -> Result<bool, String> {
+            let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+            unsafe {
+                (fe.obs_frontend_replay_buffer_start.ok_or("replay_buffer_start unavailable")?)();
+                Ok(fe.obs_frontend_replay_buffer_active.map(|f| f()).unwrap_or(false))
+            }
+        })
+        .unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+    }
+
+    fn auto_setup(
+        &self,
+        include_music: bool,
+        include_cam: bool,
+        vod_exclude_track2: bool,
+    ) -> Result<control_bridge::AutoSetupOutcome, String> {
+        let rep = run_one_click_auto_setup(include_music, include_cam, vod_exclude_track2)?;
+        // Also ensure the branded Panic BRB scene exists without stealing focus.
+        let brb_created = run_on_obs_ui_thread(|| unsafe {
+            let brb = pulselink_proto::PANIC_BRB_SCENE_NAME;
+            let exists = with_obs_scenes(|api, _, scenes| {
+                let get_name = api.obs_source_get_name?;
+                Some(scenes.iter().any(|&s| !s.is_null() && read_c_string(get_name(s)) == brb))
+            })
+            .flatten()
+            .unwrap_or(false);
+            if exists {
+                return false;
+            }
+            if let Some(api) = OBS_API.get() {
+                if let (Some(create), Some(rel)) = (api.obs_scene_create, api.obs_scene_release) {
+                    let cname = CString::new(brb).unwrap();
+                    let sc = create(cname.as_ptr());
+                    if !sc.is_null() {
+                        rel(sc);
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .unwrap_or(false);
+        Ok(control_bridge::AutoSetupOutcome {
+            created: rep.created,
+            skipped: rep.skipped,
+            brb_created,
+            vod_track2_excluded: rep.vod_track2_excluded,
+        })
+    }
+}
+
 unsafe fn register_tools_menu_item() -> bool {
     let hmod = GetModuleHandleA(b"obs-frontend-api.dll\0".as_ptr());
     if hmod == 0 { return false; }
     let _ = OBS_FRONTEND_API.set(ObsFrontendApi {
         obs_frontend_get_current_scene: resolve_sym(hmod, b"obs_frontend_get_current_scene\0"),
+        obs_frontend_set_current_scene: resolve_sym(hmod, b"obs_frontend_set_current_scene\0"),
+        obs_frontend_get_scenes: resolve_sym(hmod, b"obs_frontend_get_scenes\0"),
         obs_frontend_get_main_window_handle: resolve_sym(hmod, b"obs_frontend_get_main_window_handle\0"),
+        obs_frontend_recording_start: resolve_sym(hmod, b"obs_frontend_recording_start\0"),
+        obs_frontend_recording_stop: resolve_sym(hmod, b"obs_frontend_recording_stop\0"),
+        obs_frontend_recording_active: resolve_sym(hmod, b"obs_frontend_recording_active\0"),
+        obs_frontend_streaming_start: resolve_sym(hmod, b"obs_frontend_streaming_start\0"),
+        obs_frontend_streaming_stop: resolve_sym(hmod, b"obs_frontend_streaming_stop\0"),
+        obs_frontend_streaming_active: resolve_sym(hmod, b"obs_frontend_streaming_active\0"),
+        obs_frontend_replay_buffer_save: resolve_sym(hmod, b"obs_frontend_replay_buffer_save\0"),
+        obs_frontend_replay_buffer_start: resolve_sym(hmod, b"obs_frontend_replay_buffer_start\0"),
+        obs_frontend_replay_buffer_active: resolve_sym(hmod, b"obs_frontend_replay_buffer_active\0"),
     });
+    control_bridge::start_bridge(Arc::new(RealObsBackend), pulselink_proto::DEFAULT_OBS_BRIDGE_PORT);
     let Some(add_item): Option<ObsFrontendAddToolsMenuItemFn> = resolve_sym(hmod, b"obs_frontend_add_tools_menu_item\0") else {
         return false;
     };
@@ -1974,6 +2319,7 @@ unsafe fn register_tools_menu_item() -> bool {
 
 #[no_mangle]
 pub extern "C" fn obs_module_unload() {
+    control_bridge::stop_bridge();
     tools_panel::close_panel();
     DISCOVERY_STOP.store(true, Ordering::Release);
     if let Some(worker) = DISCOVERY_WORKER.lock().unwrap().take() { let _ = worker.join(); }

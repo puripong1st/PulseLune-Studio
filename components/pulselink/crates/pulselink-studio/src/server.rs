@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 const UI_HTML: &[u8] = include_bytes!("../../../ui/index.html");
 const DECK_HTML: &[u8] = include_bytes!("../../../ui/deck.html");
 const L10N_JS: &[u8] = include_bytes!("../../../ui/l10n.js");
+const QR_JS: &[u8] = include_bytes!("../../../ui/qr.js");
 const APP_ICO: &[u8] = include_bytes!("../app.ico");
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../../../assets/pulselune-mark.png");
 const WEB_MANIFEST: &[u8] = br##"{"name":"PulseLune Studio","short_name":"PulseLune","start_url":"/","display":"standalone","background_color":"#0b102b","theme_color":"#0b102b","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"},{"src":"/favicon.ico","sizes":"64x64 32x32 16x16","type":"image/x-icon"}]}"##;
@@ -67,6 +68,7 @@ struct StateResponse {
     companion: crate::config::CompanionStatus,
     update_info: crate::config::UpdateInfo,
     has_update_token: bool,
+    has_obs_bridge_token: bool,
     config: crate::config::StudioConfig,
     apps: Vec<crate::config::AudioAppInfo>,
     running_exes: Vec<String>,
@@ -518,6 +520,22 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 send(&mut stream, "200 OK", "text/html; charset=utf-8", DECK_HTML, false, false);
                 return;
             }
+            if method == "GET" && path == "/glass.css" {
+                send(&mut stream, "200 OK", "text/css; charset=utf-8", include_bytes!("../../../ui/glass.css"), true, false);
+                return;
+            }
+            if method == "GET" && path == "/icon.png" {
+                send(&mut stream, "200 OK", "image/png", APP_ICON_PNG, true, false);
+                return;
+            }
+            if method == "GET" && path == "/favicon.ico" {
+                send(&mut stream, "200 OK", "image/x-icon", APP_ICO, true, false);
+                return;
+            }
+            if method == "GET" && path == "/manifest.webmanifest" {
+                send(&mut stream, "200 OK", "application/manifest+json", WEB_MANIFEST, true, false);
+                return;
+            }
             if method == "POST" && path == "/api/deck/pair" {
                 handle_deck_pair(&mut stream, &state, &body, false);
                 return;
@@ -720,6 +738,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
             ("GET", "/glass.css") => send(&mut stream, "200 OK","text/css; charset=utf-8",include_bytes!("../../../ui/glass.css"),false,keep_alive),
             ("GET", "/l10n.js") => send(&mut stream, "200 OK","text/javascript; charset=utf-8",L10N_JS,false,keep_alive),
+            ("GET", "/qr.js") => send(&mut stream, "200 OK","text/javascript; charset=utf-8",QR_JS,true,keep_alive),
             ("GET", "/lune.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/lune.svg"),false,keep_alive),
             ("GET", "/mark.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/mark.svg"),true,keep_alive),
             ("GET", "/favicon.ico") => send(&mut stream, "200 OK","image/x-icon",APP_ICO,true,keep_alive),
@@ -797,20 +816,37 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let res = state.deck.lock().unwrap().start_pairing(perms, crate::deck::now_unix_ms());
                 match res {
                     Ok(ch) => {
+                        let lan_ip = state.companion.lock().unwrap().lan_ip.clone();
+                        let port = state.config.lock().unwrap().web_port;
+                        let host = if lan_ip.is_empty() { "127.0.0.1".to_string() } else { lan_ip };
+                        let deck_url = format!("http://{host}:{port}/deck?pin={}", ch.pin);
                         let out = serde_json::json!({
                             "ok": true,
                             "pin": ch.pin,
                             "expires_at_ms": ch.expires_at_ms,
                             "permissions": ch.granted_permissions,
+                            "deck_url": deck_url,
                             "tls_required_for_lan_phones": true,
                             "ios_android_trust_verified": false,
-                            "qr_payload": format!("pulselune-deck://pair?pin={}&nonce={}", ch.pin, ch.nonce)
+                            "qr_payload": deck_url,
                         });
                         send(&mut stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
                     }
                     Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
                 }
             }
+            ("GET", "/api/obs/status") => handle_obs_status(&mut stream, &state, keep_alive),
+            ("POST", "/api/obs/pair") => handle_obs_pair(&mut stream, &state, &body, keep_alive),
+            ("POST", "/api/obs/unpair") => {
+                let res = {
+                    let mut c = state.config.lock().unwrap();
+                    let mut next = c.clone();
+                    next.obs_bridge_token.clear();
+                    next.save().map(|_| *c = next)
+                };
+                send_save_result(&mut stream, res, keep_alive)
+            }
+            ("POST", "/api/obs/command") => handle_obs_command(&mut stream, &state, &body, keep_alive),
             ("GET", "/api/deck/devices") => {
                 let list = state.deck.lock().unwrap().list_public_devices();
                 let out = serde_json::json!({"ok": true, "devices": list, "tls_required_for_lan_phones": true, "ios_android_trust_verified": false});
@@ -924,7 +960,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let mut cfg_clone = state.config.lock().unwrap().clone();
                 let has_update_token = !cfg_clone.update_token.is_empty()
                     || std::env::var("PULSELUNE_GITHUB_TOKEN").is_ok_and(|v| !v.trim().is_empty());
+                let has_obs_bridge_token = !cfg_clone.obs_bridge_token.is_empty();
                 cfg_clone.update_token.clear(); // Never expose GitHub token over HTTP.
+                cfg_clone.obs_bridge_token.clear(); // Never expose OBS bridge token over HTTP.
                 let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
                 let eff_fec = cfg_clone.effective_fec(&comp.detected_link_type, obs_wifi);
                 let resp = StateResponse {
@@ -965,6 +1003,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     companion: comp,
                     update_info: state.update_info.lock().unwrap().clone(),
                     has_update_token,
+                    has_obs_bridge_token,
                     config: cfg_clone,
                     apps: state.apps.lock().unwrap().clone(),
                     running_exes: state.running_exes.lock().unwrap().clone(),
@@ -989,12 +1028,32 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 send_save_result(&mut stream, result, keep_alive)
             }
             ("POST", "/api/panic") => {
-                let result = serde_json::from_str::<PanicReq>(&body).map_err(|e| e.to_string())
-                    .and_then(|r| {
-                        if !r.active && r.confirmed != Some(true) { return Err("Confirm exiting Panic Mode".into()); }
-                        state.set_panic(r.active)
-                    });
-                send_save_result(&mut stream, result, keep_alive)
+                let parsed = serde_json::from_str::<PanicReq>(&body).map_err(|e| e.to_string());
+                match parsed {
+                    Ok(r) => {
+                        if !r.active && r.confirmed != Some(true) {
+                            send_save_result(&mut stream, Err("Confirm exiting Panic Mode".into()), keep_alive)
+                        } else {
+                            let local_res = state.set_panic(r.active);
+                            let obs_outcome = if r.active {
+                                Some(dispatch_obs_bridge(&state, "panic_brb", serde_json::json!({})))
+                            } else {
+                                None
+                            };
+                            let out = serde_json::json!({
+                                "ok": local_res.is_ok(),
+                                "saved": local_res.is_ok(),
+                                "error": local_res.err(),
+                                "obs_bridge": obs_outcome.map(|res| match res {
+                                    Ok(v) => v,
+                                    Err(e) => serde_json::json!({"ok": false, "error": e}),
+                                }),
+                            });
+                            send(&mut stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+                        }
+                    }
+                    Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
+                }
             }
             ("POST", "/api/mic_test") => {
                 if let Ok(r) = serde_json::from_str::<MicTestReq>(&body) {
@@ -1571,6 +1630,199 @@ fn handle_deck_pair(stream: &mut TcpStream, state: &SharedState, body: &str, kee
     }
 }
 
+fn resolve_obs_bridge_target(state: &SharedState) -> (String, u16, String) {
+    let (manual_host, port, token) = {
+        let cfg = state.config.lock().unwrap();
+        (cfg.obs_bridge_host.trim().to_string(), cfg.obs_bridge_port, cfg.obs_bridge_token.clone())
+    };
+    let host = if !manual_host.is_empty() {
+        manual_host
+    } else {
+        let eff = state.effective_target_ip();
+        if eff.is_empty() { "127.0.0.1".to_string() } else { eff }
+    };
+    let port = if port == 0 {
+        pulselink_proto::DEFAULT_OBS_BRIDGE_PORT
+    } else {
+        port
+    };
+    (host, port, token)
+}
+
+fn dispatch_obs_bridge(
+    state: &SharedState,
+    op: &str,
+    extra: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let (host, port, token) = resolve_obs_bridge_target(state);
+    crate::obs_bridge::send_authed(&host, port, &token, op, extra)
+}
+
+fn handle_obs_status(stream: &mut TcpStream, state: &SharedState, keep_alive: bool) -> bool {
+    let (host, port, token) = resolve_obs_bridge_target(state);
+    let paired = !token.is_empty();
+    let out = if !paired {
+        let reachable = crate::obs_bridge::call_bridge(&host, port, serde_json::json!({"op": "hello"}))
+            .map(|v| v["ok"].as_bool() == Some(true))
+            .unwrap_or(false);
+        serde_json::json!({
+            "ok": true,
+            "paired": false,
+            "reachable": reachable,
+            "bridge_addr": format!("{host}:{port}"),
+            "status": serde_json::Value::Null,
+        })
+    } else {
+        match crate::obs_bridge::send_authed(&host, port, &token, "status", serde_json::json!({})) {
+            Ok(val) => serde_json::json!({
+                "ok": true,
+                "paired": true,
+                "reachable": true,
+                "bridge_addr": format!("{host}:{port}"),
+                "status": val["status"],
+            }),
+            Err(e) => serde_json::json!({
+                "ok": true,
+                "paired": true,
+                "reachable": false,
+                "bridge_addr": format!("{host}:{port}"),
+                "error": e,
+                "status": serde_json::Value::Null,
+            }),
+        }
+    };
+    send(stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+}
+
+fn handle_obs_pair(stream: &mut TcpStream, state: &SharedState, body: &str, keep_alive: bool) -> bool {
+    #[derive(Deserialize)]
+    struct ObsPairReq {
+        #[serde(default)]
+        host: String,
+        #[serde(default)]
+        port: u16,
+        #[serde(default)]
+        pin: String,
+        #[serde(default)]
+        auto_local: bool,
+    }
+    let req = match serde_json::from_str::<ObsPairReq>(body) {
+        Ok(r) => r,
+        Err(e) => return send_save_result(stream, Err(e.to_string()), keep_alive),
+    };
+    let port = if req.port == 0 { pulselink_proto::DEFAULT_OBS_BRIDGE_PORT } else { req.port };
+    let (default_host, _, _) = resolve_obs_bridge_target(state);
+    let host = if req.auto_local {
+        "127.0.0.1".to_string()
+    } else if !req.host.trim().is_empty() {
+        req.host.trim().to_string()
+    } else {
+        default_host
+    };
+    if host != "127.0.0.1" && host != "localhost" && !valid_target(&host) {
+        return send_save_result(stream, Err("Invalid OBS bridge IPv4 address".into()), keep_alive);
+    }
+    let sender_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PulseLune-Sender".into());
+    let pair_res = if req.auto_local {
+        crate::obs_bridge::auto_pair_local(port, &sender_name)
+    } else {
+        crate::obs_bridge::pair_with_pin(&host, port, &req.pin, &sender_name)
+    };
+    match pair_res {
+        Ok(val) => {
+            let Some(token) = val["token"].as_str().filter(|t| t.len() >= 32) else {
+                return send_save_result(stream, Err("Invalid token returned by OBS bridge".into()), keep_alive);
+            };
+            let save_res = {
+                let mut c = state.config.lock().unwrap();
+                let mut next = c.clone();
+                next.obs_bridge_host = host.clone();
+                next.obs_bridge_port = port;
+                next.obs_bridge_token = token.to_string();
+                next.save().map(|_| *c = next)
+            };
+            if let Err(e) = save_res {
+                return send_save_result(stream, Err(e), keep_alive);
+            }
+            let out = serde_json::json!({
+                "ok": true,
+                "paired": true,
+                "bridge_addr": format!("{host}:{port}"),
+                "plugin_version": val["plugin_version"],
+                "status": val["status"],
+            });
+            send(stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+        }
+        Err(e) => {
+            let out = serde_json::json!({"ok": false, "error": e});
+            send(stream, "400 Bad Request", "application/json", out.to_string().as_bytes(), false, keep_alive)
+        }
+    }
+}
+
+fn handle_obs_command(stream: &mut TcpStream, state: &SharedState, body: &str, keep_alive: bool) -> bool {
+    #[derive(Deserialize)]
+    struct ObsCmdReq {
+        action: String,
+        #[serde(default)]
+        scene: String,
+        #[serde(default)]
+        confirmed: bool,
+        #[serde(default)]
+        muted: bool,
+        #[serde(default = "obs_yes")]
+        include_music: bool,
+        #[serde(default = "obs_yes")]
+        include_cam: bool,
+        #[serde(default = "obs_yes")]
+        vod_exclude_track2: bool,
+    }
+    fn obs_yes() -> bool { true }
+    let req = match serde_json::from_str::<ObsCmdReq>(body) {
+        Ok(r) => r,
+        Err(e) => return send_save_result(stream, Err(e.to_string()), keep_alive),
+    };
+    let (op, extra) = match req.action.as_str() {
+        "scene_switch" => ("scene_switch", serde_json::json!({"scene": req.scene})),
+        "panic_brb" => {
+            let _ = state.set_panic(true);
+            ("panic_brb", serde_json::json!({}))
+        }
+        "mute_obs_mics" => ("mute_obs_mics", serde_json::json!({"muted": req.muted})),
+        "record_start" => ("record_start", serde_json::json!({})),
+        "record_stop" => {
+            if !req.confirmed {
+                return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Confirmation required to stop recording"}"#, false, keep_alive);
+            }
+            ("record_stop", serde_json::json!({"confirmed": true}))
+        }
+        "live_start" | "live_stop" => {
+            if !req.confirmed {
+                return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Confirmation required for live start/stop"}"#, false, keep_alive);
+            }
+            (req.action.as_str(), serde_json::json!({"confirmed": true}))
+        }
+        "replay_save" => ("replay_save", serde_json::json!({})),
+        "replay_start" => ("replay_start", serde_json::json!({})),
+        "auto_setup" => (
+            "auto_setup",
+            serde_json::json!({
+                "include_music": req.include_music,
+                "include_cam": req.include_cam,
+                "vod_exclude_track2": req.vod_exclude_track2,
+            }),
+        ),
+        _ => return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Unknown OBS action"}"#, false, keep_alive),
+    };
+    match dispatch_obs_bridge(state, op, extra) {
+        Ok(val) => send(stream, "200 OK", "application/json", val.to_string().as_bytes(), false, keep_alive),
+        Err(e) => {
+            let out = serde_json::json!({"ok": false, "error": e});
+            send(stream, "502 Bad Gateway", "application/json", out.to_string().as_bytes(), false, keep_alive)
+        }
+    }
+}
+
 fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option<&str>, keep_alive: bool) -> bool {
     let Some(tok) = bearer else {
         return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Missing bearer token"}"#, false, keep_alive);
@@ -1582,13 +1834,28 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         };
         (perms, deck.layout.clone())
     };
+    let obs_bridge_status = {
+        let (_, _, bridge_tok) = resolve_obs_bridge_target(state);
+        if bridge_tok.is_empty() {
+            serde_json::Value::Null
+        } else {
+            dispatch_obs_bridge(state, "status", serde_json::json!({}))
+                .ok()
+                .map(|v| v["status"].clone())
+                .unwrap_or(serde_json::Value::Null)
+        }
+    };
+    let obs_connected = obs_bridge_status["obs_connected"].as_bool().unwrap_or(false)
+        || state.obs_audio_active.load(Ordering::Relaxed)
+        || state.obs_mic_active.load(Ordering::Relaxed);
     let cfg = state.config.lock().unwrap();
     let out = serde_json::json!({
         "ok": true,
         "panic_active": cfg.panic_active,
         "mic_muted": cfg.mic_muted,
         "active_profile": cfg.active_profile,
-        "obs_connected": state.obs_audio_active.load(Ordering::Relaxed) || state.obs_mic_active.load(Ordering::Relaxed),
+        "obs_connected": obs_connected,
+        "obs_bridge": obs_bridge_status,
         "screen_active": screen::is_active(),
         "permissions": perms,
         "layout": layout,
@@ -1618,13 +1885,22 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
             return send(stream, "403 Forbidden", "application/json", out.to_string().as_bytes(), false, keep_alive);
         }
     }
+    let obs_outcome = |op: &str, payload: serde_json::Value| -> crate::deck::TargetOutcome {
+        match dispatch_obs_bridge(state, op, payload) {
+            Ok(val) => crate::deck::TargetOutcome {
+                ok: true,
+                detail: val["detail"].as_str().unwrap_or("OK").to_string(),
+            },
+            Err(e) => crate::deck::TargetOutcome { ok: false, detail: e },
+        }
+    };
     let (sender_res, obs_res) = match req.action.as_str() {
         "panic_on" => {
             let s = match state.set_panic(true) {
                 Ok(()) => crate::deck::TargetOutcome { ok: true, detail: "Panic engaged & saved".into() },
                 Err(e) => crate::deck::TargetOutcome { ok: true, detail: format!("Panic engaged (save failed: {e})") },
             };
-            let o = crate::deck::TargetOutcome { ok: false, detail: "OBS direct sources require OBS bridge confirmation".into() };
+            let o = obs_outcome("panic_brb", serde_json::json!({}));
             (s, o)
         }
         "set_mic_muted:true" => match state.set_mic_muted(true) {
@@ -1652,13 +1928,38 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
                 Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
             }
         }
+        a if a.starts_with("obs_scene:") => {
+            let scene = &a["obs_scene:".len()..];
+            let o = obs_outcome("scene_switch", serde_json::json!({"scene": scene}));
+            (crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }, o)
+        }
+        "obs_replay_save" => (
+            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
+            obs_outcome("replay_save", serde_json::json!({})),
+        ),
+        "obs_replay_start" => (
+            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
+            obs_outcome("replay_start", serde_json::json!({})),
+        ),
+        "obs_record_start" => (
+            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
+            obs_outcome("record_start", serde_json::json!({})),
+        ),
+        "obs_record_stop" => (
+            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
+            obs_outcome("record_stop", serde_json::json!({"confirmed": req.confirmed})),
+        ),
+        "live_start" | "live_stop" => (
+            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
+            obs_outcome(&req.action, serde_json::json!({"confirmed": req.confirmed})),
+        ),
         _ => (
-            crate::deck::TargetOutcome { ok: true, detail: "Queued".into() },
-            crate::deck::TargetOutcome { ok: false, detail: "OBS control bridge not linked on this session".into() },
+            crate::deck::TargetOutcome { ok: false, detail: "Unsupported action".into() },
+            crate::deck::TargetOutcome { ok: false, detail: "Unsupported action".into() },
         ),
     };
     let result = crate::deck::DeckCommandResult {
-        ok: sender_res.ok,
+        ok: sender_res.ok && obs_res.ok,
         request_id: req.request_id,
         sender: sender_res,
         obs: obs_res,

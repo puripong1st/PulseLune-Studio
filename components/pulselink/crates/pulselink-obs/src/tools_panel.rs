@@ -122,6 +122,7 @@ enum ActionId {
     ToggleReportDetail,
     TestTone,
     CopyDockUrl,
+    GenBridgePin,
     AutoSetup,
     ToggleIncludeMusic,
     ToggleVodTrack2,
@@ -1007,6 +1008,23 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             },
             ActionId::CopyDockUrl,
             0,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1 + st.sc(464),
+                top: b1_y,
+                right: tx1 + st.sc(616),
+                bottom: b1_y + btn_h,
+            },
+            if th {
+                "สร้าง Bridge PIN"
+            } else {
+                "Bridge Pair PIN"
+            },
+            ActionId::GenBridgePin,
+            1,
         );
 
         // Status/Diagnostics Banner line inside Card 1
@@ -2176,6 +2194,23 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                     "Summary reports contain checks and recommendations without machine identifiers.".to_string()
                 },
             );
+        }
+        ActionId::GenBridgePin => {
+            let (listening, port, _, _) = crate::control_bridge::bridge_status_summary();
+            match crate::control_bridge::generate_pairing_pin() {
+                Ok(pin) => {
+                    let _ = copy_text_to_clipboard(&pin);
+                    st.set_banner(
+                        if listening { 1 } else { 2 },
+                        if th {
+                            format!("Bridge PIN: {pin} (พอร์ต {port} · ใช้ได้ครั้งเดียว 120 วินาที · คัดลอกแล้ว)")
+                        } else {
+                            format!("Bridge PIN: {pin} (port {port} · single-use 120s · copied)")
+                        },
+                    );
+                }
+                Err(e) => st.set_banner(3, format!("Bridge PIN error: {e}")),
+            }
         }
         ActionId::TestConnection => {
             let ar = st.async_res.clone();

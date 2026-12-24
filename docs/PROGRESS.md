@@ -271,3 +271,19 @@
 - ผลตรวจ: `node --check` OK, `cargo test --workspace --offline`: **69/69 ผ่าน**, live HTTP/CSP/favicon/icon/manifest/HW probe **PASS**, libobs 33.0.3 โหลด `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`v1.0.0-rc.2`) **PASS**
 - แพ็กเกจ `PulseLune-Studio-1.0.0-rc.2-Setup.exe`: `8785c00603feb0755f8ec54792f8e7fe9942677663bd8aa3d32eb1072417a096`
 - หมายเหตุการติดตั้งบนเครื่องนี้: คัดลอก `pulselune-obs.dll` ไปยัง flat layout แล้ว แต่ `bin\64bit\pulselune-obs.dll` เดิมและ `C:\Program Files\PulseLune Studio\PulseLune-Sender.exe` ต้องสิทธิ์ Administrator จึงต้องรันตัวติดตั้ง `PulseLune-Studio-1.0.0-rc.2-Setup.exe` เพื่อจบการอัปเดตทั้งสองจุด
+
+## 2026-12-24 · `v1.0.0-rc.3` · เฟส A: สะพานควบคุม OBS จริง + 60-Second Setup Wizard + QR PulseLune Deck
+- สร้าง `pulselink-obs/src/control_bridge.rs` (TCP+JSON port `48286`, blocking accept thread เดียว `~0%` idle CPU, CSPRNG 6-digit PIN 120s TTL, localhost-only `auto_pair_local`, constant-time token, dedup ring 128, TTL 15s, confirmation gate)
+- ขยาย `pulselink-obs/src/lib.rs` (pure-C `obs-frontend-api.dll` + `obs.dll`: list/switch scenes, `panic_brb` สร้าง+สลับฉาก `"PulseLune BRB"` และปิดเสียง audio sources, recording/streaming/replay, `auto_setup` สร้างฉาก + BRB) และเพิ่มปุ่ม **Bridge Pair PIN** ใน `tools_panel.rs`
+- สร้าง `pulselink-studio/src/obs_bridge.rs`, เพิ่ม `/api/obs/{status,pair,unpair,command}` (loopback-only, ซ่อน `obs_bridge_token` จาก `/api/state`), ต่อ `/api/panic` → `panic_brb`, ต่อ `handle_deck_command` แทน stub เดิม และเพิ่มสิทธิ์ใหม่ใน `deck.rs` (`obs_scene:*`, `obs_replay_save`, `obs_replay_start`, `obs_record_stop` confirm)
+- แก้ **deadlock จริง** ที่พบระหว่าง live E2E: `resolve_obs_bridge_target` ถือ `state.config.lock()` ซ้ำตอนเรียก `effective_target_ip()`
+- เพิ่ม `ui/qr.js` (ISO/IEC 18004 Byte Mode EC-M V1–V6, zero CDN/deps), `ตัวช่วยตั้งค่า 60 วินาที` dialog + การ์ด **OBS Control Bridge** + QR Code ในการ์ด **PulseLune Deck**, `/deck?pin=...` auto-fill + dynamic OBS scene buttons, เปิด static assets (`/glass.css`, `/icon.png`, `/favicon.ico`, `/manifest.webmanifest`) ให้ `/deck` ใช้งานบน LAN ได้
+- ผลตรวจจริง:
+  - `cargo test --workspace --locked --offline`: **72/72 ผ่าน** (5 DSP + 15 OBS + 5 proto + 47 Sender)
+  - `node --check` ผ่านครบ + QR BCH format 0..7 / finders / timing / dark module ผ่าน (V3 29×29)
+  - Live E2E Sender ↔ mock OBS Bridge ↔ Deck **ผ่านทุกกรณี**
+  - `libobs 33.0.3` โหลด `v1.0.0-rc.3` ครบ 4 รายการ + Tools panel (อัปเดต `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` ตรง hash)
+  - `measure-idle.py` (15.15s, i5-12500H / 16 logical / Win11 26200): CPU **0.0387%**, peak WS **15.87 MiB**, peak private **3.80 MiB**, process write **0 bytes**
+- SHA-256: Setup `8c92518da39d960af25b2f87f9cdeef2f7c98abe322b4ae7f15a3f3b7ce88223`, source.zip `29ef9958d88511000236ab130d99f63fc74fde43870bd1ee8782be614d896a69`, Sender `9b8eaef5aad0ee1d04f70c5992908562acc3a67eada4c126005463f352d2ac03`, OBS DLL `c0eb170270f07820a2a78c92c348408c9025a6e09af9088024dc2ec119f0c892`
+- สำรองไว้ `dist/backups/phase-a-start/` ย้อนกลับได้ที่ git tag `v1.0.0-rc.2`
+- ข้อจำกัด: ยังไม่ทดสอบ OBS Bridge กับ OBS Studio GUI จริง, สองเครื่องจริง, ไมค์จริง, iOS/Android TLS, และยังไม่มี Code Signing Certificate

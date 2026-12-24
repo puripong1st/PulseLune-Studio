@@ -83,6 +83,8 @@ pub const DEFAULT_RETURN_PORT: u16 = 48203;
 pub const DEFAULT_MUSIC_PORT: u16 = 48204;
 pub const DEFAULT_DISCOVERY_PORT: u16 = 48209;
 pub const DEFAULT_WEB_PORT: u16 = 48280;
+pub const DEFAULT_OBS_BRIDGE_PORT: u16 = 48286;
+pub const PANIC_BRB_SCENE_NAME: &str = "PulseLune BRB";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {

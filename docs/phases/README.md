@@ -14,7 +14,8 @@
 | [0.7](0.7.md) | PulseLune Deck และ OBS Control | โค้ด/API/security ผ่านใน `1.0.0-rc.1` (รอ iOS/Android TLS & สองเครื่อง) |
 | [0.8](0.8.md) | Replay และตรวจความพร้อม | โค้ด/unit ผ่านใน `1.0.0-rc.1` (รอ muxer จริงใน OBS) |
 | [0.9](0.9.md) | ตรวจรับสองเครื่อง | โค้ด recovery/timeline ผ่าน (รอเครื่องเกมที่สองจริง) |
-| [1.0](1.0.md) | เตรียมจำหน่าย | `1.0.0-rc.1` build/package/SHA256 ครบ (รอลงนามและผล 0.9 จริง) |
+| [1.0](1.0.md) | เตรียมจำหน่าย | `1.0.0-rc.2` build/package/SHA256 ครบ (รอลงนามและผล 0.9 จริง) |
+| [เฟส A](1.1-phase-a.md) | OBS Control Bridge จริง + 60-Second Setup Wizard + QR PulseLune Deck | `1.0.0-rc.3` ผ่านในเครื่องเดียว (รอทดสอบสองเครื่องจริง / OBS GUI) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

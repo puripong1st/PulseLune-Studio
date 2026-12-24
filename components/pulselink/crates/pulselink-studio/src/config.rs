@@ -139,6 +139,9 @@ fn default_music_port() -> u16 {
 fn default_return_port() -> u16 {
     DEFAULT_RETURN_PORT
 }
+fn default_obs_bridge_port() -> u16 {
+    pulselink_proto::DEFAULT_OBS_BRIDGE_PORT
+}
 fn default_cue_vol() -> f32 {
     45.0
 }
@@ -336,6 +339,12 @@ pub struct StudioConfig {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub update_token: String,
     #[serde(default)]
+    pub obs_bridge_host: String,
+    #[serde(default = "default_obs_bridge_port")]
+    pub obs_bridge_port: u16,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub obs_bridge_token: String,
+    #[serde(default)]
     pub perf_mode: crate::encoder::PerfMode,
     #[serde(default)]
     pub game_intent: crate::encoder::GameIntent,
@@ -477,6 +486,9 @@ impl Default for StudioConfig {
             settings_schema: SETTINGS_SCHEMA,
             panic_active: false,
             update_token: String::new(),
+            obs_bridge_host: String::new(),
+            obs_bridge_port: default_obs_bridge_port(),
+            obs_bridge_token: String::new(),
             perf_mode: crate::encoder::PerfMode::default(),
             game_intent: crate::encoder::GameIntent::default(),
             max_queue_mb: default_queue_mb(),

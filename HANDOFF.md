@@ -1,6 +1,29 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`1.0.0-rc.1`** (Release Candidate)
+## สถานะล่าสุด · 2026-12-24 · **`1.0.0-rc.3`** (เฟส A · Release Candidate)
+
+เสร็จสิ้น **เฟส A (`1.0.0-rc.3`)** แล้ว: เพิ่มสะพานควบคุม **OBS Control Bridge จริง** (TCP+JSON port `48286` + pairing PIN/localhost auto-pair), **Panic BRB แตะเดียว** (สร้างและสลับฉาก `"PulseLune BRB"` + ปิดเสียงทั้งสองเครื่อง), **Pure-local SVG QR Code** (`ui/qr.js`), และ **60-Second Setup Wizard** ใน `ui/index.html` + `/deck?pin=...` ดูรายละเอียดครบถ้วนใน [เฟส A](docs/phases/1.1-phase-a.md) และ [บันทึกความคืบหน้า](docs/PROGRESS.md)
+
+### หลักฐานที่ผ่านจริงบน `1.0.0-rc.3`
+- `cargo test --workspace --locked --offline`: **72/72 ผ่าน** (5 DSP + 15 OBS + 5 proto + 47 Sender)
+- JS & QR verification: `node --check` ผ่านทั้ง 4 ไฟล์; `ui/qr.js` ผ่าน ISO/IEC 18004 format BCH 0..7, finders, timing, dark module (V3 29×29)
+- Live E2E (`Sender` ↔ mock `OBS Bridge` ↔ `PulseLune Deck`): **ผ่านทุกกรณี** (mask token, `/qr.js`, `/deck?pin=...`, `auto_pair_local`, `scene_switch`, `record_stop` confirm 400/200, `auto_setup` BRB, permission deny 403, `panic_on` ทั้ง Sender + OBS BRB) — พบและแก้ **deadlock จริง** ใน `resolve_obs_bridge_target`
+- `libobs 33.0.3` โหลด `pulselune-obs.dll` `v1.0.0-rc.3` ครบ 4 รายการ + Tools panel (`C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` ตรง SHA256)
+- `measure-idle.py` (15.15s, i5-12500H / 16 logical / Win11 26200): CPU **0.0387%**, peak WS **15.87 MiB**, peak private **3.80 MiB**, process write **0 bytes**
+- `dist/PulseLune-Studio-1.0.0-rc.3-Setup.exe`: SHA256 `8c92518da39d960af25b2f87f9cdeef2f7c98abe322b4ae7f15a3f3b7ce88223`
+- `dist/PulseLune-Studio-1.0.0-rc.3-source.zip`: SHA256 `29ef9958d88511000236ab130d99f63fc74fde43870bd1ee8782be614d896a69`
+- `dist/stage/sender/PulseLune-Sender.exe`: SHA256 `9b8eaef5aad0ee1d04f70c5992908562acc3a67eada4c126005463f352d2ac03`
+- `dist/stage/obs/pulselune-obs.dll`: SHA256 `c0eb170270f07820a2a78c92c348408c9025a6e09af9088024dc2ec119f0c892`
+
+### ถัดไป
+1. ผู้ใช้รัน `PulseLune-Studio-1.0.0-rc.3-Setup.exe` (UAC) เพื่ออัปเดต `C:\Program Files\PulseLune Studio\PulseLune-Sender.exe` และลบปลั๊กอิน `bin\64bit\` แบบ Legacy
+2. เฟส B: zero-copy D3D11 + `IMFDXGIDeviceManager` H.264/HEVC encoding ใน `h264_mf.rs` + real OBS decode
+3. เฟส C: ผูก `ReplayBuffer` เข้ากับ muxer OBS + VOD/Privacy Blur
+4. ทดสอบสองเครื่องจริง / OBS GUI จริง / ไมค์จริง / มือถือ TLS / Code Signing
+
+---
+
+## ประวัติเดิม · **`1.0.0-rc.1`** (Release Candidate)
 
 ดำเนินงานตามคำสั่งผู้ใช้ต่อเนื่องจาก `0.4` จนถึง `1.0.0-rc.1` ครบแล้ว ดูรายละเอียดครบถ้วนใน:
 - [รายงานส่งมอบ `1.0.0-rc.1`](docs/release-1.0.0-rc.1.md) (SHA256, ผลตรวจจริงทุกเฟส, ข้อจำกัด)
