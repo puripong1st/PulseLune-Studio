@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 const UI_HTML: &[u8] = include_bytes!("../../../ui/index.html");
 const DECK_HTML: &[u8] = include_bytes!("../../../ui/deck.html");
 const L10N_JS: &[u8] = include_bytes!("../../../ui/l10n.js");
+const APP_ICO: &[u8] = include_bytes!("../app.ico");
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../../../assets/pulselune-mark.png");
+const WEB_MANIFEST: &[u8] = br##"{"name":"PulseLune Studio","short_name":"PulseLune","start_url":"/","display":"standalone","background_color":"#0b102b","theme_color":"#0b102b","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"},{"src":"/favicon.ico","sizes":"64x64 32x32 16x16","type":"image/x-icon"}]}"##;
 const I18N_TH: &[u8] = include_bytes!("../../../ui/i18n/th.json");
 const I18N_EN: &[u8] = include_bytes!("../../../ui/i18n/en.json");
 const FONT_CSS: &[u8] = include_bytes!("../../../ui/fonts/sarabun.css");
@@ -718,7 +721,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             ("GET", "/glass.css") => send(&mut stream, "200 OK","text/css; charset=utf-8",include_bytes!("../../../ui/glass.css"),false,keep_alive),
             ("GET", "/l10n.js") => send(&mut stream, "200 OK","text/javascript; charset=utf-8",L10N_JS,false,keep_alive),
             ("GET", "/lune.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/lune.svg"),false,keep_alive),
-            ("GET", "/mark.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/mark.svg"),false,keep_alive),
+            ("GET", "/mark.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/mark.svg"),true,keep_alive),
+            ("GET", "/favicon.ico") => send(&mut stream, "200 OK","image/x-icon",APP_ICO,true,keep_alive),
+            ("GET", "/icon.png") => send(&mut stream, "200 OK","image/png",APP_ICON_PNG,true,keep_alive),
+            ("GET", "/manifest.webmanifest") => send(&mut stream, "200 OK","application/manifest+json",WEB_MANIFEST,true,keep_alive),
             ("POST", "/api/screen/config") => {
                 let result = match serde_json::from_str::<ScreenRequest>(&body) {
                     Ok(req) if req.screen.valid() && !req.screen.display.is_empty()
@@ -1470,7 +1476,7 @@ fn send(
         "close"
     };
     let hdr = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: {cc}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\nConnection: {conn}\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: {cc}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; img-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\nConnection: {conn}\r\n\r\n",
         body.len()
     );
     stream.write_all(hdr.as_bytes()).is_ok() && stream.write_all(body).is_ok()

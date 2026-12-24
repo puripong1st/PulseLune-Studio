@@ -4,9 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PulseLune Studio</title>
+<meta name="theme-color" content="#0b102b">
 <link rel="stylesheet" href="/fonts/sarabun.css">
 <link rel="stylesheet" href="/glass.css">
-<link rel="icon" href="/mark.svg">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <script src="/l10n.js"></script>
 </head>
 <body>
@@ -148,7 +151,14 @@
    <label class="switch"><input id="fec" type="checkbox">เปิด FEC สำหรับเสียง</label>
    <div class="field"><label for="frameMs">ขนาดเฟรมเสียง</label><select id="frameMs"><option value="5">5 ms</option><option value="10">10 ms</option><option value="20">20 ms</option></select></div>
    <div class="actions"><button class="btn primary" id="saveNetwork">บันทึกเครือข่าย</button></div>
-  </div><div class="card"><h2>สถานะเครื่องเกม</h2><div class="field"><span class="label">ชื่อเครื่อง</span><div id="hostName" data-no-i18n>—</div></div><div class="field"><span class="label">IPv4</span><div class="codebox"><code id="netIp">—</code></div></div><div class="note"><svg class="icon"><use href="#i-info"/></svg><span>ใช้เครือข่ายที่เชื่อถือได้ และอนุญาตพอร์ต 48280 บนเครื่องเกมสำหรับการรับภาพ</span></div></div></div>
+  </div><div class="card"><h2>สถานะเครื่องเกม</h2><div class="field"><span class="label">ชื่อเครื่อง</span><div id="hostName" data-no-i18n>—</div></div><div class="field"><span class="label">IPv4</span><div class="codebox"><code id="netIp">—</code></div></div><div class="note"><svg class="icon"><use href="#i-info"/></svg><span>ใช้เครือข่ายที่เชื่อถือได้ และอนุญาตพอร์ต 48280 บนเครื่องเกมสำหรับการรับภาพ</span></div>
+   <div class="divider"><h3>ตรวจความพร้อม GPU และเครือข่าย</h3><p class="hint" id="hwProbeSummary" role="status">กดปุ่มเพื่อตรวจการ์ดจอและตัวเข้ารหัสจริง</p><div class="actions"><button class="btn" id="probeHwBtn">ตรวจ GPU / Encoder</button><button class="btn" id="preflightNetBtn">ทดสอบความหน่วงเครือข่าย</button></div><p class="hint" id="netPreflightResult" role="status"></p></div>
+  </div></div>
+  <div class="card" style="margin-top:18px"><h2>PulseLune Deck (มือถือ / แท็บเล็ต)</h2><p class="hint">แผงควบคุมของ PulseLune เอง ไม่ต้องติดตั้งแอปเสริม ไม่พึ่ง UR-DECK</p>
+   <div class="field"><span class="label">ลิงก์เปิดบนเครือข่ายเดียวกัน</span><div class="codebox"><code id="deckUrl">—</code><button class="icon-btn" id="openDeckLocal" title="เปิด PulseLune Deck" aria-label="เปิด PulseLune Deck"><svg class="icon"><use href="#i-play"/></svg></button></div></div>
+   <div class="actions"><button class="btn primary" id="genDeckPin">สร้างรหัสจับคู่ PIN</button><span id="deckPinOut" class="tag" style="font-size:16px;font-variant-numeric:tabular-nums" hidden></span></div>
+   <div id="deckDeviceList" style="margin-top:10px"></div>
+  </div>
  </section>
  <section class="page" id="page-system" hidden>
   <div class="section-head"><div class="eyebrow">Preferences</div><h1>ตั้งค่า</h1><p class="sub">ตัวเลือกการทำงานของ Sender</p></div>
@@ -258,7 +268,7 @@ $("targetWindow").onchange=()=>{
 };
 $("screenPreviewBtn").onclick=()=>run(async()=>{
  const img=$("screenPreviewImg");
- if(!img.hidden){img.hidden=true;img.removeAttribute("src");return}
+ if(!img.hidden){if(img.dataset.blobUrl){URL.revokeObjectURL(img.dataset.blobUrl);delete img.dataset.blobUrl}img.hidden=true;img.removeAttribute("src");$("screenPreviewBtn").textContent=t("ดูตัวอย่างภาพตามสั่ง");return}
  const body={...state.config.screen,display:$("display").value||state.config.screen.display,source_kind:$("captureKind").value};
  if(body.source_kind==="window"){
   const opt=$("targetWindow").selectedOptions[0];
@@ -267,7 +277,8 @@ $("screenPreviewBtn").onclick=()=>run(async()=>{
  const r=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
  if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||"ดูตัวอย่างไม่ได้")}
  const blob=await r.blob();
- img.src=URL.createObjectURL(blob);img.hidden=false;
+ if(img.dataset.blobUrl)URL.revokeObjectURL(img.dataset.blobUrl);
+ const u=URL.createObjectURL(blob);img.dataset.blobUrl=u;img.src=u;img.hidden=false;$("screenPreviewBtn").textContent=t("ปิดตัวอย่าง");
 });
 $("toggleVideoPrivate").onclick=()=>run(async()=>{
  const opt=$("targetWindow").selectedOptions[0];if(!opt?.dataset.exe)return;
@@ -301,6 +312,7 @@ function renderStatus(s){
  for(const key of ["gameIp","netIp","guideIp"])$(key).textContent=ip||"—";
  $("port").textContent=$("guidePort").textContent=port;
  $("hostName").textContent=s.companion.hostname||"—";
+ if($("deckUrl"))$("deckUrl").textContent=ip?"http://"+ip+":"+port+"/deck":"http://127.0.0.1:"+port+"/deck";
  $("version").textContent="PulseLune Studio "+(s.version||"");
  if($("updateStatus")&&s.update_info){
   const u=s.update_info;
@@ -456,6 +468,34 @@ $("saveSystem").onclick=()=>run(async()=>{await api("/api/config",{auto_start:$(
 $("checkUpdateBtn").onclick=()=>run(async()=>{await api("/api/check_update",{});setTimeout(()=>refresh(true),600);toast("กำลังตรวจอัปเดต…")});
 $("installUpdateBtn").onclick=()=>run(async()=>{await api("/api/install_update",{});toast("กำลังดาวน์โหลดและตรวจ SHA256…")});
 $("saveUpdateToken").onclick=()=>run(async()=>{await api("/api/update_token",{token:$("updateToken").value.trim()});$("updateToken").value="";toast("บันทึกแล้ว")});
+$("probeHwBtn").onclick=()=>run(async()=>{
+ $("hwProbeSummary").textContent=t("กำลังตรวจสอบ");
+ const r=await api("/api/hardware/encoders");
+ const gpus=(r.adapters||[]).filter(a=>!a.is_software).map(a=>a.name+" ("+a.vendor+")").join(", ")||"CPU";
+ const codecs=(r.codecs||[]).map(c=>c.codec+": "+(c.benchmarked?"OK "+c.benchmark_ms+"ms":c.openable_tested?"Openable":c.detected_hw_mft?"MFT found":"No HW")).join(" · ");
+ $("hwProbeSummary").textContent=gpus+" — "+codecs+" · Transport: "+r.active_transport;
+});
+$("preflightNetBtn").onclick=()=>run(async()=>{
+ $("netPreflightResult").textContent=t("กำลังตรวจสอบ");
+ const r=await api("/api/preflight/network",{});
+ $("netPreflightResult").textContent=(state?.config?.lang==="en"?r.reason_en:r.reason_th)+" · Score "+r.score+"/100 · Loss "+r.loss_pct+"%"+(r.rtt_avg_ms!=null?" · RTT "+r.rtt_avg_ms+" ms":"");
+});
+async function loadDeckDevices(){
+ const r=await api("/api/deck/devices");const box=$("deckDeviceList");box.replaceChildren();
+ for(const d of r.devices||[]){
+  const row=document.createElement("div");row.className="app-row";
+  const lbl=document.createElement("span");lbl.textContent=d.name;lbl.setAttribute("data-no-i18n","");
+  const rev=document.createElement("button");rev.className="btn";rev.textContent=t("ยกเลิกสิทธิ์");
+  rev.onclick=()=>run(async()=>{await api("/api/deck/revoke",{device_id:d.device_id});await loadDeckDevices();toast("ยกเลิกสิทธิ์แล้ว")});
+  row.append(lbl,rev);box.append(row);
+ }
+}
+$("genDeckPin").onclick=()=>run(async()=>{
+ const r=await api("/api/deck/challenge",{});
+ $("deckPinOut").textContent="PIN: "+r.pin;$("deckPinOut").hidden=false;
+ await loadDeckDevices();toast("สร้างรหัส PIN ใช้ครั้งเดียวแล้ว");
+});
+$("openDeckLocal").onclick=()=>window.open("/deck","_blank","noopener");
 for(const [ids,button] of [[["cameraEnabled","cameraDevice","cameraSize","cameraFps","mirror","privacy"],"saveCamera"],[["netTarget","netMode","fec","frameMs"],"saveNetwork"],[["autoStart","standby","returnAudio"],"saveSystem"]])for(const id of ids)$(id).addEventListener("change",()=>{if(initialized)$(button).click()});
 let micSaveTimer;for(const id of ["micMode","pttKey","micThreshold","noiseReduction","highPass","eqEnabled","eqLow","eqMid","eqHigh","compressor","limiter","duckEnabled","duckTarget","duckAmount"])$(id).addEventListener("change",()=>{if(initialized){clearTimeout(micSaveTimer);micSaveTimer=setTimeout(()=>$("saveMic").click(),400)}});
 async function refresh(force=false){if(polling){pendingForce=true;return}polling=true;try{const s=await api("/api/state");state=s;if(!initialized||force){initForm(s);initialized=true}else syncAudioPanel(s);renderStatus(s);if(!displaysLoaded)await loadDisplays();document.querySelector("main").inert=false}catch(e){$("connectionText").textContent="ติดต่อ Sender ไม่ได้";$("connectionPill").classList.remove("live");$("start").disabled=true;$("screenStatus").textContent="ตรวจสอบ Sender ในถาดระบบก่อนแชร์";$("screenStats").hidden=true}finally{polling=false;if(pendingForce){pendingForce=false;refresh(true)}}}

@@ -982,6 +982,12 @@ mod privacy_gate_tests {
     #[test]
     fn native_tree_capture_is_held_before_any_app_pcm_can_leave() {
         let mut cfg = crate::config::StudioConfig::default();
+        // Default now allows immediate self-excluded game/desktop audio.
+        assert!(!cfg.requires_isolated_app_capture());
+        let def_state = SharedState::new(cfg.clone());
+        assert!(matches!(compute_bus_topology(&def_state).0, BusTopology::ExcludeSingleGame(_)));
+        // Opt-in Strict Privacy holds all app audio until isolated inputs exist.
+        cfg.private_new_apps = true;
         cfg.app_routes.insert("allowed-parent.exe".into(), AppRoute::Game);
         let state = SharedState::new(cfg.clone());
         let (topology, _) = compute_bus_topology(&state);

@@ -259,3 +259,15 @@
 - สร้างคลังส่วนตัว: `https://github.com/puripong1st/PulseLune-Studio` (`private: true`)
 - ต่อระบบอัปเดตจริงใน `pulselink-studio/src/updater.rs`, `pulselink-obs/src/updater.rs`, `server.rs` (`/api/check_update`, `/api/install_update`, `/api/update_token`), `ui/index.html`, `ui/l10n.js` รองรับทั้ง public/private repo พร้อมตรวจ `SHA256SUMS.txt` อย่างเข้มงวด
 - ทวน `cargo test --workspace --locked --offline`: **66/66 ผ่าน**; build & Inno Setup `1.0.0-rc.1` ใหม่ (`b40b41c3757ad25e5a2d0b94d25d2ac3d062120c7a2bafa302a858ff2089b6e2`)
+
+## 2026-12-24 · `v1.0.0-rc.2` · แก้บั๊กจากภาพผู้ใช้ + คืน OBS Tools Panel + เปิดเสียงแอปเริ่มต้น + H.264 HW MFT probe
+- แก้รูป Preview แตก: เพิ่ม `img-src 'self' blob: data:;` ใน CSP (`server.rs`) + revoke blob URL เดิม (`ui/index.html`)
+- แก้ไอคอนลูกโลกสีเทา: เสิร์ฟ `/favicon.ico` (36,140 B), `/icon.png` (17,778 B), `/manifest.webmanifest` และเพิ่ม `<link>` ใน `index.html` / `deck.html`
+- แก้ OBS 33 `Legacy` warning: เปลี่ยน `installer/PulseLune.iss` ให้ติดตั้งที่ `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (flat layout ไม่มี `bin\64bit\`) และเพิ่ม `[InstallDelete]` ลบไฟล์ legacy เก่า
+- คืน **OBS Tools Panel** (`Tools → PulseLune Settings`, pure-Rust Win32 Dark dialog, 0 WebView2, 0 idle CPU) ใน `pulselink-obs/src/lib.rs` และ rebrand `tools_panel.rs`
+- เปลี่ยนค่าเริ่มต้น `private_new_apps` เป็น `false` (ส่งเสียงเกม/แอปได้ทันทีเมื่อกดเริ่ม; ยังคงสวิตช์ Strict Privacy และรายการ Private ไว้ครบ)
+- เพิ่ม `h264_mf.rs`: เปิด Media Foundation Hardware H.264 MFT (Intel Quick Sync `open=True`, รายงานตรงไปตรงมาว่า D3D11 DXGI Device Manager ยังต้องเพิ่มเพื่อให้ได้ NAL stream จริง; fallback CPU JPEG ปลอดภัย)
+- เพิ่มการ์ด **ตรวจความพร้อม GPU/เครือข่าย** และ **PulseLune Deck (URL + สร้าง PIN + รายชื่ออุปกรณ์ + Revoke)** ใน `ui/index.html` + `ui/l10n.js`
+- ผลตรวจ: `node --check` OK, `cargo test --workspace --offline`: **69/69 ผ่าน**, live HTTP/CSP/favicon/icon/manifest/HW probe **PASS**, libobs 33.0.3 โหลด `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`v1.0.0-rc.2`) **PASS**
+- แพ็กเกจ `PulseLune-Studio-1.0.0-rc.2-Setup.exe`: `8785c00603feb0755f8ec54792f8e7fe9942677663bd8aa3d32eb1072417a096`
+- หมายเหตุการติดตั้งบนเครื่องนี้: คัดลอก `pulselune-obs.dll` ไปยัง flat layout แล้ว แต่ `bin\64bit\pulselune-obs.dll` เดิมและ `C:\Program Files\PulseLune Studio\PulseLune-Sender.exe` ต้องสิทธิ์ Administrator จึงต้องรันตัวติดตั้ง `PulseLune-Studio-1.0.0-rc.2-Setup.exe` เพื่อจบการอัปเดตทั้งสองจุด

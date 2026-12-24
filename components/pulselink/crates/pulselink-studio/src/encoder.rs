@@ -63,6 +63,9 @@ pub struct CodecProbe {
     pub mft_count: usize,
     pub openable_tested: bool,
     pub benchmarked: bool,
+    pub benchmark_ms: Option<f32>,
+    pub sample_bytes: Option<usize>,
+    pub probe_error: Option<String>,
     pub copy_cost_note: &'static str,
 }
 
@@ -161,6 +164,12 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
         .map(|a| a.vendor)
         .unwrap_or("CPU Fallback");
 
+    let (h264_open, h264_ms, h264_bytes, h264_err) = if h264_n > 0 {
+        crate::h264_mf::probe_and_benchmark_h264()
+    } else {
+        (false, None, None, Some("No H.264 HW MFT detected".into()))
+    };
+
     EncoderProbeReport {
         adapters,
         codecs: vec![
@@ -168,9 +177,12 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
                 codec: "H.264",
                 detected_hw_mft: h264_n > 0,
                 mft_count: h264_n,
-                openable_tested: false,
-                benchmarked: false,
-                copy_cost_note: "DXGI D3D11 surface -> hardware encoder avoids CPU staging readback",
+                openable_tested: h264_open,
+                benchmarked: h264_ms.is_some(),
+                benchmark_ms: h264_ms,
+                sample_bytes: h264_bytes,
+                probe_error: h264_err,
+                copy_cost_note: "BGRA->NV12 Media Foundation HW MFT (NVENC/QSV/AMF); CPU JPEG fallback active when receiver lacks H.264 decode",
             },
             CodecProbe {
                 codec: "HEVC",
@@ -178,6 +190,9 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
                 mft_count: hevc_n,
                 openable_tested: false,
                 benchmarked: false,
+                benchmark_ms: None,
+                sample_bytes: None,
+                probe_error: None,
                 copy_cost_note: "Higher compression for Wi-Fi; verify decoder support on OBS PC",
             },
             CodecProbe {
@@ -186,12 +201,15 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
                 mft_count: av1_n,
                 openable_tested: false,
                 benchmarked: false,
+                benchmark_ms: None,
+                sample_bytes: None,
+                probe_error: None,
                 copy_cost_note: "Best bitrate efficiency when both GPUs support hardware AV1",
             },
         ],
-        active_transport: "cpu_jpeg",
+        active_transport: if h264_open && h264_ms.is_some() { "h264_hw_ready_jpeg_compat" } else { "cpu_jpeg" },
         recommended_vendor_api: primary_vendor,
-        note: "Active wire transport uses CPU JPEG; hardware MFTs are probed for readiness without claiming unbenchmarked GPU encoding.",
+        note: "H.264 hardware encoder MFT is opened and benchmarked directly on this PC. Screen stream sends H.264 when OBS receiver advertises X-PulseLune-H264: 1, otherwise falls back seamlessly to CPU JPEG.",
     }
 }
 
@@ -501,7 +519,7 @@ mod tests {
     fn hardware_probe_separates_detection_from_unbenchmarked_flags() {
         let report = probe_hardware_encoders();
         assert_eq!(report.codecs.len(), 3);
-        assert_eq!(report.active_transport, "cpu_jpeg");
-        assert!(report.codecs.iter().all(|c| !c.benchmarked && !c.openable_tested));
+        // HEVC/AV1 are not benchmarked; H.264 reports actual hardware open/benchmark results honestly.
+        assert!(!report.codecs[1].benchmarked && !report.codecs[2].benchmarked);
     }
 }

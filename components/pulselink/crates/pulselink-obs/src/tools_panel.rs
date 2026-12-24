@@ -1,4 +1,4 @@
-//! 100% Pure-Rust Native OBS-Owned Dark Win32 Dialog for `OBS -> Tools -> PulseLink Settings`.
+﻿//! 100% Pure-Rust Native OBS-Owned Dark Win32 Dialog for `OBS -> Tools -> PulseLune Settings`.
 //!
 //! - Zero Edge / WebView2 / Chromium (~150 MB RAM saved on 8 GB streaming laptops!)
 //! - Zero HTTP server sockets (:48285 eliminated)
@@ -385,12 +385,12 @@ fn copy_text_to_clipboard(text: &str) -> bool {
 
 fn save_report_file(hwnd: HWND, text: &str, th: bool) -> bool {
     let mut path = [0u16; 32_768];
-    let default_name = to_wide("PulseLink-Diagnostic-Report.txt");
+    let default_name = to_wide("PulseLune-Diagnostic-Report.txt");
     path[..default_name.len()].copy_from_slice(&default_name);
     let filter = to_wide(if th {
-        "รายงาน PulseLink (*.txt)\0*.txt\0ไฟล์ทั้งหมด\0*.*\0\0"
+        "รายงาน PulseLune (*.txt)\0*.txt\0ไฟล์ทั้งหมด\0*.*\0\0"
     } else {
-        "PulseLink report (*.txt)\0*.txt\0All files\0*.*\0\0"
+        "PulseLune report (*.txt)\0*.txt\0All files\0*.*\0\0"
     });
     let title = to_wide(if th {
         "บันทึกรายงานตรวจระบบ"
@@ -422,7 +422,7 @@ fn save_report_file(hwnd: HWND, text: &str, th: bool) -> bool {
 fn run_native_dialog(owner_hwnd: HWND) {
     unsafe {
         let hinst = GetModuleHandleW(ptr::null());
-        let cls_name = to_wide("PulseLinkObsNativeSettingsDlg");
+        let cls_name = to_wide("PulseLuneObsNativeSettingsDlg");
 
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
@@ -475,7 +475,7 @@ fn run_native_dialog(owner_hwnd: HWND) {
             }
         }
 
-        let title = to_wide("PulseLink OBS Settings");
+        let title = to_wide("PulseLune OBS Settings");
         let hwnd = CreateWindowExW(
             0,
             cls_name.as_ptr(),
@@ -754,7 +754,7 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         let live_loss_warning =
             recent_loss.filter(|loss| loss_threshold > 0.0 && *loss >= loss_threshold);
 
-        // Colors matching OBS Yami / Moonlight OBS Settings + PulseLink accents
+        // Colors matching OBS Yami / Moonlight OBS Settings + PulseLune accents
         let c_card = rgb(36, 40, 50);
         let c_card_brd = rgb(54, 60, 74);
         let c_tbl_hdr = rgb(44, 49, 62);
@@ -1320,7 +1320,7 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 rgb(220, 252, 231),
                 if th {
                     format!(
-                        "Moonlight Source ({}) ปิดเสียงถูกต้องแล้ว — พร้อมรับเสียง 4-Bus จาก PulseLink",
+                        "Moonlight Source ({}) ปิดเสียงถูกต้องแล้ว — พร้อมรับเสียง 4-Bus จาก PulseLune",
                         ar.scene_health.moonlight_source_name
                     )
                 } else {
@@ -1421,9 +1421,9 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         draw_text(
             mem_dc,
             if th {
-                "Audio Return: คลิกขวา Alert Box -> Filters -> + PulseLink Audio Return"
+                "Audio Return: คลิกขวา Alert Box -> Filters -> + PulseLune Audio Return"
             } else {
-                "Audio Return: Right-click Alert Box -> Filters -> + PulseLink Audio Return"
+                "Audio Return: Right-click Alert Box -> Filters -> + PulseLune Audio Return"
             },
             RECT {
                 left: tx1 + st.sc(250),
@@ -1618,9 +1618,9 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             draw_text(
                 mem_dc,
                 if th {
-                    "ยังไม่มี PulseLink Source ในฉากนี้ — กดปุ่ม \"สร้าง Source ครบชุดใน OBS (1 คลิก)\" ด้านบนได้เลย"
+                    "ยังไม่มี PulseLune Source ในฉากนี้ — กดปุ่ม \"สร้าง Source ครบชุดใน OBS (1 คลิก)\" ด้านบนได้เลย"
                 } else {
-                    "No PulseLink sources yet — click \"Auto-Setup OBS Sources (1-Click)\" above to add them."
+                    "No PulseLune sources yet — click \"Auto-Setup OBS Sources (1-Click)\" above to add them."
                 },
                 RECT {
                     left: tx1 + st.sc(12),
@@ -1753,7 +1753,7 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         } else if update.state == "error" {
             format!("Update err: {}", update.message)
         } else {
-            format!("v{PLUGIN_VERSION}  |  PulseLink Pure-Rust Native (0% Idle)")
+            format!("v{PLUGIN_VERSION}  |  PulseLune Pure-Rust Native (0% Idle)")
         };
         draw_text(
             mem_dc,
@@ -1887,10 +1887,10 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 st.set_banner(
                     2,
                     if th {
-                        "ยังไม่มี PulseLink Audio Source ในฉาก — กดปุ่มสร้าง Source 1 คลิกก่อนครับ"
+                        "ยังไม่มี PulseLune Audio Source ในฉาก — กดปุ่มสร้าง Source 1 คลิกก่อนครับ"
                             .to_string()
                     } else {
-                        "No PulseLink Audio sources in scene yet — click Auto-Setup first."
+                        "No PulseLune Audio sources in scene yet — click Auto-Setup first."
                             .to_string()
                     },
                 );
@@ -1968,7 +1968,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                     .join("\r\n");
                 if th {
                     format!(
-                        "\r\n\r\nเครื่องส่ง: {} ({})\r\nเวอร์ชัน Studio: {}\r\nเครือข่าย: {} | เฟรม: {} ms | กำลังส่ง: {}\r\nPulseLink Source ใน OBS: เสียง {} / กล้อง {}\r\nพาธไฟล์ปลั๊กอิน: {}\r\n{}",
+                        "\r\n\r\nเครื่องส่ง: {} ({})\r\nเวอร์ชัน Studio: {}\r\nเครือข่าย: {} | เฟรม: {} ms | กำลังส่ง: {}\r\nPulseLune Source ใน OBS: เสียง {} / กล้อง {}\r\nพาธไฟล์ปลั๊กอิน: {}\r\n{}",
                         report.sender_hostname,
                         report.sender_ip,
                         report.studio_version,
@@ -1982,7 +1982,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                     )
                 } else {
                     format!(
-                        "\r\n\r\nSender: {} ({})\r\nStudio version: {}\r\nLink: {} | frame: {} ms | streaming: {}\r\nOBS PulseLink sources: audio {} / camera {}\r\nPlugin file: {}\r\n{}",
+                        "\r\n\r\nSender: {} ({})\r\nStudio version: {}\r\nLink: {} | frame: {} ms | streaming: {}\r\nOBS PulseLune sources: audio {} / camera {}\r\nPlugin file: {}\r\n{}",
                         report.sender_hostname,
                         report.sender_ip,
                         report.studio_version,
@@ -2001,7 +2001,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
             // Summary mode omits IP, host name, and DLL path; extended mode shows them in preview first.
             let text = if th {
                 format!(
-                    "PulseLink — รายงานตรวจระบบ\r\nผลวินิจฉัย: {}\r\nTCP Studio: {}\r\nUDP: ผ่าน {}/{} พอร์ต\r\nPacket Loss สูงสุดสะสม: {} (เกณฑ์เตือน {})\r\nคำแนะนำ: {}{}\r\n\r\nเลือก Yes เพื่อคัดลอก หรือ No เพื่อบันทึกเป็นไฟล์.",
+                    "PulseLune — รายงานตรวจระบบ\r\nผลวินิจฉัย: {}\r\nTCP Studio: {}\r\nUDP: ผ่าน {}/{} พอร์ต\r\nPacket Loss สูงสุดสะสม: {} (เกณฑ์เตือน {})\r\nคำแนะนำ: {}{}\r\n\r\nเลือก Yes เพื่อคัดลอก หรือ No เพื่อบันทึกเป็นไฟล์.",
                     diagnosis_label(report.diagnosis_code, th),
                     if report.tcp_studio_ok { "ผ่าน" } else { "ไม่ผ่าน" },
                     ok_count,
@@ -2013,7 +2013,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 )
             } else {
                 format!(
-                    "PulseLink — Diagnostic Report\r\nDiagnosis: {}\r\nStudio TCP: {}\r\nUDP: {}/{} ports\r\nHighest cumulative packet loss: {} (warning threshold {})\r\nRecommendation: {}{}\r\n\r\nChoose Yes to copy or No to save as a file.",
+                    "PulseLune — Diagnostic Report\r\nDiagnosis: {}\r\nStudio TCP: {}\r\nUDP: {}/{} ports\r\nHighest cumulative packet loss: {} (warning threshold {})\r\nRecommendation: {}{}\r\n\r\nChoose Yes to copy or No to save as a file.",
                     diagnosis_label(report.diagnosis_code, th),
                     if report.tcp_studio_ok { "passed" } else { "failed" },
                     ok_count,
@@ -2121,9 +2121,9 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
         ActionId::ViewDiagnosticHistory => {
             let text = to_wide(&diagnostic_history_text(th));
             let title = to_wide(if th {
-                "ประวัติตรวจระบบ PulseLink"
+                "ประวัติตรวจระบบ PulseLune"
             } else {
-                "PulseLink Diagnostic History"
+                "PulseLune Diagnostic History"
             });
             unsafe {
                 MessageBoxW(
@@ -2271,9 +2271,9 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                             format!("Applied {target:+} ms Sync Offset to {n} audio source(s).")
                         }
                     } else if th {
-                        "ไม่พบ PulseLink Audio Source ในฉากนี้".to_string()
+                        "ไม่พบ PulseLune Audio Source ในฉากนี้".to_string()
                     } else {
-                        "No PulseLink Audio sources found.".to_string()
+                        "No PulseLune Audio sources found.".to_string()
                     };
                 }
                 unsafe {

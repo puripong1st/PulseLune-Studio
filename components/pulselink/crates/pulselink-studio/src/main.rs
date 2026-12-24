@@ -8,6 +8,7 @@ mod companion;
 mod config;
 mod deck;
 mod encoder;
+mod h264_mf;
 mod icons;
 mod mixer;
 mod screen;

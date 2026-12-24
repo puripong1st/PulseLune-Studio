@@ -6,7 +6,7 @@ mod recovery;
 mod replay;
 #[allow(dead_code)]
 mod telemetry;
-#[cfg(test)]
+mod tools_panel;
 #[allow(dead_code)]
 mod updater;
 
@@ -18,20 +18,20 @@ use pulselink_proto::{
     DEFAULT_MIC_PORT, DEFAULT_MUSIC_PORT, DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, FLAG_PCM,
     HEADER_SIZE, HELLO_FLAG_WIFI, MAX_FRAME_SAMPLES, SAMPLE_RATE,
 };
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::{Cursor, Read, Write};
 use std::mem::size_of;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use telemetry::{
-    detect_obs_link_type, is_obs_on_wifi, record_discovered_sender,
+    detect_obs_link_type, is_obs_on_wifi, list_audio_source_ptrs, record_discovered_sender,
     register_audio_source, register_cam_source, register_return_filter, unregister_audio_source,
     unregister_cam_source, unregister_return_filter, uptime_ms, AudioSourceMetrics,
-    CamSourceMetrics, ReturnFilterMetrics,
+    CamSourceMetrics, ReturnFilterMetrics, SceneHealthSnapshot,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use zune_jpeg::zune_core::colorspace::ColorSpace;
@@ -174,8 +174,34 @@ struct ObsApi {
     obs_data_get_bool: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> bool>,
     obs_get_audio_info: Option<unsafe extern "C" fn(*mut ObsAudioInfo) -> bool>,
     obs_source_get_sync_offset: Option<unsafe extern "C" fn(*const c_void) -> i64>,
-
+    obs_source_set_sync_offset: Option<unsafe extern "C" fn(*mut c_void, i64)>,
+    obs_queue_task: Option<unsafe extern "C" fn(u32, unsafe extern "C" fn(*mut c_void), *mut c_void, bool)>,
+    obs_enum_sources: Option<unsafe extern "C" fn(unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool, *mut c_void)>,
+    obs_source_get_id: Option<unsafe extern "C" fn(*const c_void) -> *const c_char>,
+    obs_source_get_name: Option<unsafe extern "C" fn(*const c_void) -> *const c_char>,
+    obs_source_get_settings: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    obs_source_set_audio_mixers: Option<unsafe extern "C" fn(*mut c_void, u32)>,
+    obs_scene_from_source: Option<unsafe extern "C" fn(*const c_void) -> *mut c_void>,
+    obs_scene_find_source: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
+    obs_scene_add: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>,
+    obs_source_create: Option<unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void, *mut c_void) -> *mut c_void>,
+    obs_source_release: Option<unsafe extern "C" fn(*mut c_void)>,
+    obs_data_create: Option<unsafe extern "C" fn() -> *mut c_void>,
+    obs_data_set_int: Option<unsafe extern "C" fn(*mut c_void, *const c_char, i64)>,
+    obs_data_set_string: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
+    obs_data_release: Option<unsafe extern "C" fn(*mut c_void)>,
 }
+
+struct ObsFrontendApi {
+    obs_frontend_get_current_scene: Option<unsafe extern "C" fn() -> *mut c_void>,
+    obs_frontend_get_main_window_handle: Option<unsafe extern "C" fn() -> *mut c_void>,
+}
+
+unsafe impl Send for ObsFrontendApi {}
+unsafe impl Sync for ObsFrontendApi {}
+
+static OBS_FRONTEND_API: OnceLock<ObsFrontendApi> = OnceLock::new();
+const OBS_TASK_UI: u32 = 1;
 
 unsafe impl Send for ObsApi {}
 unsafe impl Sync for ObsApi {}
@@ -232,7 +258,22 @@ unsafe fn init_obs_api() -> bool {
         obs_data_get_bool: resolve_sym(hmod, b"obs_data_get_bool\0"),
         obs_get_audio_info: resolve_sym(hmod, b"obs_get_audio_info\0"),
         obs_source_get_sync_offset: resolve_sym(hmod, b"obs_source_get_sync_offset\0"),
-
+        obs_source_set_sync_offset: resolve_sym(hmod, b"obs_source_set_sync_offset\0"),
+        obs_queue_task: resolve_sym(hmod, b"obs_queue_task\0"),
+        obs_enum_sources: resolve_sym(hmod, b"obs_enum_sources\0"),
+        obs_source_get_id: resolve_sym(hmod, b"obs_source_get_id\0"),
+        obs_source_get_name: resolve_sym(hmod, b"obs_source_get_name\0"),
+        obs_source_get_settings: resolve_sym(hmod, b"obs_source_get_settings\0"),
+        obs_source_set_audio_mixers: resolve_sym(hmod, b"obs_source_set_audio_mixers\0"),
+        obs_scene_from_source: resolve_sym(hmod, b"obs_scene_from_source\0"),
+        obs_scene_find_source: resolve_sym(hmod, b"obs_scene_find_source\0"),
+        obs_scene_add: resolve_sym(hmod, b"obs_scene_add\0"),
+        obs_source_create: resolve_sym(hmod, b"obs_source_create\0"),
+        obs_source_release: resolve_sym(hmod, b"obs_source_release\0"),
+        obs_data_create: resolve_sym(hmod, b"obs_data_create\0"),
+        obs_data_set_int: resolve_sym(hmod, b"obs_data_set_int\0"),
+        obs_data_set_string: resolve_sym(hmod, b"obs_data_set_string\0"),
+        obs_data_release: resolve_sym(hmod, b"obs_data_release\0"),
     });
     true
 }
@@ -1729,13 +1770,211 @@ pub unsafe extern "C" fn obs_module_load() -> bool {
     };
     (api.obs_register_source_s)(&ret_filter_info, size_of::<ObsSourceInfo>());
 
+    register_tools_menu_item();
 
-    (api.blog)(LOG_INFO, concat!("[PulseLune] v", env!("CARGO_PKG_VERSION"), " audio, camera and screen receivers loaded\0").as_ptr() as *const c_char);
+    (api.blog)(LOG_INFO, concat!("[PulseLune] v", env!("CARGO_PKG_VERSION"), " audio, camera, screen receivers and Tools panel loaded\0").as_ptr() as *const c_char);
+    true
+}
+
+#[derive(Default)]
+pub struct AutoSetupReport {
+    pub created: Vec<String>,
+    pub skipped: Vec<String>,
+    pub vod_track2_excluded: bool,
+}
+
+pub fn get_obs_main_hwnd() -> isize {
+    let Some(fe) = OBS_FRONTEND_API.get() else { return 0 };
+    let Some(get_hwnd) = fe.obs_frontend_get_main_window_handle else { return 0 };
+    unsafe { get_hwnd() as isize }
+}
+
+fn run_on_obs_ui_thread<F, R>(f: F) -> Option<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let api = OBS_API.get()?;
+    let queue_task = api.obs_queue_task?;
+    struct Job<F, R> { func: Option<F>, done: Arc<(Mutex<Option<R>>, Condvar)> }
+    unsafe extern "C" fn trampoline<F, R>(param: *mut c_void) where F: FnOnce() -> R {
+        let mut job = Box::from_raw(param as *mut Job<F, R>);
+        if let Some(f) = job.func.take() {
+            let res = f();
+            let (lock, cv) = &*job.done;
+            if let Ok(mut g) = lock.lock() { *g = Some(res); cv.notify_one(); }
+        }
+    }
+    let done = Arc::new((Mutex::new(None), Condvar::new()));
+    let raw = Box::into_raw(Box::new(Job { func: Some(f), done: done.clone() })) as *mut c_void;
+    unsafe { queue_task(OBS_TASK_UI, trampoline::<F, R>, raw, false); }
+    let (lock, cv) = &*done;
+    let guard = lock.lock().ok()?;
+    let (mut g, _) = cv.wait_timeout(guard, Duration::from_millis(1500)).ok()?;
+    g.take()
+}
+
+pub fn inspect_obs_scene_health() -> SceneHealthSnapshot {
+    run_on_obs_ui_thread(|| {
+        let mut snap = SceneHealthSnapshot::default();
+        let Some(api) = OBS_API.get() else { return snap };
+        let (Some(enum_fn), Some(_)) = (api.obs_enum_sources, api.obs_source_get_id) else { return snap };
+        unsafe extern "C" fn cb(param: *mut c_void, source: *mut c_void) -> bool {
+            let snap = &mut *(param as *mut SceneHealthSnapshot);
+            let Some(api) = OBS_API.get() else { return false };
+            let id_low = read_c_string((api.obs_source_get_id.unwrap())(source)).to_ascii_lowercase();
+            if id_low == "pulselune_audio_receiver" {
+                snap.pulselink_audio_count += 1;
+            } else if id_low == "pulselune_camera_receiver" {
+                snap.pulselink_cam_count += 1;
+            } else if id_low.contains("moonlight") {
+                snap.moonlight_found = true;
+                if let Some(get_name) = api.obs_source_get_name {
+                    snap.moonlight_source_name = read_c_string(get_name(source));
+                }
+                if let (Some(get_settings), Some(rel_data)) = (api.obs_source_get_settings, api.obs_data_release) {
+                    let settings = get_settings(source);
+                    if !settings.is_null() {
+                        let ac_int = (api.obs_data_get_int)(settings, b"audio_channels\0".as_ptr() as *const c_char);
+                        let ac_str = read_c_string((api.obs_data_get_string)(settings, b"audio_channels\0".as_ptr() as *const c_char)).to_ascii_lowercase();
+                        let audio_off = ac_int == 0 && (ac_str.is_empty() || ac_str.contains("disab") || ac_str == "0" || ac_str == "none");
+                        if !audio_off { snap.moonlight_audio_enabled = true; }
+                        rel_data(settings);
+                    }
+                }
+            }
+            true
+        }
+        unsafe {
+            enum_fn(cb, &mut snap as *mut SceneHealthSnapshot as *mut c_void);
+            if let Some(get_sync) = api.obs_source_get_sync_offset {
+                for (_id, ptr_val, m) in list_audio_source_ptrs(None) {
+                    m.sync_offset_ms.store(get_sync(ptr_val as *const c_void) / 1_000_000, Ordering::Relaxed);
+                }
+            }
+        }
+        snap
+    }).unwrap_or_default()
+}
+
+pub fn run_one_click_auto_setup(include_music: bool, include_cam: bool, vod_exclude_track2: bool) -> Result<AutoSetupReport, String> {
+    let res = run_on_obs_ui_thread(move || -> Result<AutoSetupReport, String> {
+        let api = OBS_API.get().ok_or("OBS API unavailable")?;
+        let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
+        let (get_scene, scene_from, find_src, create_src, scene_add, rel_src, data_create, data_set_int, data_set_str, data_rel) = (
+            fe.obs_frontend_get_current_scene.ok_or("obs_frontend_get_current_scene unavailable")?,
+            api.obs_scene_from_source.ok_or("obs_scene_from_source unavailable")?,
+            api.obs_scene_find_source.ok_or("obs_scene_find_source unavailable")?,
+            api.obs_source_create.ok_or("obs_source_create unavailable")?,
+            api.obs_scene_add.ok_or("obs_scene_add unavailable")?,
+            api.obs_source_release.ok_or("obs_source_release unavailable")?,
+            api.obs_data_create.ok_or("obs_data_create unavailable")?,
+            api.obs_data_set_int.ok_or("obs_data_set_int unavailable")?,
+            api.obs_data_set_string.ok_or("obs_data_set_string unavailable")?,
+            api.obs_data_release.ok_or("obs_data_release unavailable")?,
+        );
+        unsafe {
+            let scene_src = get_scene();
+            if scene_src.is_null() { return Err("No active OBS scene".to_string()); }
+            let scene = scene_from(scene_src);
+            if scene.is_null() { rel_src(scene_src); return Err("Current source is not a scene".to_string()); }
+            let mut report = AutoSetupReport::default();
+            let mut audio_specs: Vec<(&str, i64, bool)> = vec![
+                ("PulseLune - Game Audio", 0, false),
+                ("PulseLune - Chat Audio", 1, false),
+                ("PulseLune - Gaming PC Mic", 2, false),
+            ];
+            if include_music { audio_specs.insert(2, ("PulseLune - Music / VOD", 4, vod_exclude_track2)); }
+            let default_jitter = if is_obs_on_wifi() { 15 } else { 10 };
+            for (name, preset, exclude_vod_t2) in audio_specs {
+                let cname = CString::new(name).unwrap();
+                if !find_src(scene, cname.as_ptr()).is_null() { report.skipped.push(name.to_string()); continue; }
+                let settings = data_create();
+                data_set_int(settings, b"bus_preset\0".as_ptr() as *const c_char, preset);
+                data_set_str(settings, b"sender_ip\0".as_ptr() as *const c_char, b"auto\0".as_ptr() as *const c_char);
+                data_set_int(settings, b"jitter_ms\0".as_ptr() as *const c_char, default_jitter);
+                let src = create_src(b"pulselune_audio_receiver\0".as_ptr() as *const c_char, cname.as_ptr(), settings, ptr::null_mut());
+                data_rel(settings);
+                if !src.is_null() {
+                    if exclude_vod_t2 {
+                        if let Some(set_mix) = api.obs_source_set_audio_mixers { set_mix(src, 0x3D); report.vod_track2_excluded = true; }
+                    }
+                    let _ = scene_add(scene, src);
+                    rel_src(src);
+                    report.created.push(name.to_string());
+                }
+            }
+            if include_cam {
+                let name = "PulseLune - Gaming PC Webcam";
+                let cname = CString::new(name).unwrap();
+                if !find_src(scene, cname.as_ptr()).is_null() {
+                    report.skipped.push(name.to_string());
+                } else {
+                    let settings = data_create();
+                    data_set_str(settings, b"sender_ip\0".as_ptr() as *const c_char, b"auto\0".as_ptr() as *const c_char);
+                    data_set_int(settings, b"web_port\0".as_ptr() as *const c_char, DEFAULT_WEB_PORT as i64);
+                    let src = create_src(b"pulselune_camera_receiver\0".as_ptr() as *const c_char, cname.as_ptr(), settings, ptr::null_mut());
+                    data_rel(settings);
+                    if !src.is_null() { let _ = scene_add(scene, src); rel_src(src); report.created.push(name.to_string()); }
+                }
+            }
+            let screen_name = "PulseLune - Gaming PC Screen";
+            let csname = CString::new(screen_name).unwrap();
+            if find_src(scene, csname.as_ptr()).is_null() {
+                let settings = data_create();
+                data_set_str(settings, b"sender_ip\0".as_ptr() as *const c_char, b"auto\0".as_ptr() as *const c_char);
+                data_set_int(settings, b"web_port\0".as_ptr() as *const c_char, DEFAULT_WEB_PORT as i64);
+                data_set_str(settings, b"source_id\0".as_ptr() as *const c_char, b"primary\0".as_ptr() as *const c_char);
+                let src = create_src(b"pulselune_screen_receiver\0".as_ptr() as *const c_char, csname.as_ptr(), settings, ptr::null_mut());
+                data_rel(settings);
+                if !src.is_null() { let _ = scene_add(scene, src); rel_src(src); report.created.push(screen_name.to_string()); }
+            }
+            rel_src(scene_src);
+            Ok(report)
+        }
+    });
+    res.unwrap_or_else(|| Err("OBS UI task timed out".to_string()))
+}
+
+pub fn apply_sync_offset_ms(target_id: Option<u64>, offset_ms: i64) -> usize {
+    let clamped = offset_ms.clamp(-950, 2000);
+    run_on_obs_ui_thread(move || {
+        let Some(api) = OBS_API.get() else { return 0 };
+        let Some(set_sync) = api.obs_source_set_sync_offset else { return 0 };
+        let mut updated = 0usize;
+        for (_id, ptr_val, m) in list_audio_source_ptrs(target_id) {
+            unsafe { set_sync(ptr_val as *mut c_void, clamped * 1_000_000); }
+            m.sync_offset_ms.store(clamped, Ordering::Relaxed);
+            updated += 1;
+        }
+        updated
+    }).unwrap_or(0)
+}
+
+type ObsFrontendCb = unsafe extern "C" fn(*mut c_void);
+type ObsFrontendAddToolsMenuItemFn = unsafe extern "C" fn(*const c_char, Option<ObsFrontendCb>, *mut c_void) -> *mut c_void;
+
+unsafe extern "C" fn tools_menu_clicked(_private_data: *mut c_void) {
+    tools_panel::open_panel();
+}
+
+unsafe fn register_tools_menu_item() -> bool {
+    let hmod = GetModuleHandleA(b"obs-frontend-api.dll\0".as_ptr());
+    if hmod == 0 { return false; }
+    let _ = OBS_FRONTEND_API.set(ObsFrontendApi {
+        obs_frontend_get_current_scene: resolve_sym(hmod, b"obs_frontend_get_current_scene\0"),
+        obs_frontend_get_main_window_handle: resolve_sym(hmod, b"obs_frontend_get_main_window_handle\0"),
+    });
+    let Some(add_item): Option<ObsFrontendAddToolsMenuItemFn> = resolve_sym(hmod, b"obs_frontend_add_tools_menu_item\0") else {
+        return false;
+    };
+    add_item(b"PulseLune Settings\0".as_ptr() as *const c_char, Some(tools_menu_clicked), ptr::null_mut());
     true
 }
 
 #[no_mangle]
 pub extern "C" fn obs_module_unload() {
+    tools_panel::close_panel();
     DISCOVERY_STOP.store(true, Ordering::Release);
     if let Some(worker) = DISCOVERY_WORKER.lock().unwrap().take() { let _ = worker.join(); }
 }

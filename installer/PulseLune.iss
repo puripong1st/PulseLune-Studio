@@ -1,4 +1,4 @@
-#define AppVersion "1.0.0-rc.1"
+#define AppVersion "1.0.0-rc.2"
 #define Stage "..\dist\stage"
 
 [Setup]
@@ -45,8 +45,12 @@ Source: "{#Stage}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\licenses"; Flags: ig
 Source: "..\docs\pulselune-deck.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\audio-and-capture.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#Stage}\sender\PulseLune-Sender.exe"; DestDir: "{app}"; Components: gaming; Flags: ignoreversion
-Source: "{#Stage}\obs\pulselune-obs.dll"; DestDir: "{commonappdata}\obs-studio\plugins\pulselune-obs\bin\64bit"; Components: streaming; Flags: ignoreversion; Check: not OwnsLegacyModule
-Source: "{#Stage}\obs\pulselune-obs.dll"; DestDir: "{commonappdata}\obs-studio\plugins\pulselink-obs\bin\64bit"; DestName: "pulselink-obs.dll"; Components: streaming; Flags: ignoreversion; Check: OwnsLegacyModule
+Source: "{#Stage}\obs\pulselune-obs.dll"; DestDir: "{commonappdata}\obs-studio\plugins\pulselune-obs"; Components: streaming; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{commonappdata}\obs-studio\plugins\pulselune-obs\bin\64bit\pulselune-obs.dll"
+Type: dirifempty; Name: "{commonappdata}\obs-studio\plugins\pulselune-obs\bin\64bit"
+Type: dirifempty; Name: "{commonappdata}\obs-studio\plugins\pulselune-obs\bin"
 
 [Icons]
 Name: "{group}\PulseLune Quick Start"; Filename: "{app}\README.md"

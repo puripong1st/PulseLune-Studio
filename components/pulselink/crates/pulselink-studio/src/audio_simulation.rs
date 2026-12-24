@@ -73,6 +73,7 @@ fn two_output_model_links_levels_but_keeps_mutes_independent() {
 fn private_unknown_apps_and_panic_are_silent_from_first_synthetic_sample() {
     let input = tone(10.0);
     let mut cfg = StudioConfig::default();
+    cfg.private_new_apps = true;
     for key in ["new.exe", "private-child.exe"] {
         assert!(input.iter().all(|s| s * cfg.app_obs_gain(key) == 0.0));
     }

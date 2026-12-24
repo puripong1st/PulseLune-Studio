@@ -361,7 +361,7 @@ pub struct StudioConfig {
     pub frame_ms: u32, // 5 | 10 | 20 (default 10 ms matches WASAPI & RNNoise!)
     #[serde(default = "default_true")]
     pub obs_auto_standby: bool, // Sleep at ~0.00% CPU when OBS is closed; wake <10ms on PLKH
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub private_new_apps: bool,
     #[serde(default)]
     pub private_audio_apps: std::collections::BTreeSet<String>,
@@ -494,7 +494,7 @@ impl Default for StudioConfig {
             network_mode: default_net_mode(),
             frame_ms: default_frame_ms(),
             obs_auto_standby: true,
-            private_new_apps: true,
+            private_new_apps: false,
             private_audio_apps: Default::default(),
             private_video_apps: Default::default(),
             dtx_silence_skip: true,
