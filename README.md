@@ -1,6 +1,17 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v3.0.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v3.1.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v3.1.0` (4-Agent Deep Audit: ภาพคมชัด BT.709/NV12 + แก้ลูป/กระตุก + ออก/อัปเดตปลอดภัย + ตัวติดตั้ง Obsidian Dark ใหม่)
+- **ภาพคมชัดระดับ Moonlight & จบกระตุก 4 Hz:** เปิด `ICodecAPI` (CBR + LowLatency + B-Frame=0 + `QualityVsSpeed=65` + `ForceKeyFrame`), ล็อก BT.709 limited-range ทั้งต้นทาง-ปลายทาง, ส่ง **`VIDEO_FORMAT_NV12`** ตรงเข้า OBS (แก้ `1088 vs 1080` chroma shift และตัด CPU `nv12_to_rgba`), **3-surface NV12 ring buffer**, Smart Auto Bitrate (`~24.8 Mbps` LAN / `~13.8 Mbps` Wi-Fi + `VCTRL_FLAG_WIFI`), แยกสแกนหน้าต่างส่วนตัวออกจาก `c.frame()` (เลิกกระตุก 4 Hz และเลิก encode JPEG ทิ้งเปล่า)
+- **แก้ลูปทำงานหนัก & ค้าง:** `shard_pool` ใน `UdpVideoFecAssembler`, ลบ mutex/DNS จาก RT audio thread, cache `obs_bridge` 2s ใน `/api/deck/state` (เพิ่ม `GET /api/deck/layout` ที่เดิม 404!), จำกัด worker ใน `control_bridge` + bounded `stop_bridge()`, gate `MFEnumDeviceSources` & `CreateToolhelp32Snapshot`, แก้ `URL.createObjectURL` leak ใน Wizard, signature-diff `deck.html` ลด DOM rebuild/reflow
+- **ออกจากโปรแกรมสะอาด & Auto-Updater Fail-Closed:** Single-instance mutex (เปิดซ้ำเด้งหน้าต่างเดิม), graceful shutdown (`WM_CLOSE`/`WM_QUERYENDSESSION`), Stable Releases only, exact-filename SHA-256 fail-closed, `-Verb RunAs` + `/COMPONENTS=` + `--tray` + `CREATE_NO_WINDOW` + ห้ามปิด OBS ขณะไลฟ์/อัด + `.bak` rollback บน OBS
+- **ตัวติดตั้ง `.exe` ใหม่ (Inno Setup 6.7.3):** **`WizardStyle=modern dark`** + การ์ดปุ่มใหญ่ 3 บทบาท (`bsCommandLink`) + ตรวจ OBS แนะนำอัตโนมัติ + ซ่อน `Components`/โฟลเดอร์หลังติ๊กขั้นสูง + สรุป IP/`Private|Public`/Firewall จริง + `--tray` บน autostart + role-scoped Firewall + ล้าง `bin\64bit` เก่าอัตโนมัติ
+- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, `1080p BENCHMARK`: CPU `66.34 ms` → **`GPU_0copy 11.63 ms` (~5.7×)**, `libobs 33.0.3` **PASS**, **Idle 5s: `0.0314% CPU`, `24.24 MiB WS`, `5.08 MiB Private`**, **Sustained 3s `udp-fec`: `h264-gpu-0copy`, `gpu0c=True`, `plkv_rx=3208`, `kf_shards=184`, `frames=103`, `kbps=8069`, `tcp_eof=False`, `CLEAN_QUIT_RC=0`**
+
+---
+
+## ประวัติเดิม · **`v3.0.0`**
 
 ## สิ่งใหม่ใน `v3.0.0` (Precision Broadcast Console + Setup 5 ขั้นตอน + Hardware Deck + Low-Latency Video)
 - **Precision Broadcast Console (Zero-Blur OLED `#090C12`):** ออกแบบใหม่ทั้งหมด (`design-system/pulselune-studio/MASTER.md`) — ไร้ `backdrop-filter: blur()`, ไร้ emoji, Left Rail 5 หน้า (`หน้าแรก` | `หน้าจอ` | `เสียง` | `กล้อง & Deck` | `ตั้งค่า`), `48px` Top Telemetry Bar และ `52px` Bottom Console Bar พอดีจอ `1280×800`

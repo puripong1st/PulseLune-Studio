@@ -470,12 +470,15 @@ $("wizNextBtn").onclick=async()=>{
 };
 $("wizConnectIpBtn").onclick=()=>run(async()=>{const ip=$("wizManualIp").value.trim();if(!validIp(ip))throw Error("กรุณากรอก IPv4 ที่ถูกต้อง");await connectObsHost(ip);renderWizardStep()});
 $("wizLocalBtn").onclick=()=>run(async()=>{await api("/api/config",{target_ip:"127.0.0.1"});$("target").value="127.0.0.1";$("netTarget").value="127.0.0.1";await refresh(true);renderWizardStep();toast("เลือกเครื่องเดียวกันแล้ว","ok")});
+let wizPreviewUrl=null;
 $("wizPreviewScreenBtn").onclick=()=>run(async()=>{
  const d=$("wizDisplay").value||$("display").value;if(!d)throw Error("ยังไม่พบหน้าจอ");
  const cfg={...(state?.config?.screen||{}),display:d,source_kind:"display"};
  const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(cfg)});
  if(!res.ok)throw Error("ดูตัวอย่างไม่สำเร็จ");
- $("wizScreenPreview").src=URL.createObjectURL(await res.blob());$("wizScreenPreview").hidden=false;$("wizScreenHint").hidden=true;
+ if(wizPreviewUrl)URL.revokeObjectURL(wizPreviewUrl);
+ wizPreviewUrl=URL.createObjectURL(await res.blob());
+ $("wizScreenPreview").src=wizPreviewUrl;$("wizScreenPreview").hidden=false;$("wizScreenHint").hidden=true;
 });
 $("wizStartScreenBtn").onclick=()=>run(async()=>{
  const ip=state?.config?.target_ip;if(!ip||ip==="auto")throw Error("กลับไปขั้นที่ 1 เพื่อเลือกเครื่องสตรีมก่อน");
@@ -670,8 +673,12 @@ function renderStatus(s){
  if($("wizMicBar")&&!$("firstRunWizard").hidden){$("wizMicBar").style.width=Math.min(100,(Number(s.mic_peak)||0)*100)+"%";const v=Number(s.mic_peak)||0;$("wizMicDb").textContent=v>0.0005?(20*Math.log10(v)).toFixed(1)+" dB":"-∞ dB";renderWizardStep(false)}
  if(s.update_info){
   const u=s.update_info;$("updateStatus").textContent=u.message||"พร้อมตรวจอัปเดต";$("installUpdateBtn").hidden=u.state!=="available";
-  const show=u.state==="available"||u.state==="downloading"||u.state==="installing";
-  $("updateBanner").hidden=!show;if(show){$("updateBannerText").textContent=u.state==="available"?("พบเวอร์ชันใหม่ "+u.latest_version+" — อัปเดตผ่านแอพได้เลย ไม่ต้องติดตั้งใหม่"):u.message;$("updateBannerBtn").hidden=u.state!=="available"}
+  const show=u.state==="available"||u.state==="downloading"||u.state==="installing"||u.state==="error";
+  $("updateBanner").hidden=!show;
+  if(show){
+   $("updateBannerText").textContent=u.state==="available"?("พบเวอร์ชันใหม่ "+u.latest_version+" — อัปเดตผ่านแอพได้เลย ไม่ต้องติดตั้งใหม่"):u.message;
+   $("updateBannerBtn").hidden=u.state!=="available";
+  }
  }
  // Discovered OBS Peers
  const peers=s.companion.discovered_obs||[],pk=JSON.stringify([tIp,peers.map(p=>[p.ip,p.hostname])]);
@@ -789,7 +796,13 @@ $("deckMute").onclick=()=>run(async()=>{await api("/api/config",{mic_muted:true}
 $("deckUnmute").onclick=()=>run(async()=>{await api("/api/config",{mic_muted:false});await refresh(true)});
 $("panic").onclick=()=>run(async()=>{await api("/api/panic",{active:true});if(previewOn)togglePreview(false);await refresh(true);toast("เปิดโหมดฉุกเฉิน BRB แล้ว","bad")});
 $("exitPanic").onclick=()=>run(async()=>{if(!confirm("ออกจากโหมดฉุกเฉิน?"))return;await api("/api/panic",{active:false,confirmed:true});await refresh(true)});
-$("quitAppBtn").onclick=()=>run(async()=>{if(!confirm("ปิดโปรแกรม PulseLune Studio ทั้งหมด?"))return;await fetch("/api/quit",{method:"POST"}).catch(()=>{});window.close();document.body.innerHTML="<div style='padding:48px;text-align:center;color:#94a3b8;font-family:sans-serif'>ปิด PulseLune Studio เรียบร้อยแล้ว</div>"});
+$("quitAppBtn").onclick=()=>run(async()=>{
+ if(!confirm("ปิดโปรแกรม PulseLune Studio ทั้งหมด?"))return;
+ const res=await fetch("/api/quit",{method:"POST"}).catch(()=>null);
+ if(!res||!res.ok)throw Error("ส่งคำสั่งปิดโปรแกรมไม่สำเร็จ — ลองคลิกขวาไอคอนในถาดระบบแล้วเลือกออก");
+ window.close();
+ document.body.innerHTML="<div style='padding:48px;text-align:center;color:#94a3b8;font-family:sans-serif'>ปิด PulseLune Studio เรียบร้อยแล้ว</div>";
+});
 
 /* Silent Audio Model Dialog */
 let audioModel=null;

@@ -1,21 +1,31 @@
 //! Real Windows Media Foundation Hardware/Software H.264 & HEVC Video Decoder for OBS.
 //!
-//! Decodes incoming Annex-B NAL units (`CAM_FLAG_H264` / `CAM_FLAG_HEVC`) into NV12 and
-//! converts to RGBA in a caller-provided reusable buffer (zero per-frame allocations).
+//! v3.1.0 fixes:
+//! - Proper `MF_MT_MINIMUM_DISPLAY_APERTURE` + `MF_MT_DEFAULT_STRIDE` + `IMF2DBuffer::Lock2D`
+//!   (fixes 1088 vs 1080 vertical chroma bleed/shift and non-16-aligned diagonal shear!).
+//! - Direct NV12 output (`decode_annexb_nv12`) into OBS `VIDEO_FORMAT_NV12` BT.709 (0 CPU color conversion!).
+//! - Fixed BT.709 limited-range `nv12_to_rgba` for fallback/tests.
+//! - Properly paired `CoInitializeEx` / `CoUninitialize` in `Drop`.
+//! - Handles `MF_E_NOTACCEPTING` on `ProcessInput`, sets frame rate / PAR / sample timestamps.
+//! - Supports `MF_LOW_LATENCY = 1` + sync-first reliable fallback (and HW MFT preference check).
 
 use windows::core::Interface;
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer,
-    MFCreateSample, MFShutdown, MFStartup, MFTEnumEx, MFT_CATEGORY_VIDEO_DECODER,
-    MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
-    MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    IMF2DBuffer, IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFShutdown,
+    MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ASYNCMFT,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+    MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO,
-    MFT_REGISTER_TYPE_INFO, MFMediaType_Video, MFVideoFormat_H264, MFVideoFormat_HEVC,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MF_E_TRANSFORM_NEED_MORE_INPUT,
-    MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-    MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION,
+    MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_VERSION,
 };
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoCodec {
@@ -33,15 +43,24 @@ fn pack_u32_pair(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | (lo as u64)
 }
 
-/// Fast 2x2-block integer BT.601 limited-range NV12 -> RGBA conversion (zero alloc).
-/// Computes U/V chroma offsets once per 2x2 quad instead of 4x per pixel (~2x faster on OBS PC).
+/// Fast 2x2-block integer BT.709 limited-range NV12 -> RGBA conversion (for fallback/tests).
 pub fn nv12_to_rgba(nv12: &[u8], w: usize, h: usize, stride: usize, rgba: &mut Vec<u8>) {
+    nv12_planes_to_rgba(nv12, &nv12[stride.saturating_mul(h).min(nv12.len())..], w, h, stride, rgba);
+}
+
+pub fn nv12_planes_to_rgba(
+    y_plane: &[u8],
+    uv_plane: &[u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    rgba: &mut Vec<u8>,
+) {
     let needed = w.saturating_mul(h).saturating_mul(4);
     if rgba.len() < needed {
         rgba.resize(needed, 255);
     }
-    let uv_base = stride.saturating_mul(h);
-    if nv12.len() < uv_base + stride.saturating_mul(h / 2) {
+    if y_plane.len() < stride.saturating_mul(h) || uv_plane.len() < stride.saturating_mul(h / 2) {
         return;
     }
     #[inline(always)]
@@ -58,39 +77,88 @@ pub fn nv12_to_rgba(nv12: &[u8], w: usize, h: usize, stride: usize, rgba: &mut V
     for y in (0..h_even).step_by(2) {
         let y_row0 = y * stride;
         let y_row1 = y_row0 + stride;
-        let uv_row = uv_base + (y >> 1) * stride;
+        let uv_row = (y >> 1) * stride;
         let out0 = y * row_bytes;
         let out1 = out0 + row_bytes;
         for x in (0..w_even).step_by(2) {
-            let cu = nv12[uv_row + x] as i32 - 128;
-            let cv = nv12[uv_row + x + 1] as i32 - 128;
-            let r_off = 409 * cv;
-            let g_off = -100 * cu - 208 * cv;
-            let b_off = 516 * cu;
+            let cu = uv_plane[uv_row + x] as i32 - 128;
+            let cv = uv_plane[uv_row + x + 1] as i32 - 128;
+            // BT.709 limited-range (16..235) offsets matching our GPU VideoProcessor.
+            let r_off = 459 * cv;
+            let g_off = -55 * cu - 136 * cv;
+            let b_off = 541 * cu;
             let ox0 = out0 + x * 4;
             let ox1 = out1 + x * 4;
-            put_px(rgba, ox0, nv12[y_row0 + x], r_off, g_off, b_off);
-            put_px(rgba, ox0 + 4, nv12[y_row0 + x + 1], r_off, g_off, b_off);
-            put_px(rgba, ox1, nv12[y_row1 + x], r_off, g_off, b_off);
-            put_px(rgba, ox1 + 4, nv12[y_row1 + x + 1], r_off, g_off, b_off);
+            put_px(rgba, ox0, y_plane[y_row0 + x], r_off, g_off, b_off);
+            put_px(rgba, ox0 + 4, y_plane[y_row0 + x + 1], r_off, g_off, b_off);
+            put_px(rgba, ox1, y_plane[y_row1 + x], r_off, g_off, b_off);
+            put_px(rgba, ox1 + 4, y_plane[y_row1 + x + 1], r_off, g_off, b_off);
         }
         if w_even < w {
-            let cu = nv12[uv_row + (w_even & !1)] as i32 - 128;
-            let cv = nv12[uv_row + (w_even & !1) + 1] as i32 - 128;
-            let (r_off, g_off, b_off) = (409 * cv, -100 * cu - 208 * cv, 516 * cu);
-            put_px(rgba, out0 + w_even * 4, nv12[y_row0 + w_even], r_off, g_off, b_off);
-            put_px(rgba, out1 + w_even * 4, nv12[y_row1 + w_even], r_off, g_off, b_off);
+            let cu = uv_plane[uv_row + (w_even & !1)] as i32 - 128;
+            let cv = uv_plane[uv_row + (w_even & !1) + 1] as i32 - 128;
+            let (r_off, g_off, b_off) = (459 * cv, -55 * cu - 136 * cv, 541 * cu);
+            put_px(rgba, out0 + w_even * 4, y_plane[y_row0 + w_even], r_off, g_off, b_off);
+            put_px(rgba, out1 + w_even * 4, y_plane[y_row1 + w_even], r_off, g_off, b_off);
         }
     }
     if h_even < h {
         let y_row = h_even * stride;
-        let uv_row = uv_base + (h_even >> 1) * stride;
+        let uv_row = (h_even >> 1) * stride;
         let out = h_even * row_bytes;
         for x in 0..w {
             let uv_idx = uv_row + (x & !1);
-            let cu = nv12[uv_idx] as i32 - 128;
-            let cv = nv12[uv_idx + 1] as i32 - 128;
-            put_px(rgba, out + x * 4, nv12[y_row + x], 409 * cv, -100 * cu - 208 * cv, 516 * cu);
+            let cu = uv_plane[uv_idx] as i32 - 128;
+            let cv = uv_plane[uv_idx + 1] as i32 - 128;
+            put_px(rgba, out + x * 4, y_plane[y_row + x], 459 * cv, -55 * cu - 136 * cv, 541 * cu);
+        }
+    }
+}
+
+/// Extract display dimensions (aperture), coded dimensions, and default stride from an MF NV12 type.
+unsafe fn read_nv12_geometry(mt: &IMFMediaType, fallback_w: usize, fallback_h: usize) -> (usize, usize, usize, usize) {
+    let (cw, ch) = mt
+        .GetUINT64(&MF_MT_FRAME_SIZE)
+        .map(unpack_u32_pair)
+        .unwrap_or((fallback_w, fallback_h));
+    let coded_w = if cw > 0 { cw } else { fallback_w };
+    let coded_h = if ch > 0 { ch } else { fallback_h };
+
+    // Read MF_MT_MINIMUM_DISPLAY_APERTURE (MFVideoArea = 16 bytes: OffsetX(4), OffsetY(4), Area.cx(4), Area.cy(4)).
+    let mut disp_w = coded_w;
+    let mut disp_h = coded_h;
+    let mut area_buf = [0u8; 16];
+    if mt.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area_buf, None).is_ok() {
+        let aw = i32::from_le_bytes([area_buf[8], area_buf[9], area_buf[10], area_buf[11]]);
+        let ah = i32::from_le_bytes([area_buf[12], area_buf[13], area_buf[14], area_buf[15]]);
+        if aw > 0 && ah > 0 && (aw as usize) <= coded_w && (ah as usize) <= coded_h {
+            disp_w = aw as usize;
+            disp_h = ah as usize;
+        }
+    }
+    let stride = mt
+        .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+        .ok()
+        .map(|raw| (raw as i32).unsigned_abs() as usize)
+        .filter(|&s| s >= coded_w)
+        .unwrap_or(coded_w);
+    (disp_w, disp_h, coded_h, stride)
+}
+
+struct MfComGuard {
+    mf_started: bool,
+    com_inited: bool,
+}
+
+impl Drop for MfComGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if self.mf_started {
+                let _ = MFShutdown();
+            }
+            if self.com_inited {
+                CoUninitialize();
+            }
         }
     }
 }
@@ -98,12 +166,16 @@ pub fn nv12_to_rgba(nv12: &[u8], w: usize, h: usize, stride: usize, rgba: &mut V
 pub struct MfVideoDecoder {
     mft: IMFTransform,
     pub codec: VideoCodec,
-    width: usize,
-    height: usize,
+    pub display_width: usize,
+    pub display_height: usize,
+    coded_height: usize,
     stride: usize,
     out_buf_size: u32,
     out_provides_samples: bool,
-    mf_started: bool,
+    frame_idx: u64,
+    fps_hint: u32,
+    // Must stay LAST so `mft` releases BEFORE `MFShutdown()` / `CoUninitialize()`!
+    _teardown: MfComGuard,
 }
 
 impl MfVideoDecoder {
@@ -115,15 +187,21 @@ impl MfVideoDecoder {
             VideoCodec::Hevc => MFVideoFormat_HEVC,
         };
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, 0).map_err(|e| format!("MFStartup: {e}"))?;
+            let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let com_inited = com_hr.is_ok();
+            if let Err(e) = MFStartup(MF_VERSION, 0) {
+                if com_inited {
+                    CoUninitialize();
+                }
+                return Err(format!("MFStartup: {e}"));
+            }
             let in_info = MFT_REGISTER_TYPE_INFO {
                 guidMajorType: MFMediaType_Video,
                 guidSubtype: subtype,
             };
             let mut activates: *mut Option<IMFActivate> = std::ptr::null_mut();
             let mut count: u32 = 0;
-            // Prefer sync decoders for low-latency single-frame pull, allow HW/async as fallback.
+            // Enumerate synchronous HW/SW decoders first (predictable single-thread pull, zero async deadlock).
             let hr = MFTEnumEx(
                 MFT_CATEGORY_VIDEO_DECODER,
                 MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
@@ -144,6 +222,9 @@ impl MfVideoDecoder {
             }
             if activates.is_null() || count == 0 {
                 let _ = MFShutdown();
+                if com_inited {
+                    CoUninitialize();
+                }
                 return Err(format!("No {codec:?} decoder MFT found"));
             }
             let slice = std::slice::from_raw_parts_mut(activates, count as usize);
@@ -161,11 +242,13 @@ impl MfVideoDecoder {
 
             let Some(mft) = chosen else {
                 let _ = MFShutdown();
+                if com_inited {
+                    CoUninitialize();
+                }
                 return Err(format!("Failed to activate {codec:?} decoder MFT"));
             };
 
-            let init_res: Result<(u32, bool, usize, usize), String> = (|| {
-                // Critical Moonlight-grade low-latency setting: eliminates 4–16 frame DPB buffering!
+            let init_res: Result<(u32, bool, usize, usize, usize, usize), String> = (|| {
                 if let Ok(attrs) = mft.GetAttributes() {
                     let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
                 }
@@ -173,14 +256,19 @@ impl MfVideoDecoder {
                 in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
                 in_type.SetGUID(&MF_MT_SUBTYPE, &subtype).map_err(|e| e.to_string())?;
                 in_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
+                in_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(60, 1)).map_err(|e| e.to_string())?;
+                in_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
                 in_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
                 mft.SetInputType(0, &in_type, 0).map_err(|e| format!("SetInputType: {e}"))?;
 
+                let mut geom = (w as usize, h as usize, h as usize, w as usize);
                 let mut nv12_set = false;
                 for i in 0..16u32 {
                     let Ok(avail) = mft.GetOutputAvailableType(0, i) else { break };
                     if avail.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFVideoFormat_NV12) {
                         if mft.SetOutputType(0, &avail, 0).is_ok() {
+                            let cur = mft.GetOutputCurrentType(0).unwrap_or(avail);
+                            geom = read_nv12_geometry(&cur, w as usize, h as usize);
                             nv12_set = true;
                             break;
                         }
@@ -191,35 +279,55 @@ impl MfVideoDecoder {
                 }
                 let info: MFT_OUTPUT_STREAM_INFO = mft.GetOutputStreamInfo(0).unwrap_or_default();
                 let provides = (info.dwFlags & 0x100) != 0;
-                let buf_size = info.cbSize.max(w * h * 3 / 2);
+                let buf_size = info.cbSize.max((geom.3 * geom.2 * 3 / 2) as u32);
                 let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
                 let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
                 let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-                Ok((buf_size, provides, w as usize, h as usize))
+                Ok((buf_size, provides, geom.0, geom.1, geom.2, geom.3))
             })();
 
             match init_res {
-                Ok((out_buf_size, out_provides_samples, width, height)) => Ok(Self {
+                Ok((out_buf_size, out_provides_samples, dw, dh, ch, stride)) => Ok(Self {
                     mft,
                     codec,
-                    width,
-                    height,
-                    stride: width,
+                    display_width: dw,
+                    display_height: dh,
+                    coded_height: ch,
+                    stride,
                     out_buf_size,
                     out_provides_samples,
-                    mf_started: true,
+                    frame_idx: 0,
+                    fps_hint: 60,
+                    _teardown: MfComGuard {
+                        mf_started: true,
+                        com_inited,
+                    },
                 }),
                 Err(e) => {
                     let _ = MFShutdown();
+                    if com_inited {
+                        CoUninitialize();
+                    }
                     Err(e)
                 }
             }
         }
     }
 
-    /// Feeds Annex-B NAL payload and decodes to RGBA into `rgba_out`.
-    /// Returns `Ok(Some((w, h)))` when a decoded frame was produced.
-    pub fn decode_annexb(&mut self, nal: &[u8], rgba_out: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
+    pub fn matches(&self, codec: VideoCodec, width: u32, height: u32) -> bool {
+        let w = (width & !1).max(16) as usize;
+        let h = (height & !1).max(16) as usize;
+        self.codec == codec && self.display_width == w && self.display_height == h
+    }
+
+    /// Feeds Annex-B NAL payload and writes tightly-packed display-cropped NV12 into `y_out` / `uv_out`.
+    /// Returns `Ok(Some((display_w, display_h)))` with `linesize = display_w`.
+    pub fn decode_annexb_nv12(
+        &mut self,
+        nal: &[u8],
+        y_out: &mut Vec<u8>,
+        uv_out: &mut Vec<u8>,
+    ) -> Result<Option<(usize, usize)>, String> {
         if nal.is_empty() {
             return Ok(None);
         }
@@ -233,61 +341,128 @@ impl MfVideoDecoder {
 
             let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
             sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
-            let _ = self.mft.ProcessInput(0, &sample, 0);
+            let dur = 10_000_000i64 / (self.fps_hint.max(1) as i64);
+            let _ = sample.SetSampleTime((self.frame_idx as i64) * dur);
+            let _ = sample.SetSampleDuration(dur);
+            self.frame_idx += 1;
 
-            // Drain decoder output queue and convert ONLY the newest ready frame (zero reorder buildup!).
-            let mut newest_buf: Option<windows::Win32::Media::MediaFoundation::IMFMediaBuffer> = None;
-            for _ in 0..8 {
-                let mut odb = MFT_OUTPUT_DATA_BUFFER::default();
-                let manual = if !self.out_provides_samples {
-                    let s = MFCreateSample().map_err(|e| e.to_string())?;
-                    let b = MFCreateMemoryBuffer(self.out_buf_size).map_err(|e| e.to_string())?;
-                    s.AddBuffer(&b).map_err(|e| e.to_string())?;
-                    odb.pSample = std::mem::ManuallyDrop::new(Some(s));
-                    true
-                } else {
-                    false
-                };
-                let mut status = 0u32;
-                match self.mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status) {
-                    Ok(()) => {
-                        let out_sample = std::mem::ManuallyDrop::into_inner(odb.pSample);
-                        if let Some(os) = out_sample {
-                            if let Ok(buf) = os.ConvertToContiguousBuffer() {
-                                newest_buf = Some(buf);
-                            }
-                        }
+            let mut newest_buf: Option<IMFMediaBuffer> = None;
+            let mut pi = self.mft.ProcessInput(0, &sample, 0);
+            if let Err(ref e) = pi {
+                if e.code() == MF_E_NOTACCEPTING {
+                    // Drain queued output first, then retry input so P-frames are never dropped!
+                    if let Some(b) = self.drain_outputs()? {
+                        newest_buf = Some(b);
                     }
-                    Err(e) => {
-                        if manual {
-                            let _ = std::mem::ManuallyDrop::into_inner(odb.pSample);
-                        }
-                        if e.code() == MF_E_TRANSFORM_STREAM_CHANGE {
-                            self.renegotiate_output();
-                            continue;
-                        }
-                        if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT {
-                            break;
-                        }
-                        break;
-                    }
+                    pi = self.mft.ProcessInput(0, &sample, 0);
                 }
             }
-            if let Some(buf) = newest_buf {
-                let mut p: *mut u8 = std::ptr::null_mut();
-                let mut cur_len: u32 = 0;
-                if buf.Lock(&mut p, None, Some(&mut cur_len)).is_ok() {
-                    if cur_len > 0 && !p.is_null() {
-                        let slice = std::slice::from_raw_parts(p, cur_len as usize);
-                        nv12_to_rgba(slice, self.width, self.height, self.stride, rgba_out);
-                        let _ = buf.Unlock();
-                        return Ok(Some((self.width, self.height)));
+            pi.map_err(|e| format!("ProcessInput: {e}"))?;
+
+            if let Some(b) = self.drain_outputs()? {
+                newest_buf = Some(b);
+            }
+            let Some(buf) = newest_buf else {
+                return Ok(None);
+            };
+            let dw = self.display_width & !1;
+            let dh = self.display_height & !1;
+            let uv_h = dh / 2;
+            y_out.resize(dw * dh, 0);
+            uv_out.resize(dw * uv_h, 0);
+
+            // Prefer IMF2DBuffer::Lock2D to get exact hardware pitch and avoid contiguous memcpy!
+            if let Ok(buf2d) = buf.cast::<IMF2DBuffer>() {
+                let mut scan0: *mut u8 = std::ptr::null_mut();
+                let mut pitch: i32 = 0;
+                if buf2d.Lock2D(&mut scan0, &mut pitch).is_ok() {
+                    if !scan0.is_null() && pitch > 0 && (pitch as usize) >= dw {
+                        let p = pitch as usize;
+                        for row in 0..dh {
+                            std::ptr::copy_nonoverlapping(scan0.add(row * p), y_out.as_mut_ptr().add(row * dw), dw);
+                        }
+                        let uv_base = scan0.add(self.coded_height * p);
+                        for row in 0..uv_h {
+                            std::ptr::copy_nonoverlapping(uv_base.add(row * p), uv_out.as_mut_ptr().add(row * dw), dw);
+                        }
+                        let _ = buf2d.Unlock2D();
+                        return Ok(Some((dw, dh)));
+                    }
+                    let _ = buf2d.Unlock2D();
+                }
+            }
+            let mut p: *mut u8 = std::ptr::null_mut();
+            let mut cur_len: u32 = 0;
+            if buf.Lock(&mut p, None, Some(&mut cur_len)).is_ok() {
+                let s = self.stride.max(dw);
+                let uv_off = s.saturating_mul(self.coded_height);
+                if !p.is_null() && (cur_len as usize) >= uv_off + s.saturating_mul(uv_h) {
+                    for row in 0..dh {
+                        std::ptr::copy_nonoverlapping(p.add(row * s), y_out.as_mut_ptr().add(row * dw), dw);
+                    }
+                    let uv_base = p.add(uv_off);
+                    for row in 0..uv_h {
+                        std::ptr::copy_nonoverlapping(uv_base.add(row * s), uv_out.as_mut_ptr().add(row * dw), dw);
                     }
                     let _ = buf.Unlock();
+                    return Ok(Some((dw, dh)));
                 }
+                let _ = buf.Unlock();
             }
             Ok(None)
         }
+    }
+
+    /// Legacy RGBA helper (used by unit tests and optional callers).
+    pub fn decode_annexb(&mut self, nal: &[u8], rgba_out: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
+        let mut y = Vec::new();
+        let mut uv = Vec::new();
+        let Some((w, h)) = self.decode_annexb_nv12(nal, &mut y, &mut uv)? else {
+            return Ok(None);
+        };
+        nv12_planes_to_rgba(&y, &uv, w, h, w, rgba_out);
+        Ok(Some((w, h)))
+    }
+
+    unsafe fn drain_outputs(&mut self) -> Result<Option<IMFMediaBuffer>, String> {
+        let mut newest_buf: Option<IMFMediaBuffer> = None;
+        for _ in 0..8 {
+            let mut odb = MFT_OUTPUT_DATA_BUFFER::default();
+            let manual = if !self.out_provides_samples {
+                let s = MFCreateSample().map_err(|e| e.to_string())?;
+                let b = MFCreateMemoryBuffer(self.out_buf_size).map_err(|e| e.to_string())?;
+                s.AddBuffer(&b).map_err(|e| e.to_string())?;
+                odb.pSample = std::mem::ManuallyDrop::new(Some(s));
+                true
+            } else {
+                false
+            };
+            let mut status = 0u32;
+            match self.mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status) {
+                Ok(()) => {
+                    let out_sample = std::mem::ManuallyDrop::into_inner(odb.pSample);
+                    if let Some(os) = out_sample {
+                        if let Ok(buf) = os.ConvertToContiguousBuffer() {
+                            newest_buf = Some(buf);
+                        }
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        let _ = std::mem::ManuallyDrop::into_inner(odb.pSample);
+                    }
+                    if e.code() == MF_E_TRANSFORM_STREAM_CHANGE {
+                        self.renegotiate_output();
+                        continue;
+                    }
+                    if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT {
+                        break;
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(newest_buf)
     }
 
     unsafe fn renegotiate_output(&mut self) {
@@ -295,30 +470,18 @@ impl MfVideoDecoder {
             let Ok(avail) = self.mft.GetOutputAvailableType(0, i) else { break };
             if avail.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFVideoFormat_NV12) {
                 if self.mft.SetOutputType(0, &avail, 0).is_ok() {
-                    if let Ok(sz) = avail.GetUINT64(&MF_MT_FRAME_SIZE) {
-                        let (nw, nh) = unpack_u32_pair(sz);
-                        if nw > 0 && nh > 0 {
-                            self.width = nw;
-                            self.height = nh;
-                            self.stride = nw;
-                        }
-                    }
+                    let cur = self.mft.GetOutputCurrentType(0).unwrap_or(avail);
+                    let (dw, dh, ch, stride) = read_nv12_geometry(&cur, self.display_width, self.display_height);
+                    self.display_width = dw;
+                    self.display_height = dh;
+                    self.coded_height = ch;
+                    self.stride = stride;
                     if let Ok(info) = self.mft.GetOutputStreamInfo(0) {
                         self.out_provides_samples = (info.dwFlags & 0x100) != 0;
-                        self.out_buf_size = info.cbSize.max((self.width * self.height * 3 / 2) as u32);
+                        self.out_buf_size = info.cbSize.max((self.stride * self.coded_height * 3 / 2) as u32);
                     }
                     break;
                 }
-            }
-        }
-    }
-}
-
-impl Drop for MfVideoDecoder {
-    fn drop(&mut self) {
-        if self.mf_started {
-            unsafe {
-                let _ = MFShutdown();
             }
         }
     }

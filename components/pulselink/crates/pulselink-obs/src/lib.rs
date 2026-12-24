@@ -68,7 +68,10 @@ const OBS_TEXT_DEFAULT: i32 = 0;
 const AUDIO_FORMAT_16BIT: u32 = 2;
 const SPEAKERS_MONO: u32 = 1;
 const SPEAKERS_STEREO: u32 = 2;
+const VIDEO_FORMAT_NV12: u32 = 2;
 const VIDEO_FORMAT_RGBA: u32 = 6;
+const VIDEO_CS_709: i32 = 2;
+const VIDEO_RANGE_PARTIAL: i32 = 1;
 const LOG_INFO: i32 = 300;
 
 #[repr(C)]
@@ -211,6 +214,35 @@ struct ObsApi {
     obs_scene_release: Option<unsafe extern "C" fn(*mut c_void)>,
     obs_source_set_muted: Option<unsafe extern "C" fn(*mut c_void, bool)>,
     obs_source_get_output_flags: Option<unsafe extern "C" fn(*const c_void) -> u32>,
+    video_format_get_parameters: Option<unsafe extern "C" fn(i32, i32, *mut [f32; 16], *mut [f32; 3], *mut [f32; 3]) -> bool>,
+}
+
+fn bt709_video_params() -> ([f32; 16], [f32; 3], [f32; 3]) {
+    let mut matrix = [
+        1.164384f32, 0.0, 1.792741, -0.972945,
+        1.164384, -0.213249, -0.532909, 0.301483,
+        1.164384, 2.112402, 0.0, -1.133402,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let mut rmin = [0.062745f32, 0.062745, 0.062745];
+    let mut rmax = [0.921569f32, 0.941176, 0.941176];
+    if let Some(api) = OBS_API.get() {
+        if let Some(f) = api.video_format_get_parameters {
+            unsafe {
+                let _ = f(VIDEO_CS_709, VIDEO_RANGE_PARTIAL, &mut matrix, &mut rmin, &mut rmax);
+            }
+        }
+    }
+    (matrix, rmin, rmax)
+}
+
+fn sleep_stop(total_ms: u64, stop: &AtomicBool) {
+    let mut rem = total_ms;
+    while rem > 0 && !stop.load(Ordering::Relaxed) {
+        let step = rem.min(50);
+        thread::sleep(Duration::from_millis(step));
+        rem -= step;
+    }
 }
 
 #[repr(C)]
@@ -322,6 +354,7 @@ unsafe fn init_obs_api() -> bool {
         obs_scene_release: resolve_sym(hmod, b"obs_scene_release\0"),
         obs_source_set_muted: resolve_sym(hmod, b"obs_source_set_muted\0"),
         obs_source_get_output_flags: resolve_sym(hmod, b"obs_source_get_output_flags\0"),
+        video_format_get_parameters: resolve_sym(hmod, b"video_format_get_parameters\0"),
     });
     true
 }
@@ -970,12 +1003,15 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
     let Some(api) = OBS_API.get() else { return };
     let mut hdr_buf = [0u8; CAM_HEADER_SIZE];
     let mut jpeg_buf = Vec::<u8>::new();
-    // Single reusable RGBA frame buffer -> ZERO per-frame heap allocation; auto-freed after 5s hidden/idle!
+    // Single reusable RGBA + NV12 plane buffers -> ZERO per-frame heap allocation; auto-freed after 5s hidden/idle!
     let mut rgba_buf = Vec::<u8>::new();
+    let mut nv12_y = Vec::<u8>::new();
+    let mut nv12_uv = Vec::<u8>::new();
     let mut udp_pkt_buf = [0u8; VIDEO_SHARD_HEADER_SIZE + VIDEO_SHARD_MAX_PAYLOAD + 16];
     let mut tcp_probe_buf = [0u8; 64];
     let mut idle_since: Option<Instant> = None;
     let mut force_tcp_until: Option<Instant> = None;
+    let (bt709_mat, bt709_min, bt709_max) = bt709_video_params();
 
     let release_idle_ram = |idle_since: &mut Option<Instant>, rgba: &mut Vec<u8>, jpeg: &mut Vec<u8>| {
         let start = idle_since.get_or_insert_with(Instant::now);
@@ -993,7 +1029,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 (api.obs_source_output_video)(source_ptr.0, ptr::null());
             }
             release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf);
-            thread::sleep(Duration::from_millis(80));
+            sleep_stop(80, &shared.stop);
             continue;
         }
 
@@ -1001,7 +1037,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let target_ip = resolve_target_ip(&manual_ip);
         if target_ip.is_empty() {
             release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf);
-            thread::sleep(Duration::from_millis(400));
+            sleep_stop(400, &shared.stop);
             continue;
         }
 
@@ -1012,20 +1048,26 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             cfg_port
         };
 
-        let addr_str = format!("{target_ip}:{port}");
-        let Ok(mut addrs) = addr_str.to_socket_addrs() else {
-            thread::sleep(Duration::from_millis(700));
-            continue;
-        };
-        let Some(sock_addr): Option<SocketAddr> = addrs.next() else {
-            thread::sleep(Duration::from_millis(700));
-            continue;
+        let sock_addr: SocketAddr = match target_ip.parse::<std::net::IpAddr>() {
+            Ok(ip) => SocketAddr::new(ip, port),
+            Err(_) => {
+                let addr_str = format!("{target_ip}:{port}");
+                let Ok(mut addrs) = addr_str.to_socket_addrs() else {
+                    sleep_stop(700, &shared.stop);
+                    continue;
+                };
+                let Some(a) = addrs.next() else {
+                    sleep_stop(700, &shared.stop);
+                    continue;
+                };
+                a
+            }
         };
 
-        let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(1200))
+        let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(800))
         else {
             release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf);
-            thread::sleep(Duration::from_millis(800));
+            sleep_stop(600, &shared.stop);
             continue;
         };
         let _ = stream.set_nodelay(true);
@@ -1070,7 +1112,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 let ctrl_addr = SocketAddr::new(sock_addr.ip(), ctrl_port);
                 let hello = VideoCtrlPacket {
                     kind: VKIND_HELLO,
-                    flags: 0,
+                    flags: if is_obs_on_wifi() { pulselink_proto::VCTRL_FLAG_WIFI } else { 0 },
                     last_frame_id: 0,
                     ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
                 };
@@ -1101,6 +1143,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let mut last_decode_done = Instant::now() - Duration::from_secs(1);
         let mut skip_streak: u8 = 0;
         let mut mf_dec: Option<video_decoder::MfVideoDecoder> = None;
+        let mut dec_retry_at: Option<Instant> = None;
+        let mut await_keyframe = false;
         let mut udp_asm = UdpVideoFecAssembler::new();
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
         let udp_start = Instant::now();
@@ -1132,23 +1176,27 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 // Privacy-muted empty frames also break immediately so video blanks with 0 delay.
                 let mut newest_done: Option<pulselink_proto::CompletedVideoFrame> = None;
                 let mut err_break: Option<&'static str> = None;
-                for _ in 0..256 {
+                let mut switched_nb = false;
+                for _ in 0..512 {
                     match usock.recv_from(&mut udp_pkt_buf) {
                         Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
                             got_any_udp = true;
                             if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut jpeg_buf) {
                                 newest_done = Some(done);
                             }
-                            if udp_asm.take_pli() && last_pli_sent.elapsed() >= Duration::from_millis(100) {
-                                let pli = VideoCtrlPacket {
-                                    kind: VKIND_PLI,
-                                    flags: 0,
-                                    last_frame_id: newest_done.map(|d| d.frame_id).unwrap_or(0),
-                                    ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
-                                };
-                                let _ = usock.send_to(&pli.encode(), ctrl_addr);
-                                last_pli_sent = Instant::now();
-                                shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                            if udp_asm.take_pli() {
+                                await_keyframe = true;
+                                if last_pli_sent.elapsed() >= Duration::from_millis(120) {
+                                    let pli = VideoCtrlPacket {
+                                        kind: VKIND_PLI,
+                                        flags: 0,
+                                        last_frame_id: newest_done.map(|d| d.frame_id).unwrap_or(0),
+                                        ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
+                                    };
+                                    let _ = usock.send_to(&pli.encode(), ctrl_addr);
+                                    last_pli_sent = Instant::now();
+                                    shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                                }
                             }
                             shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
                             if let Some(done) = newest_done {
@@ -1159,7 +1207,10 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                                     break;
                                 }
                                 // JPEG frames are self-contained: poll non-blocking to drop stale queued JPEGs.
-                                let _ = usock.set_nonblocking(true);
+                                if !switched_nb {
+                                    let _ = usock.set_nonblocking(true);
+                                    switched_nb = true;
+                                }
                             }
                         }
                         Ok(_) => continue,
@@ -1176,7 +1227,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                         }
                     }
                 }
-                if newest_done.is_some() {
+                if switched_nb {
                     let _ = usock.set_nonblocking(false);
                     let _ = usock.set_read_timeout(Some(Duration::from_millis(10)));
                 }
@@ -1243,21 +1294,52 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             skip_streak = 0;
 
             let decode_t0 = Instant::now();
+            let mut is_nv12 = false;
             let (w, h) = if hdr.is_h264() || hdr.is_hevc() {
+                if await_keyframe {
+                    if (hdr.flags & pulselink_proto::CAM_FLAG_KEYFRAME) == 0 {
+                        if let Some((ref usock, ctrl_addr)) = udp_active {
+                            if last_pli_sent.elapsed() >= Duration::from_millis(250) {
+                                let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: 0, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
+                                let _ = usock.send_to(&pli.encode(), ctrl_addr);
+                                last_pli_sent = Instant::now();
+                                shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        continue;
+                    }
+                    await_keyframe = false;
+                }
                 let codec = if hdr.is_hevc() {
                     video_decoder::VideoCodec::Hevc
                 } else {
                     video_decoder::VideoCodec::H264
                 };
-                if mf_dec.as_ref().is_none_or(|d| d.codec != codec) {
-                    mf_dec = video_decoder::MfVideoDecoder::open(codec, hdr.width as u32, hdr.height as u32).ok();
+                if mf_dec.as_ref().is_none_or(|d| !d.matches(codec, hdr.width as u32, hdr.height as u32)) {
+                    if dec_retry_at.is_none_or(|t| Instant::now() >= t) {
+                        match video_decoder::MfVideoDecoder::open(codec, hdr.width as u32, hdr.height as u32) {
+                            Ok(d) => {
+                                mf_dec = Some(d);
+                                dec_retry_at = None;
+                            }
+                            Err(_) => {
+                                mf_dec = None;
+                                dec_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                            }
+                        }
+                    }
                 }
                 let Some(dec) = mf_dec.as_mut() else { continue };
-                match dec.decode_annexb(&jpeg_buf, &mut rgba_buf) {
-                    Ok(Some(dims)) => dims,
-                    _ => {
+                match dec.decode_annexb_nv12(&jpeg_buf, &mut nv12_y, &mut nv12_uv) {
+                    Ok(Some(dims)) => {
+                        is_nv12 = true;
+                        dims
+                    }
+                    Ok(None) => continue, // Priming / stream change — DO NOT storm sender with PLI!
+                    Err(_) => {
+                        await_keyframe = true;
                         if let Some((ref usock, ctrl_addr)) = udp_active {
-                            if last_pli_sent.elapsed() >= Duration::from_millis(250) {
+                            if last_pli_sent.elapsed() >= Duration::from_millis(200) {
                                 let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: 0, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
                                 let _ = usock.send_to(&pli.encode(), ctrl_addr);
                                 last_pli_sent = Instant::now();
@@ -1288,11 +1370,11 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 }
                 (jw, jh)
             };
-            let needed = w.saturating_mul(h).saturating_mul(4);
             shared.metrics.decode_us.store(decode_t0.elapsed().as_micros() as u32, Ordering::Relaxed);
             last_decode_done = Instant::now();
 
-            if hdr.is_mirrored() {
+            if !is_nv12 && hdr.is_mirrored() {
+                let needed = w.saturating_mul(h).saturating_mul(4);
                 mirror_rgba_in_place(&mut rgba_buf[..needed], w, h);
             }
 
@@ -1305,27 +1387,51 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             };
 
             let mut data_ptrs = [ptr::null(); 8];
-            data_ptrs[0] = rgba_buf.as_ptr();
             let mut linesizes = [0u32; 8];
-            linesizes[0] = (w * 4) as u32;
-
-            let frame = ObsSourceFrame {
-                data: data_ptrs,
-                linesize: linesizes,
-                width: w as u32,
-                height: h as u32,
-                timestamp: ts_ns,
-                format: VIDEO_FORMAT_RGBA,
-                color_matrix: [0.0; 16],
-                full_range: true,
-                max_luminance: 0,
-                color_range_min: [0.0; 3],
-                color_range_max: [1.0; 3],
-                flip: false,
-                flags: 0,
-                trc: 0,
-                refs: 0,
-                prev_frame: false,
+            let frame = if is_nv12 {
+                data_ptrs[0] = nv12_y.as_ptr();
+                data_ptrs[1] = nv12_uv.as_ptr();
+                linesizes[0] = w as u32;
+                linesizes[1] = w as u32;
+                ObsSourceFrame {
+                    data: data_ptrs,
+                    linesize: linesizes,
+                    width: w as u32,
+                    height: h as u32,
+                    timestamp: ts_ns,
+                    format: VIDEO_FORMAT_NV12,
+                    color_matrix: bt709_mat,
+                    full_range: false,
+                    max_luminance: 0,
+                    color_range_min: bt709_min,
+                    color_range_max: bt709_max,
+                    flip: false,
+                    flags: 0,
+                    trc: 0,
+                    refs: 0,
+                    prev_frame: false,
+                }
+            } else {
+                data_ptrs[0] = rgba_buf.as_ptr();
+                linesizes[0] = (w * 4) as u32;
+                ObsSourceFrame {
+                    data: data_ptrs,
+                    linesize: linesizes,
+                    width: w as u32,
+                    height: h as u32,
+                    timestamp: ts_ns,
+                    format: VIDEO_FORMAT_RGBA,
+                    color_matrix: [0.0; 16],
+                    full_range: true,
+                    max_luminance: 0,
+                    color_range_min: [0.0; 3],
+                    color_range_max: [1.0; 3],
+                    flip: false,
+                    flags: 0,
+                    trc: 0,
+                    refs: 0,
+                    prev_frame: false,
+                }
             };
 
             unsafe {
@@ -1604,24 +1710,18 @@ impl ReturnFilterState {
 
     fn refresh_addr_if_needed(&mut self) -> Option<SocketAddr> {
         let port = self.target_port.load(Ordering::Relaxed);
-        if self.last_resolve.elapsed() >= Duration::from_secs(2) || self.cached_addr.is_none() {
+        // RT audio thread MUST remain lock-free & DNS-free: only try_lock and parse numeric IPv4!
+        if self.last_resolve.elapsed() >= Duration::from_secs(2) {
             self.last_resolve = Instant::now();
-            let manual = self
-                .target_ip_cfg
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_default();
-            let ip = resolve_target_ip(&manual);
-            if ip != self.cached_ip || self.cached_addr.map(|a| a.port()) != Some(port) {
-                self.cached_ip = ip.clone();
-                self.cached_addr = if !ip.is_empty() {
-                    format!("{ip}:{port}")
-                        .to_socket_addrs()
+            if let Ok(g) = self.target_ip_cfg.try_lock() {
+                let ip = resolve_target_ip(&g);
+                if ip != self.cached_ip || self.cached_addr.map(|a| a.port()) != Some(port) {
+                    self.cached_ip = ip.clone();
+                    self.cached_addr = ip
+                        .parse::<std::net::IpAddr>()
                         .ok()
-                        .and_then(|mut it| it.next())
-                } else {
-                    None
-                };
+                        .map(|addr| SocketAddr::new(addr, port));
+                }
             }
         }
         self.cached_addr
@@ -2643,6 +2743,15 @@ impl control_bridge::BridgeBackend for RealObsBackend {
             brb_created,
             vod_track2_excluded: rep.vod_track2_excluded,
         })
+    }
+}
+
+pub fn is_obs_busy_live() -> bool {
+    let Some(fe) = OBS_FRONTEND_API.get() else { return false };
+    unsafe {
+        let rec = fe.obs_frontend_recording_active.map(|f| f()).unwrap_or(false);
+        let strm = fe.obs_frontend_streaming_active.map(|f| f()).unwrap_or(false);
+        rec || strm
     }
 }
 

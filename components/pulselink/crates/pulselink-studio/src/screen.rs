@@ -8,7 +8,8 @@ use jpeg_encoder::{ColorType, Encoder};
 use pulselink_proto::{
     cam_flags_to_vshard, encode_video_fec_shards, normalize_source_id, tune_video_udp_socket,
     video_capabilities_flags, CamFrameHeader, VideoCtrlPacket, CAM_FLAG_H264, CAM_FLAG_HEVC,
-    CAM_FLAG_PRIVACY_MUTED, MAX_MULTI_SCREEN_SLOTS, VIDEO_CTRL_SIZE, VKIND_BYE, VKIND_PLI,
+    CAM_FLAG_PRIVACY_MUTED, MAX_MULTI_SCREEN_SLOTS, VIDEO_CTRL_SIZE, VKIND_BYE, VKIND_HELLO,
+    VKIND_PLI,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -444,6 +445,73 @@ pub fn enumerate_windows(cfg: &StudioConfig) -> Vec<WindowInfo> {
     ctx.out
 }
 
+/// Lightweight zero-DXGI privacy-window scan clipped to `cap_bounds` (never calls `CreateDXGIFactory1`!).
+fn enumerate_privacy_rects(
+    cfg: &StudioConfig,
+    cap_bounds: (i32, i32, i32, i32),
+) -> (Vec<(i32, i32, i32, i32)>, u64) {
+    struct Ctx<'a> {
+        cfg: &'a StudioConfig,
+        shield: crate::privacy_shield::PrivacyShieldConfig,
+        bounds: (i32, i32, i32, i32),
+        out: Vec<(i32, i32, i32, i32)>,
+        hits: u64,
+        self_pid: u32,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return BOOL(1);
+        }
+        if (rect.right - rect.left) < 64 || (rect.bottom - rect.top) < 64 {
+            return BOOL(1);
+        }
+        let wr = (rect.left, rect.top, rect.right, rect.bottom);
+        if compute_overlap_rect(ctx.bounds, wr).is_none() {
+            return BOOL(1);
+        }
+        let title_len = GetWindowTextLengthW(hwnd);
+        if title_len <= 0 {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == ctx.self_pid {
+            return BOOL(1);
+        }
+        let mut buf = vec![0u16; (title_len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..copied.max(0) as usize]);
+        let exe_name = exe_name_from_pid(pid).unwrap_or_default();
+        if exe_name.is_empty() {
+            return BOOL(1);
+        }
+        if ctx.cfg.is_video_private(&exe_name) {
+            ctx.out.push(wr);
+        } else if crate::privacy_shield::match_sensitive_window(&ctx.shield, &exe_name, &title).is_some() {
+            ctx.hits += 1;
+            ctx.out.push(wr);
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx {
+        cfg,
+        shield: crate::privacy_shield::PrivacyShieldConfig::default(),
+        bounds: cap_bounds,
+        out: Vec::new(),
+        hits: 0,
+        self_pid: std::process::id(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut _ as isize));
+    }
+    (ctx.out, ctx.hits)
+}
+
 pub fn list_sources(cfg: &StudioConfig) -> serde_json::Value {
     let display_items = display_list().unwrap_or_default();
     let windows = enumerate_windows(cfg);
@@ -696,11 +764,32 @@ impl Capture {
         }
     }
 
+    fn refresh_privacy_rects(&mut self, studio_cfg: &StudioConfig) {
+        let need_refresh = self
+            .private_rects_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+        if need_refresh {
+            let bounds = (
+                self.display.left,
+                self.display.top,
+                self.display.left + self.display.width as i32,
+                self.display.top + self.display.height as i32,
+            );
+            let (rects, shield_hits) = enumerate_privacy_rects(studio_cfg, bounds);
+            self.cached_private_rects = rects;
+            self.private_rects_at = Some(Instant::now());
+            if shield_hits > 0 {
+                PRIVACY_SHIELD_HITS.fetch_add(shield_hits, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn frame(
         &mut self,
         studio_cfg: &StudioConfig,
         cfg: &ScreenConfig,
         timeout_ms: u32,
+        encode_jpeg: bool,
     ) -> Result<Option<(u16, u16)>, String> {
         if studio_cfg.panic_active {
             return Err("Panic Mode active".into());
@@ -715,36 +804,7 @@ impl Capture {
             CaptureSourceKind::Window => Some(validate_locked_window(studio_cfg, cfg, &self.display)?),
         };
 
-        // Throttle window enumeration to 250ms to minimize Gaming PC CPU overhead at 60 FPS
-        // while keeping both explicit private-app masks and Zero-Lag Privacy Shield active.
-        let need_win_refresh = self
-            .private_rects_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
-        if need_win_refresh {
-            let shield_cfg = crate::privacy_shield::PrivacyShieldConfig::default();
-            let mut shield_hits = 0u64;
-            self.cached_private_rects = enumerate_windows(studio_cfg)
-                .into_iter()
-                .filter(|w| {
-                    if w.is_minimized {
-                        return false;
-                    }
-                    if w.is_private {
-                        return true;
-                    }
-                    if crate::privacy_shield::match_sensitive_window(&shield_cfg, &w.exe_name, &w.title).is_some() {
-                        shield_hits += 1;
-                        return true;
-                    }
-                    false
-                })
-                .map(|w| (w.x, w.y, w.x + w.w as i32, w.y + w.h as i32))
-                .collect();
-            self.private_rects_at = Some(Instant::now());
-            if shield_hits > 0 {
-                PRIVACY_SHIELD_HITS.fetch_add(shield_hits, Ordering::Relaxed);
-            }
-        }
+        self.refresh_privacy_rects(studio_cfg);
         let private_rects = &self.cached_private_rects;
 
         unsafe {
@@ -871,10 +931,14 @@ impl Capture {
                     PRIVACY_MASKS_APPLIED.fetch_add(masks_hit, Ordering::Relaxed);
                 }
 
-                self.jpeg.clear();
-                Encoder::new(&mut self.jpeg, cfg.quality)
-                    .encode(&self.pixels, w, h, ColorType::Bgra)
-                    .map_err(|e| e.to_string())?;
+                if encode_jpeg {
+                    self.jpeg.clear();
+                    Encoder::new(&mut self.jpeg, cfg.quality)
+                        .encode(&self.pixels, w, h, ColorType::Bgra)
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    self.jpeg.clear();
+                }
                 return Ok(Some((w, h)));
             }
             Ok(None)
@@ -898,7 +962,7 @@ pub fn capture_preview_jpeg(studio_cfg: &StudioConfig, proposed: &ScreenConfig) 
     preview_cfg.max_width = 960;
     preview_cfg.quality = 68;
     for _ in 0..3 {
-        if let Some((_w, _h)) = cap.frame(studio_cfg, &preview_cfg, 120)? {
+        if let Some((_w, _h)) = cap.frame(studio_cfg, &preview_cfg, 120, true)? {
             return Ok(cap.jpeg);
         }
     }
@@ -909,10 +973,9 @@ fn scaled_size(w: usize, h: usize, max_width: usize) -> (usize, usize) {
     let scale = (max_width as f64 / w.max(1) as f64)
         .min(2160.0 / h.max(1) as f64)
         .min(1.0);
-    (
-        ((w as f64 * scale) as usize).max(1),
-        ((h as f64 * scale) as usize).max(1),
-    )
+    let sw = ((w as f64 * scale) as usize).max(2);
+    let sh = ((h as f64 * scale) as usize).max(2);
+    ((sw & !1).max(2), (sh & !1).max(2))
 }
 
 #[derive(Default)]
@@ -1160,10 +1223,8 @@ pub fn serve_slot_ex(
     let mut shard_pool: Vec<Vec<u8>> = Vec::new();
     let mut ctrl_buf = [0u8; 64];
     let mut last_tcp_ka = Instant::now();
-    let fec_k: u8 = {
-        let link = state.companion.lock().unwrap().detected_link_type.clone();
-        if link == "wifi" { 4 } else { 8 }
-    };
+    let mut obs_on_wifi = false;
+    let sender_on_wifi = state.companion.lock().unwrap().detected_link_type == "wifi";
     let send_udp_payload = |sock: &UdpSocket,
                             dest: SocketAddr,
                             seq: &mut u32,
@@ -1172,18 +1233,19 @@ pub fn serve_slot_ex(
                             w: u16,
                             h: u16,
                             fps: u16,
-                            payload: &[u8]|
+                            payload: &[u8],
+                            any_wifi: bool|
      -> bool {
         let fid = *seq;
         *seq = seq.wrapping_add(1);
+        let fec_k: u8 = if any_wifi { 4 } else { 8 };
         let vflags = cam_flags_to_vshard(cam_flags, is_annexb_keyframe(cam_flags, payload));
         let n = encode_video_fec_shards(fid, vflags, w, h, fps, fec_k, payload, shards);
         let mut sent = 0u64;
-        // Wired LAN fires immediately into the 2 MB kernel buffer; only gently pace Wi-Fi bursts.
-        let pace_wifi = fec_k <= 4;
         for (idx, pkt) in shards[..n].iter().enumerate() {
-            if pace_wifi && idx > 0 && (idx % 24) == 0 {
-                std::thread::sleep(Duration::from_micros(30));
+            // Avoid coarse 15.6ms Windows sleep() ticks; yield gently only on Wi-Fi bursts.
+            if any_wifi && idx > 0 && (idx % 32) == 0 {
+                std::thread::yield_now();
             }
             let mut retries = 0u8;
             loop {
@@ -1197,14 +1259,13 @@ pub fn serve_slot_ex(
                             || e.kind() == std::io::ErrorKind::Interrupted =>
                     {
                         retries += 1;
-                        if retries > 20 {
+                        if retries > 24 {
                             // Drop single shard gracefully — NEVER tear down the TCP session!
                             break;
                         }
-                        std::thread::sleep(Duration::from_micros(150));
+                        std::thread::yield_now();
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {
-                        // Windows ICMP port-unreachable on UDP (10054) — ignore and keep streaming!
                         break;
                     }
                     Err(_) => {
@@ -1228,6 +1289,8 @@ pub fn serve_slot_ex(
     let mut hw_enc: Option<crate::h264_mf::HwH264Encoder> = None;
     let mut hw_enc_size: (u32, u32, u32, u32, u8) = (0, 0, 0, 0, 0);
     let mut hw_disabled = !prefer_h264 && !prefer_hevc;
+    let mut hw_retry_at: Option<Instant> = None;
+    let mut zc_disabled_until: Option<Instant> = None;
     let mut nal_buf: Vec<u8> = Vec::new();
     let mut cfg = {
         let s = state.config.lock().unwrap();
@@ -1265,7 +1328,7 @@ pub fn serve_slot_ex(
             sample_bytes = 0;
             if heartbeat.elapsed() >= Duration::from_secs(1) {
                 if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                    let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, CAM_FLAG_PRIVACY_MUTED, 0, 0, 0, &[]);
+                    let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, CAM_FLAG_PRIVACY_MUTED, 0, 0, 0, &[], sender_on_wifi || obs_on_wifi);
                 }
                 if stream.write_all(&blank()).is_err() {
                     break;
@@ -1316,6 +1379,9 @@ pub fn serve_slot_ex(
                 }
                 if let Some(ctrl) = VideoCtrlPacket::decode(&ctrl_buf[..n]) {
                     match ctrl.kind {
+                        VKIND_HELLO => {
+                            obs_on_wifi = (ctrl.flags & pulselink_proto::VCTRL_FLAG_WIFI) != 0;
+                        }
                         VKIND_PLI => {
                             if let Some(enc) = hw_enc.as_mut() {
                                 enc.request_keyframe();
@@ -1334,9 +1400,23 @@ pub fn serve_slot_ex(
             }
         }
         let c = capture.as_mut().unwrap();
+        // Refresh monitor-clipped privacy rects independently every 250ms (zero DXGI factory call,
+        // NEVER drops out of GPU zero-copy unless a sensitive window actually overlaps this monitor!).
+        c.refresh_privacy_rects(&studio_snapshot);
+        let any_wifi = sender_on_wifi || obs_on_wifi;
         let requested = cfg.quality;
         let actual = pacing.quality(&cfg);
         cfg.quality = actual;
+        let auto_bitrate = |w: u32, h: u32, fps: u32| -> u32 {
+            let px_fps = (w as u64) * (h as u64) * (fps.max(1) as u64);
+            if any_wifi {
+                // ~13.8 Mbps @ 1080p60 on Wi-Fi
+                (px_fps / 9).clamp(6_000_000, 18_000_000) as u32
+            } else {
+                // Moonlight-grade LAN sharpness: ~24.8 Mbps @ 1080p60, ~42 Mbps @ 1080p120
+                (px_fps / 5).clamp(8_000_000, 42_000_000) as u32
+            }
+        };
         let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
             "jpeg" => None,
             "hevc" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
@@ -1345,12 +1425,18 @@ pub fn serve_slot_ex(
             "auto" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
             _ => None,
         };
+        if hw_disabled && (prefer_h264 || prefer_hevc) && hw_retry_at.is_some_and(|t| Instant::now() >= t) {
+            hw_disabled = false;
+            hw_retry_at = None;
+        }
         let can_zero_copy = !hw_disabled
+            && zc_disabled_until.is_none_or(|t| Instant::now() >= t)
             && want_codec.is_some()
             && cfg.source_kind == CaptureSourceKind::Display
             && cfg.privacy_masks.is_empty()
-            && c.cached_private_rects.is_empty()
-            && c.private_rects_at.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
+            && c.cached_private_rects.is_empty();
+        let mut emitted_zc = false;
+        let mut zc_timeout = false;
         if can_zero_copy {
             let codec = want_codec.unwrap();
             let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
@@ -1358,11 +1444,11 @@ pub fn serve_slot_ex(
             let bitrate = if cfg.bitrate_kbps > 0 {
                 cfg.bitrate_kbps.saturating_mul(1000)
             } else {
-                ((dw as u32) * (dh as u32) * cfg.fps / 10).clamp(3_000_000, 50_000_000)
+                auto_bitrate(dw as u32, dh as u32, cfg.fps)
             };
             let target_key = (dw as u32, dh as u32, cfg.fps, bitrate, codec_id);
             if hw_enc.is_none() || hw_enc_size != target_key {
-                if let Ok(mut enc) = crate::h264_mf::HwH264Encoder::open_with_device(
+                match crate::h264_mf::HwH264Encoder::open_with_device(
                     codec,
                     Some(c.device.clone()),
                     Some(c.context.clone()),
@@ -1371,63 +1457,84 @@ pub fn serve_slot_ex(
                     cfg.fps,
                     bitrate,
                 ) {
-                    enc.request_keyframe();
-                    hw_enc = Some(enc);
-                    hw_enc_size = target_key;
+                    Ok(mut enc) => {
+                        enc.request_keyframe();
+                        hw_enc = Some(enc);
+                        hw_enc_size = target_key;
+                    }
+                    Err(_) => {
+                        hw_enc = None;
+                        zc_disabled_until = Some(Instant::now() + Duration::from_secs(3));
+                    }
                 }
             }
             if let Some(enc) = hw_enc.as_mut() {
-                if let Ok(Some((width, height))) = c.frame_zero_copy(&studio_snapshot, &cfg, 16, enc, &mut nal_buf) {
-                    cfg.quality = requested;
-                    if !is_active() || generation != SESSION.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    let sent_len = nal_buf.len();
-                    let header = CamFrameHeader {
-                        flags: enc.codec.flag_bit(),
-                        width,
-                        height,
-                        fps: cfg.fps as u16,
-                        sync_offset_ms: 0,
-                        payload_len: sent_len as u32,
-                    };
-                    if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                        if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, width, height, header.fps, &nal_buf) {
-                            break;
+                match c.frame_zero_copy(&studio_snapshot, &cfg, 16, enc, &mut nal_buf) {
+                    Ok(Some((width, height))) => {
+                        emitted_zc = true;
+                        cfg.quality = requested;
+                        if is_active() && generation == SESSION.load(Ordering::Acquire) {
+                            let sent_len = nal_buf.len();
+                            let flags = enc.codec.flag_bit()
+                                | if is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf) { pulselink_proto::CAM_FLAG_KEYFRAME } else { 0 };
+                            let header = CamFrameHeader {
+                                flags,
+                                width,
+                                height,
+                                fps: cfg.fps as u16,
+                                sync_offset_ms: 0,
+                                payload_len: sent_len as u32,
+                            };
+                            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                                if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, width, height, header.fps, &nal_buf, any_wifi) {
+                                    break;
+                                }
+                                if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
+                                    let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                                    if stream.write_all(&ka.encode()).is_err() { break; }
+                                    last_tcp_ka = Instant::now();
+                                }
+                            } else if stream.write_all(&header.encode()).and_then(|_| stream.write_all(&nal_buf)).is_err() {
+                                break;
+                            }
+                            ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 3 } else { 2 }, Ordering::Relaxed);
+                            pacing.observe(&cfg, tick.elapsed());
+                            if is_primary {
+                                QUALITY.store(actual as u32, Ordering::Relaxed);
+                                FRAMES.fetch_add(1, Ordering::Relaxed);
+                                WIDTH.store(width as u32, Ordering::Relaxed);
+                                HEIGHT.store(height as u32, Ordering::Relaxed);
+                            }
+                            if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                                m.frames += 1;
+                                m.width = width as u32;
+                                m.height = height as u32;
+                                m.error.clear();
+                            }
+                            sample_frames += 1;
+                            sample_bytes += sent_len as u64;
+                            heartbeat = Instant::now();
                         }
-                        if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
-                            let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                    }
+                    Ok(None) => {
+                        // DXGI_ERROR_WAIT_TIMEOUT (static screen) or encoder priming — never double-wait in c.frame()!
+                        zc_timeout = true;
+                        if heartbeat.elapsed() >= Duration::from_secs(1) {
+                            let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: 0 };
                             if stream.write_all(&ka.encode()).is_err() { break; }
-                            last_tcp_ka = Instant::now();
+                            heartbeat = Instant::now();
                         }
-                    } else if stream.write_all(&header.encode()).and_then(|_| stream.write_all(&nal_buf)).is_err() {
-                        break;
                     }
-                    ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 3 } else { 2 }, Ordering::Relaxed);
-                    pacing.observe(&cfg, tick.elapsed());
-                    if is_primary {
-                        QUALITY.store(actual as u32, Ordering::Relaxed);
-                        FRAMES.fetch_add(1, Ordering::Relaxed);
-                        WIDTH.store(width as u32, Ordering::Relaxed);
-                        HEIGHT.store(height as u32, Ordering::Relaxed);
+                    Err(_) => {
+                        // Back off zero-copy for 2s instead of thrashing GPU driver 60x/s!
+                        zc_disabled_until = Some(Instant::now() + Duration::from_secs(2));
                     }
-                    if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
-                        m.frames += 1;
-                        m.width = width as u32;
-                        m.height = height as u32;
-                        m.error.clear();
-                    }
-                    sample_frames += 1;
-                    sample_bytes += sent_len as u64;
-                    heartbeat = Instant::now();
-                    std::thread::sleep(
-                        Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64).saturating_sub(tick.elapsed()),
-                    );
-                    continue;
                 }
             }
         }
-        let result = c.frame(&studio_snapshot, &cfg, 16);
+        if !emitted_zc && !zc_timeout {
+        let need_jpeg = hw_disabled || want_codec.is_none();
+        let result = c.frame(&studio_snapshot, &cfg, 16, need_jpeg);
         cfg.quality = requested;
         match result {
             Ok(Some((width, height))) => {
@@ -1437,21 +1544,13 @@ pub fn serve_slot_ex(
                 let mut sent_flags = 0u8;
                 let mut sent_len = c.jpeg.len();
                 let mut used_hw = false;
-                let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
-                    "jpeg" => None,
-                    "hevc" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
-                    "h264" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
-                    "auto" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
-                    "auto" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
-                    _ => None,
-                };
                 if !hw_disabled && want_codec.is_some() {
                     let codec = want_codec.unwrap();
                     let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
                     let bitrate = if cfg.bitrate_kbps > 0 {
                         cfg.bitrate_kbps.saturating_mul(1000)
                     } else {
-                        ((width as u32) * (height as u32) * cfg.fps / 10).clamp(3_000_000, 50_000_000)
+                        auto_bitrate(width as u32, height as u32, cfg.fps)
                     };
                     let target_key = (width as u32, height as u32, cfg.fps, bitrate, codec_id);
                     if hw_enc.is_none() || hw_enc_size != target_key {
@@ -1473,6 +1572,7 @@ pub fn serve_slot_ex(
                             Err(_) => {
                                 hw_enc = None;
                                 hw_disabled = true;
+                                hw_retry_at = Some(Instant::now() + Duration::from_secs(5));
                                 ACTIVE_CODEC.store(0, Ordering::Relaxed);
                             }
                         }
@@ -1480,21 +1580,27 @@ pub fn serve_slot_ex(
                     if let Some(enc) = hw_enc.as_mut() {
                         match enc.encode_bgra(&c.pixels, &mut nal_buf) {
                             Ok(true) if !nal_buf.is_empty() => {
-                                sent_flags = enc.codec.flag_bit();
+                                sent_flags = enc.codec.flag_bit()
+                                    | if is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf) { pulselink_proto::CAM_FLAG_KEYFRAME } else { 0 };
                                 sent_len = nal_buf.len();
                                 used_hw = true;
                                 ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
                             }
-                            Ok(_) => continue,
+                            Ok(_) => {}
                             Err(_) => {
                                 hw_enc = None;
                                 hw_disabled = true;
+                                hw_retry_at = Some(Instant::now() + Duration::from_secs(3));
                                 ACTIVE_CODEC.store(0, Ordering::Relaxed);
                             }
                         }
                     }
                 } else {
                     ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                }
+                if !used_hw && !need_jpeg {
+                    // Skip sending empty JPEG buffer when HW codec is enabled but temporarily priming.
+                    continue;
                 }
                 let payload: &[u8] = if used_hw { &nal_buf } else { &c.jpeg };
                 let header = CamFrameHeader {
@@ -1506,7 +1612,7 @@ pub fn serve_slot_ex(
                     payload_len: sent_len as u32,
                 };
                 if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                    if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, width, height, header.fps, payload) {
+                    if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, width, height, header.fps, payload, any_wifi) {
                         break;
                     }
                     if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
@@ -1571,6 +1677,8 @@ pub fn serve_slot_ex(
                 std::thread::sleep(Duration::from_secs(1));
             }
         }
+        }
+        cfg.quality = requested;
         let elapsed = sample_start.elapsed().as_secs_f64();
         if elapsed >= 1.0 {
             let fps_x10 = (sample_frames as f64 * 10.0 / elapsed) as u32;

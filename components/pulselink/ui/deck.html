@@ -251,8 +251,9 @@ function setTab(t){
  if(token&&t==="scenes")renderScenes();
 }
 document.querySelectorAll("#deckTabs .tab").forEach(b=>b.onclick=()=>{buzz();setTab(b.dataset.tab)});
+let lastKeysSig="",lastScenesSig="";
 function renderKeys(){
- const g=$("keysView");g.replaceChildren();
+ const g=$("keysView");
  const buttons=[];
  (layout?.pages||[]).forEach(p=>(p.buttons||[]).forEach(b=>buttons.push(b)));
  if(!buttons.length){
@@ -265,6 +266,10 @@ function renderKeys(){
    {label_th:"ปิดเสียงเกม",action:"set_bus_muted:game:true",color:"#38bdf8"}
   );
  }
+ const sig=JSON.stringify([buttons,!!lastState?.mixer?.mic?.muted,!!obsBridge?.status?.recording,obsBridge?.status?.current_scene||""]);
+ if(sig===lastKeysSig)return;
+ lastKeysSig=sig;
+ g.replaceChildren();
  for(const b of buttons){
   const el=document.createElement("button");
   const isDanger=/panic|stop|record/i.test(b.action);
@@ -288,6 +293,14 @@ function renderKeys(){
  g.classList.toggle("fit-6",buttons.length<=6);
 }
 const BUSES=[["game","เกม"],["chat","แชต"],["music","เพลง"],["mic","ไมค์"]];
+function sizeVerticalFaders(){
+ document.querySelectorAll(".v-range-wrap").forEach(w=>{
+  const inp=w.querySelector(".v-range");
+  if(inp&&w.clientHeight>60)inp.style.width=(w.clientHeight-10)+"px";
+ });
+}
+const faderRo=typeof ResizeObserver!=="undefined"?new ResizeObserver(sizeVerticalFaders):null;
+window.addEventListener("resize",sizeVerticalFaders);
 function ensureMixerDom(){
  const rack=$("mixerView");if(rack.dataset.ready==="1")return;rack.dataset.ready="1";
  for(const [k,label] of BUSES){
@@ -300,20 +313,12 @@ function ensureMixerDom(){
   r.onchange=async()=>{draggingBus=null;await sendCmd(`set_bus_vol:${k}:${r.value}`,false,label)};
   m.onclick=async()=>{const cur=!!lastState?.mixer?.[k]?.muted;await sendCmd(`set_bus_muted:${k}:${!cur}`,false,label)};
   rack.append(s);
+  if(faderRo)faderRo.observe(s.querySelector(".v-range-wrap"));
  }
+ requestAnimationFrame(sizeVerticalFaders);
 }
-function sizeVerticalFaders(){
- document.querySelectorAll(".v-range-wrap").forEach(w=>{
-  const inp=w.querySelector(".v-range");
-  if(inp&&w.clientHeight>60)inp.style.width=(w.clientHeight-10)+"px";
- });
-}
-const faderRo=typeof ResizeObserver!=="undefined"?new ResizeObserver(sizeVerticalFaders):null;
-window.addEventListener("resize",sizeVerticalFaders);
 function updateMixer(s){
  ensureMixerDom();
- if(faderRo)document.querySelectorAll(".v-range-wrap").forEach(w=>faderRo.observe(w));
- requestAnimationFrame(()=>requestAnimationFrame(sizeVerticalFaders));
  if(!s?.mixer)return;
  for(const [k] of BUSES){
   const st=$("mixerView").querySelector(`[data-bus="${k}"]`);if(!st||!s.mixer[k])continue;
@@ -324,9 +329,13 @@ function updateMixer(s){
  }
 }
 function renderScenes(){
- const g=$("sceneGrid");g.replaceChildren();
+ const g=$("sceneGrid");
  const st=obsBridge?.status;
  const scenes=Array.isArray(st?.scenes)?st.scenes:[];
+ const sig=JSON.stringify([scenes,st?.current_scene||"",!!st?.recording]);
+ if(sig===lastScenesSig)return;
+ lastScenesSig=sig;
+ g.replaceChildren();
  if(!scenes.length){
   const p=document.createElement("p");p.style.cssText="color:#94a3b8;font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";
   p.textContent="ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้า กล้อง & Deck บนคอมก่อน";
@@ -391,7 +400,7 @@ $("pairBtn").onclick=async()=>{
   await loadLayout();setTab("keys");await sync();startPoll();
  }catch(e){$("pairMsg").textContent=e.message}
 };
-function startPoll(){clearInterval(pollTimer);pollTimer=setInterval(sync,550)}
+function startPoll(){clearInterval(pollTimer);pollTimer=setInterval(sync,750)}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&token)sync()});
 if(token){loadLayout().then(()=>{setTab("keys");$("bottomBar").hidden=false;sync();startPoll()})}
 else{$("pairView").hidden=false;$("deckTabs").hidden=true;$("bottomBar").hidden=true}

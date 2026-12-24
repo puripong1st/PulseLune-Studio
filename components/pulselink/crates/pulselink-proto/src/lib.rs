@@ -19,6 +19,10 @@ pub const CAM_FLAG_PRIVACY_MUTED: u8 = 1 << 0;
 pub const CAM_FLAG_MIRROR: u8 = 1 << 1;
 pub const CAM_FLAG_H264: u8 = 1 << 2;
 pub const CAM_FLAG_HEVC: u8 = 1 << 3;
+pub const CAM_FLAG_KEYFRAME: u8 = 1 << 4;
+
+/// Optional flags in `VideoCtrlPacket::flags` (`PLKR HELLO`).
+pub const VCTRL_FLAG_WIFI: u16 = 1 << 0;
 
 // Video capability & multi-source negotiation flags (Phase 0.5+)
 pub const VIDEO_CAP_SINGLE: u32 = 1 << 0;
@@ -614,27 +618,43 @@ impl JitterFecReceiver {
 
         if has_even && !has_odd {
             let len = self.parities[pidx].data.len().min(self.slots[eidx].data.len());
-            let recovered: Vec<u8> = (0..len)
-                .map(|i| self.parities[pidx].data[i] ^ self.slots[eidx].data[i])
-                .collect();
             let ch = self.parities[pidx].channels;
-            let dst = &mut self.slots[oidx];
-            dst.seq = odd_seq;
-            dst.valid = true;
-            dst.channels = ch;
-            dst.data = recovered;
+            let (left, right) = if oidx > eidx {
+                let (a, b) = self.slots.split_at_mut(oidx);
+                (&a[eidx].data, &mut b[0])
+            } else {
+                let (a, b) = self.slots.split_at_mut(eidx);
+                (&b[0].data, &mut a[oidx])
+            };
+            let pdata = &self.parities[pidx].data;
+            right.data.clear();
+            right.data.reserve(len.saturating_sub(right.data.capacity()));
+            for i in 0..len {
+                right.data.push(pdata[i] ^ left[i]);
+            }
+            right.seq = odd_seq;
+            right.valid = true;
+            right.channels = ch;
             self.packets_recovered += 1;
         } else if !has_even && has_odd {
             let len = self.parities[pidx].data.len().min(self.slots[oidx].data.len());
-            let recovered: Vec<u8> = (0..len)
-                .map(|i| self.parities[pidx].data[i] ^ self.slots[oidx].data[i])
-                .collect();
             let ch = self.parities[pidx].channels;
-            let dst = &mut self.slots[eidx];
-            dst.seq = even_seq;
-            dst.valid = true;
-            dst.channels = ch;
-            dst.data = recovered;
+            let (left, right) = if eidx > oidx {
+                let (a, b) = self.slots.split_at_mut(eidx);
+                (&a[oidx].data, &mut b[0])
+            } else {
+                let (a, b) = self.slots.split_at_mut(oidx);
+                (&b[0].data, &mut a[eidx])
+            };
+            let pdata = &self.parities[pidx].data;
+            right.data.clear();
+            right.data.reserve(len.saturating_sub(right.data.capacity()));
+            for i in 0..len {
+                right.data.push(pdata[i] ^ left[i]);
+            }
+            right.seq = even_seq;
+            right.valid = true;
+            right.channels = ch;
             self.packets_recovered += 1;
         }
     }
@@ -742,6 +762,9 @@ pub fn vshard_flags_to_cam(vflags: u8) -> u8 {
     }
     if (vflags & VSHARD_FLAG_HEVC) != 0 {
         f |= CAM_FLAG_HEVC;
+    }
+    if (vflags & VSHARD_FLAG_KEYFRAME) != 0 {
+        f |= CAM_FLAG_KEYFRAME;
     }
     f
 }
@@ -962,6 +985,7 @@ pub fn encode_video_fec_shards(
 /// requests an instant IDR keyframe from the Gaming PC.
 pub struct UdpVideoFecAssembler {
     frames: Vec<InFlightFrame>,
+    shard_pool: Vec<Vec<u8>>,
     last_completed_id: Option<u32>,
     pub frames_completed: u64,
     pub shards_recovered: u64,
@@ -1011,7 +1035,7 @@ impl InFlightFrame {
         }
     }
 
-    fn try_recover_group(&mut self, group: usize, shards_recovered: &mut u64) {
+    fn try_recover_group(&mut self, group: usize, shards_recovered: &mut u64, pool: &mut Vec<Vec<u8>>) {
         let Some(Some(pbuf)) = self.parity.get(group) else {
             return;
         };
@@ -1027,8 +1051,9 @@ impl InFlightFrame {
             }
         }
         let Some(miss_idx) = missing else { return };
-        let mut recovered = vec![0u8; pbuf.len()];
-        recovered.copy_from_slice(pbuf);
+        let mut recovered = pool.pop().unwrap_or_else(|| Vec::with_capacity(VIDEO_SHARD_MAX_PAYLOAD));
+        recovered.clear();
+        recovered.extend_from_slice(pbuf);
         for si in start..end {
             if si == miss_idx {
                 continue;
@@ -1046,6 +1071,26 @@ impl InFlightFrame {
         self.data[miss_idx] = Some(recovered);
         self.present_data += 1;
         *shards_recovered += 1;
+    }
+
+    fn recycle_into(&mut self, pool: &mut Vec<Vec<u8>>) {
+        const MAX_POOL: usize = 512;
+        for slot in &mut self.data {
+            if let Some(mut v) = slot.take() {
+                if pool.len() < MAX_POOL {
+                    v.clear();
+                    pool.push(v);
+                }
+            }
+        }
+        for slot in &mut self.parity {
+            if let Some(mut v) = slot.take() {
+                if pool.len() < MAX_POOL {
+                    v.clear();
+                    pool.push(v);
+                }
+            }
+        }
     }
 
     fn assemble_into(&self, out: &mut Vec<u8>) {
@@ -1080,6 +1125,7 @@ impl UdpVideoFecAssembler {
     pub fn new() -> Self {
         Self {
             frames: Vec::with_capacity(4),
+            shard_pool: Vec::with_capacity(256),
             last_completed_id: None,
             frames_completed: 0,
             shards_recovered: 0,
@@ -1110,7 +1156,15 @@ impl UdpVideoFecAssembler {
         // Control/privacy-muted empty frame completes immediately.
         if hdr.data_shards == 0 && !hdr.is_parity() {
             out_payload.clear();
-            self.frames.retain(|f| (f.frame_id.wrapping_sub(hdr.frame_id) as i32) > 0);
+            let pool = &mut self.shard_pool;
+            self.frames.retain_mut(|f| {
+                if (f.frame_id.wrapping_sub(hdr.frame_id) as i32) > 0 {
+                    true
+                } else {
+                    f.recycle_into(pool);
+                    false
+                }
+            });
             self.last_completed_id = Some(hdr.frame_id);
             self.frames_completed += 1;
             return Some(CompletedVideoFrame {
@@ -1138,7 +1192,8 @@ impl UdpVideoFecAssembler {
                         .enumerate()
                         .min_by_key(|(_, f)| f.frame_id.wrapping_sub(hdr.frame_id) as i32)
                     {
-                        self.frames.remove(min_i);
+                        let mut old = self.frames.remove(min_i);
+                        old.recycle_into(&mut self.shard_pool);
                         self.frames_dropped += 1;
                         self.needs_pli = true;
                     }
@@ -1155,8 +1210,11 @@ impl UdpVideoFecAssembler {
                 return None;
             }
             if frame.parity[g].is_none() {
-                frame.parity[g] = Some(body.to_vec());
-                frame.try_recover_group(g, &mut self.shards_recovered);
+                let mut buf = self.shard_pool.pop().unwrap_or_else(|| Vec::with_capacity(VIDEO_SHARD_MAX_PAYLOAD));
+                buf.clear();
+                buf.extend_from_slice(body);
+                frame.parity[g] = Some(buf);
+                frame.try_recover_group(g, &mut self.shards_recovered, &mut self.shard_pool);
             }
         } else {
             let si = hdr.shard_idx as usize;
@@ -1164,23 +1222,35 @@ impl UdpVideoFecAssembler {
                 return None;
             }
             if frame.data[si].is_none() {
-                frame.data[si] = Some(body.to_vec());
+                let mut buf = self.shard_pool.pop().unwrap_or_else(|| Vec::with_capacity(VIDEO_SHARD_MAX_PAYLOAD));
+                buf.clear();
+                buf.extend_from_slice(body);
+                frame.data[si] = Some(buf);
                 frame.present_data += 1;
-                frame.try_recover_group(si / frame.k, &mut self.shards_recovered);
+                frame.try_recover_group(si / frame.k, &mut self.shards_recovered, &mut self.shard_pool);
             }
         }
 
         if frame.present_data == frame.data_shards {
-            let done = self.frames.swap_remove(pos);
+            let mut done = self.frames.swap_remove(pos);
             // Drop any older incomplete frames immediately (zero HoL blocking!).
             let before = self.frames.len();
-            self.frames.retain(|f| (f.frame_id.wrapping_sub(done.frame_id) as i32) > 0);
+            let pool = &mut self.shard_pool;
+            self.frames.retain_mut(|f| {
+                if (f.frame_id.wrapping_sub(done.frame_id) as i32) > 0 {
+                    true
+                } else {
+                    f.recycle_into(pool);
+                    false
+                }
+            });
             let dropped = before.saturating_sub(self.frames.len());
             if dropped > 0 {
                 self.frames_dropped += dropped as u64;
                 self.needs_pli = true;
             }
             done.assemble_into(out_payload);
+            done.recycle_into(&mut self.shard_pool);
             self.last_completed_id = Some(done.frame_id);
             self.frames_completed += 1;
             return Some(CompletedVideoFrame {
@@ -1432,7 +1502,7 @@ mod tests {
         }
         let f = done.expect("Expected XOR-FEC to recover both missing shards");
         assert_eq!(f.frame_id, 42);
-        assert_eq!(f.cam_flags, CAM_FLAG_H264);
+        assert_eq!(f.cam_flags, CAM_FLAG_H264 | CAM_FLAG_KEYFRAME);
         assert_eq!(asm.shards_recovered, 2);
         assert_eq!(out, payload);
         assert!(!asm.take_pli());

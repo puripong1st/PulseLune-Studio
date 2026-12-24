@@ -114,17 +114,47 @@ pub fn can_apply_update(
     Ok(())
 }
 
-pub fn parse_semver(s: &str) -> (u32, u32, u32) {
+pub fn parse_semver_key(s: &str) -> (u32, u32, u32, u8, u32) {
     let clean = s.trim().trim_start_matches(['v', 'V']);
-    let mut parts = clean.split('.');
+    let (core, pre) = match clean.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (clean, None),
+    };
+    let mut parts = core.split('.');
     let major = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let patch = parts
-        .next()
-        .and_then(|p| p.split('-').next())
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(0);
-    (major, minor, patch)
+    let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    match pre {
+        None => (major, minor, patch, 4, 0),
+        Some(tag) => {
+            let low = tag.to_ascii_lowercase();
+            let rank = if low.starts_with("rc") { 3 } else if low.starts_with("beta") { 2 } else if low.starts_with("alpha") { 1 } else { 0 };
+            let num = low.rsplit('.').next().and_then(|p| p.parse().ok()).unwrap_or(0);
+            (major, minor, patch, rank, num)
+        }
+    }
+}
+
+pub fn parse_semver(s: &str) -> (u32, u32, u32) {
+    let k = parse_semver_key(s);
+    (k.0, k.1, k.2)
+}
+
+fn verify_sha256_manifest(sum_txt: &str, expected_name: &str, actual_hex: &str) -> bool {
+    let actual_lc = actual_hex.to_ascii_lowercase();
+    for raw in sum_txt.lines() {
+        let mut parts = raw.trim().split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Some(name) = parts.next() else { continue };
+        let fname = name.trim_start_matches('*').rsplit(['/', '\\']).next().unwrap_or(name);
+        if fname.eq_ignore_ascii_case(expected_name) {
+            return hash.eq_ignore_ascii_case(&actual_lc);
+        }
+    }
+    false
 }
 
 fn split_https_url(url: &str) -> Option<(String, String)> {
@@ -135,7 +165,7 @@ fn split_https_url(url: &str) -> Option<(String, String)> {
 
 fn https_get(host: &str, path: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     unsafe {
-        let ua = to_wide(&format!("PulseLink-OBS/{PLUGIN_VERSION}"));
+        let ua = to_wide(&format!("PulseLune-OBS/{PLUGIN_VERSION}"));
         let session = WinHttpOpen(
             ua.as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -225,7 +255,10 @@ fn https_get(host: &str, path: &str, max_bytes: usize) -> Result<Vec<u8>, String
             }
             body.extend_from_slice(&chunk_buf[..read as usize]);
             if body.len() > max_bytes {
-                break;
+                WinHttpCloseHandle(req);
+                WinHttpCloseHandle(connect);
+                WinHttpCloseHandle(session);
+                return Err("Response exceeded size limit".to_string());
             }
         }
 
@@ -284,8 +317,8 @@ pub fn check_for_updates_async() {
 
         let next = match parsed {
             Ok(rel) => {
-                let cur = parse_semver(PLUGIN_VERSION);
-                let lat = parse_semver(&rel.tag_name);
+                let cur = parse_semver_key(PLUGIN_VERSION);
+                let lat = parse_semver_key(&rel.tag_name);
                 let dll_url = rel
                     .assets
                     .iter()
@@ -367,6 +400,9 @@ fn request_graceful_obs_close() {
 
 /// Download `pulselink-obs.dll`, verify SHA-256 against `SHA256SUMS.txt`, stage safe swapper, and restart OBS.
 pub fn download_and_apply_update_async() -> Result<(), String> {
+    if crate::is_obs_busy_live() {
+        return Err("OBS is currently streaming or recording — stop before updating plugin.".to_string());
+    }
     let (dll_url, sha256_url, latest_ver) = {
         let mut s = status_slot().lock().map_err(|_| "lock failed".to_string())?;
         if s.dll_url.is_empty() {
@@ -376,14 +412,24 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
             return Ok(());
         }
         s.state = "downloading".to_string();
-        s.message = format!("Downloading pulselink-obs.dll ({})...", s.latest_version);
+        s.message = format!("Downloading pulselune-obs.dll ({})...", s.latest_version);
         (s.dll_url.clone(), s.sha256_url.clone(), s.latest_version.clone())
     };
 
     thread::spawn(move || {
         let res: Result<(String, String), String> = (|| {
+            if sha256_url.is_empty() {
+                return Err("Release missing SHA256SUMS.txt — update aborted for safety".to_string());
+            }
             let (host, path) =
                 split_https_url(&dll_url).ok_or_else(|| "Invalid DLL download URL".to_string())?;
+            let asset_name = path
+                .rsplit('/')
+                .next()
+                .unwrap_or("pulselune-obs.dll")
+                .split('?')
+                .next()
+                .unwrap_or("pulselune-obs.dll");
             let bytes = https_get(&host, &path, 20 * 1024 * 1024)?;
             if bytes.len() < 50_000 || &bytes[0..2] != b"MZ" {
                 return Err("Downloaded DLL failed PE header validation".to_string());
@@ -392,20 +438,18 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
             let actual_hash =
                 sha256_hex(&bytes).ok_or_else(|| "BCrypt SHA-256 calculation failed".to_string())?;
 
-            // Hard SHA-256 verification against GitHub Release SHA256SUMS.txt
-            if !sha256_url.is_empty() {
-                let (sh, sp) = split_https_url(&sha256_url)
-                    .ok_or_else(|| "Invalid SHA256SUMS URL".to_string())?;
-                let sum_bytes = https_get(&sh, &sp, 65_536)
-                    .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {e}"))?;
-                let sum_txt = String::from_utf8_lossy(&sum_bytes).to_lowercase();
-                if !sum_txt.contains(&actual_hash) {
-                    return Err("SHA-256 verification mismatch — update aborted for safety".to_string());
-                }
+            // Fail-closed exact-filename SHA-256 verification against SHA256SUMS.txt
+            let (sh, sp) = split_https_url(&sha256_url)
+                .ok_or_else(|| "Invalid SHA256SUMS URL".to_string())?;
+            let sum_bytes = https_get(&sh, &sp, 65_536)
+                .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {e}"))?;
+            let sum_txt = String::from_utf8_lossy(&sum_bytes);
+            if !verify_sha256_manifest(&sum_txt, asset_name, &actual_hash) {
+                return Err(format!("SHA-256 mismatch for {asset_name} — update aborted for safety"));
             }
 
             let target_dll = current_dll_path()
-                .ok_or_else(|| "Could not determine installed pulselink-obs.dll path".to_string())?;
+                .ok_or_else(|| "Could not determine installed pulselune-obs.dll path".to_string())?;
             let obs_exe = host_exe_path()
                 .ok_or_else(|| "Could not determine obs64.exe path".to_string())?;
             let obs_dir = obs_exe
@@ -413,9 +457,9 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
                 .unwrap_or_else(|| Path::new(r"C:\Program Files\obs-studio\bin\64bit"))
                 .to_path_buf();
 
-            let stage_dir = std::env::temp_dir().join("PulseLinkObsUpdate");
+            let stage_dir = std::env::temp_dir().join("PulseLuneObsUpdate");
             std::fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
-            let staged_dll = stage_dir.join("pulselink-obs.dll.new");
+            let staged_dll = stage_dir.join("pulselune-obs.dll.new");
             std::fs::write(&staged_dll, &bytes).map_err(|e| e.to_string())?;
 
             let pid = unsafe { GetCurrentProcessId() };
@@ -425,33 +469,40 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
 $obsPid = {pid}
 $src = '{src}'
 $dst = '{dst}'
+$bak = "$dst.bak"
 $obsExe = '{obs_exe}'
 $obsDir = '{obs_dir}'
 
-# 1. Wait cleanly for OBS Studio to exit and unlock pulselink-obs.dll (max 25s)
+# 1. Wait cleanly for OBS Studio to exit and unlock pulselune-obs.dll (max 25s)
 for ($i = 0; $i -lt 100; $i++) {{
     if (-not (Get-Process -Id $obsPid -ErrorAction SilentlyContinue)) {{ break }}
     Start-Sleep -Milliseconds 250
 }}
 Start-Sleep -Milliseconds 300
 
-# 2. Replace pulselink-obs.dll (auto-elevate via UAC only if folder ACL requires Administrator)
+# 2. Backup existing DLL and replace atomically (auto-elevate only if ACL requires Admin)
 $copied = $false
 try {{
+    if (Test-Path -LiteralPath $dst) {{ Copy-Item -LiteralPath $dst -Destination $bak -Force }}
     Copy-Item -LiteralPath $src -Destination $dst -Force
     $copied = $true
 }} catch {{
-    $copyCmd = "Copy-Item -LiteralPath '$src' -Destination '$dst' -Force"
-    Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Command',$copyCmd)
-    $copied = $true
+    try {{
+        $copyCmd = "if (Test-Path -LiteralPath '$dst') {{ Copy-Item -LiteralPath '$dst' -Destination '$bak' -Force }}; Copy-Item -LiteralPath '$src' -Destination '$dst' -Force"
+        $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Command',$copyCmd)
+        if ($p.ExitCode -eq 0) {{ $copied = $true }}
+    }} catch {{}}
+}}
+if (-not $copied -and (Test-Path -LiteralPath $bak)) {{
+    try {{ Copy-Item -LiteralPath $bak -Destination $dst -Force }} catch {{}}
 }}
 
 # 3. Relaunch OBS Studio cleanly in its original working directory
-if ($copied -and (Test-Path -LiteralPath $obsExe)) {{
+if (Test-Path -LiteralPath $obsExe) {{
     Start-Process -FilePath $obsExe -WorkingDirectory $obsDir
 }}
 
-# 4. Cleanup staged update files
+# 4. Cleanup staged files
 Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#,

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 
 const MAX_LINE_BYTES: usize = 16 * 1024;
@@ -488,6 +488,9 @@ fn global_state() -> &'static Arc<Mutex<BridgeState>> {
     BRIDGE_STATE.get_or_init(|| Arc::new(Mutex::new(BridgeState::load(default_auth_path()))))
 }
 
+static BRIDGE_CONNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_BRIDGE_CONNS: usize = 8;
+
 /// Starts the lightweight blocking accept thread once. Zero polling when idle.
 pub fn start_bridge(backend: Arc<dyn BridgeBackend>, port: u16) -> bool {
     let mut worker = BRIDGE_WORKER.lock().unwrap();
@@ -514,9 +517,23 @@ pub fn start_bridge(backend: Arc<dyn BridgeBackend>, port: u16) -> bool {
                 break;
             }
             if let Ok(stream) = incoming {
+                if BRIDGE_CONNS.load(Ordering::Acquire) >= MAX_BRIDGE_CONNS {
+                    drop(stream);
+                    continue;
+                }
+                BRIDGE_CONNS.fetch_add(1, Ordering::AcqRel);
                 let s = st.clone();
                 let b = backend.clone();
-                thread::spawn(move || handle_conn(stream, s, b));
+                thread::spawn(move || {
+                    struct Guard;
+                    impl Drop for Guard {
+                        fn drop(&mut self) {
+                            BRIDGE_CONNS.fetch_sub(1, Ordering::AcqRel);
+                        }
+                    }
+                    let _g = Guard;
+                    handle_conn(stream, s, b);
+                });
             }
         }
         BRIDGE_LISTENING.store(false, Ordering::Release);
@@ -527,13 +544,22 @@ pub fn start_bridge(backend: Arc<dyn BridgeBackend>, port: u16) -> bool {
 pub fn stop_bridge() {
     BRIDGE_STOP.store(true, Ordering::Release);
     let port = BRIDGE_PORT.load(Ordering::Acquire);
-    // Wake blocking accept() cleanly with a loopback poke.
-    let _ = TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        Duration::from_millis(200),
-    );
+    // Wake blocking accept() cleanly with retries, and bound wait so OBS never hangs infinitely on exit.
+    for _ in 0..3 {
+        let _ = TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            Duration::from_millis(120),
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
     if let Some(handle) = BRIDGE_WORKER.lock().unwrap().take() {
-        let _ = handle.join();
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while !handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        }
     }
     BRIDGE_LISTENING.store(false, Ordering::Release);
 }

@@ -211,7 +211,11 @@ pub fn start_server(state: Arc<SharedState>) -> std::io::Result<()> {
         let mut workers = Vec::<thread::JoinHandle<()>>::new();
         for stream in listener.incoming().flatten() {
             workers.retain(|h| !h.is_finished());
-            if workers.len() >= 32 { continue; }
+            if workers.len() >= 32 {
+                let mut s = stream;
+                let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
             let st = state.clone();
             workers.push(thread::spawn(move || handle_client(stream, st)));
         }
@@ -554,6 +558,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 handle_deck_state(&mut stream, &state, bearer.as_deref(), false);
                 return;
             }
+            if method == "GET" && path == "/api/deck/layout" {
+                handle_deck_layout_get(&mut stream, &state, bearer.as_deref(), false);
+                return;
+            }
             if method == "POST" && path == "/api/deck/command" {
                 handle_deck_command(&mut stream, &state, bearer.as_deref(), &body, false);
                 return;
@@ -879,6 +887,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let out = serde_json::json!({"ok": revoked, "revoked": revoked});
                 send(&mut stream, if revoked { "200 OK" } else { "404 Not Found" }, "application/json", out.to_string().as_bytes(), false, keep_alive)
             }
+            ("GET", "/api/deck/layout") => handle_deck_layout_get(&mut stream, &state, bearer.as_deref(), keep_alive),
             ("GET", "/api/deck/layout/export") => {
                 let res = crate::deck::export_layout_sanitized(&state.deck.lock().unwrap().layout);
                 match res {
@@ -1755,13 +1764,20 @@ fn handle_obs_status(stream: &mut TcpStream, state: &SharedState, keep_alive: bo
         })
     } else {
         match crate::obs_bridge::send_authed(&host, port, &token, "status", serde_json::json!({})) {
-            Ok(val) => serde_json::json!({
-                "ok": true,
-                "paired": true,
-                "reachable": true,
-                "bridge_addr": format!("{host}:{port}"),
-                "status": val["status"],
-            }),
+            Ok(val) => {
+                let busy = val["status"]["recording"].as_bool().unwrap_or(false)
+                    || val["status"]["streaming"].as_bool().unwrap_or(false);
+                state.obs_bridge_busy.store(busy, Ordering::Release);
+                if let Ok(mut c) = state.obs_bridge_cache.lock() { *c = val["status"].clone(); }
+                if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
+                serde_json::json!({
+                    "ok": true,
+                    "paired": true,
+                    "reachable": true,
+                    "bridge_addr": format!("{host}:{port}"),
+                    "status": val["status"],
+                })
+            }
             Err(e) => serde_json::json!({
                 "ok": true,
                 "paired": true,
@@ -1918,6 +1934,21 @@ fn handle_obs_command(stream: &mut TcpStream, state: &SharedState, body: &str, k
     }
 }
 
+fn handle_deck_layout_get(stream: &mut TcpStream, state: &SharedState, bearer: Option<&str>, keep_alive: bool) -> bool {
+    let Some(tok) = bearer else {
+        return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Missing bearer token"}"#, false, keep_alive);
+    };
+    let layout_opt = {
+        let mut deck = state.deck.lock().unwrap();
+        deck.authenticate(tok, crate::deck::now_unix_ms()).map(|_| deck.layout.clone())
+    };
+    let Some(layout) = layout_opt else {
+        return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Invalid or revoked device token"}"#, false, keep_alive);
+    };
+    let out = serde_json::json!({ "ok": true, "layout": layout });
+    send(stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+}
+
 fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option<&str>, keep_alive: bool) -> bool {
     let Some(tok) = bearer else {
         return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Missing bearer token"}"#, false, keep_alive);
@@ -1929,17 +1960,32 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         };
         (perms, deck.layout.clone())
     };
+    // Rate-limit OBS Control Bridge status queries to <= 0.5 Hz (cached) so mobile polling
+    // never spams OBS's main Qt UI thread or saturates Sender's 32 HTTP workers!
     let obs_bridge_status = {
         let (_, _, bridge_tok) = resolve_obs_bridge_target(state);
         if bridge_tok.is_empty() {
             serde_json::Value::Null
         } else {
-            dispatch_obs_bridge(state, "status", serde_json::json!({}))
-                .ok()
-                .map(|v| v["status"].clone())
-                .unwrap_or(serde_json::Value::Null)
+            let stale = state.obs_bridge_cache_at.lock().ok()
+                .map(|g| g.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)))
+                .unwrap_or(true);
+            if stale {
+                if let Ok(val) = dispatch_obs_bridge(state, "status", serde_json::json!({})) {
+                    let st_val = val["status"].clone();
+                    let busy = st_val["recording"].as_bool().unwrap_or(false)
+                        || st_val["streaming"].as_bool().unwrap_or(false);
+                    state.obs_bridge_busy.store(busy, Ordering::Release);
+                    if let Ok(mut c) = state.obs_bridge_cache.lock() { *c = st_val; }
+                    if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
+                } else {
+                    if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
+                }
+            }
+            state.obs_bridge_cache.lock().map(|g| g.clone()).unwrap_or(serde_json::Value::Null)
         }
     };
+    let obs_reachable = !obs_bridge_status.is_null();
     let obs_connected = obs_bridge_status["obs_connected"].as_bool().unwrap_or(false)
         || state.obs_audio_active.load(Ordering::Relaxed)
         || state.obs_mic_active.load(Ordering::Relaxed);
@@ -1953,7 +1999,7 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         "mic_input_db": SharedState::get_f32(&state.mic_input_db_bits),
         "active_profile": cfg.active_profile,
         "obs_connected": obs_connected,
-        "obs_bridge": obs_bridge_status,
+        "obs_bridge": { "reachable": obs_reachable, "status": obs_bridge_status },
         "screen_active": screen::is_active(),
         "screen": {
             "active": sc["active"],

@@ -295,14 +295,20 @@ pub fn enumerate_audio_apps(state: &SharedState, seen: &mut HashSet<String>) -> 
             let headphone_pct = volume.as_ref().and_then(|v| v.GetMasterVolume().ok()).map(|v| v * 100.0);
             let headphone_muted = volume.as_ref().and_then(|v| v.GetMute().ok()).map(|v| v.as_bool());
 
-            // Cache real .exe icon PNG once per executable (bounded to 64 icons -> zero RAM bloat)
+            // Cache real .exe icon PNG once per executable WITHOUT holding lock across GDI/disk read!
             let has_icon = {
-                let mut cache = state.icon_cache.lock().unwrap();
-                if cache.contains_key(&key) {
+                let (cached, under_cap) = {
+                    let cache = state.icon_cache.lock().unwrap();
+                    (cache.contains_key(&key), cache.len() < 64)
+                };
+                if cached {
                     true
-                } else if cache.len() < 64 {
+                } else if under_cap {
                     if let Some(png) = extract_exe_icon_png(&exe_path) {
-                        cache.insert(key.clone(), png);
+                        let mut cache = state.icon_cache.lock().unwrap();
+                        if cache.len() < 64 {
+                            cache.insert(key.clone(), png);
+                        }
                         true
                     } else {
                         false
@@ -1344,9 +1350,8 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
             prev_cam_hk = cam_down;
         }
 
-        // 2. Scan running processes ONLY when UI is open OR user bound game rules (0% overhead otherwise!)
-        let need_proc_scan =
-            state.is_ui_active() || state.has_game_rules_atomic.load(Ordering::Relaxed);
+        // 2. Scan running processes ONLY when user actually configured game profile rules (0% ToolHelp churn otherwise!)
+        let need_proc_scan = state.has_game_rules_atomic.load(Ordering::Relaxed);
         if need_proc_scan && last_proc_scan.elapsed() >= Duration::from_millis(1600) {
             last_proc_scan = Instant::now();
             let running = enumerate_user_exes();

@@ -1,6 +1,36 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v3.0.0`** (Precision Broadcast Console OLED Redesign + 5-Step Setup Wizard + Pro Hardware Deck + Moonlight-Grade Low Latency)
+## สถานะล่าสุด · 2026-12-24 · **`v3.1.0`** (4-Agent Deep Audit Fixes: Sharp BT.709/ICodecAPI/NV12 Video + Zero-Loop/Leak/Freeze + Safe Graceful Exit & Fail-Closed Updater + Obsidian Dark 3-Card Installer)
+
+**PulseLune Studio `v3.1.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 86/86 tests passed, `libobs 33.0.3` PASS, Sustained 3s `h264-gpu-0copy` `gpu0c=True` E2E PASS, OBS DLL deployed on `192.168.1.41`**):
+- **ภาพคมชัดระดับ Moonlight & จบกระตุก 4 Hz (`h264_mf.rs`, `video_decoder.rs`, `screen.rs`, `pulselink-proto`, `pulselink-obs/src/lib.rs`):**
+  - เปิด **`ICodecAPI`** (CBR, `CommonLowLatency`, `RealTime`, `BPictureCount=0`, `GOPSize`, `QualityVsSpeed=65`, `CommonBufferSize`, `CABAC`) + แก้ `request_keyframe()` ส่ง `CODECAPI_AVEncVideoForceKeyFrame` + รักษา **`CAM_FLAG_KEYFRAME`** ข้าม `vshard_flags_to_cam`
+  - ล็อก **BT.709 limited-range** ทั้งต้นทาง-ปลายทาง + **3-surface NV12 ring buffer** + cache `bgra_copy_view` + **2×2 quad-average chroma** บน CPU fallback + แยก `enumerate_privacy_rects` ออกจาก `c.frame()` (จบปัญหาตกจาก zero-copy ทุก 250 ms และเลิก encode CPU JPEG ทิ้งเปล่า!)
+  - แก้ **`video_decoder.rs`** อ่าน `MF_MT_MINIMUM_DISPLAY_APERTURE` + `MF_MT_DEFAULT_STRIDE` + `IMF2DBuffer::Lock2D` (แก้ `1088 vs 1080` chroma bleed/shift!), ส่ง **`VIDEO_FORMAT_NV12`** ตรงเข้า OBS (`bt709_video_params()` — **0 CPU `nv12_to_rgba`!**), Handle `MF_E_NOTACCEPTING`, และแก้ COM drop order bug (`_teardown: MfComGuard` ท้าย struct!)
+  - **Smart Auto Bitrate:** LAN `~24.8 Mbps` (1080p60) / `~42 Mbps` (1080p120) · Wi-Fi `~13.8 Mbps` + `VCTRL_FLAG_WIFI` (`fec_k=4` ทันทีถ้าเครื่องใดเครื่องหนึ่งต่อ Wi-Fi!) + แก้ `FPS_X10`/`KBPS` ให้อัปเดตบน zero-copy path
+  - **Zero per-shard heap alloc:** เพิ่ม `shard_pool` ใน `UdpVideoFecAssembler` และเลิก `.collect()` ใน `JitterFecReceiver::try_recover_pair`
+- **แก้ลูปทำงานหนัก / เครื่องช้า / ค้าง (`audio.rs`, `camera.rs`, `server.rs`, `control_bridge.rs`, `tools_panel.rs`, `ui/index.html`, `ui/deck.html`):**
+  - ลบ mutex/DNS ออกจาก `ret_filter_audio` RT audio thread, จำกัด `control_bridge` worker สูงสุด 8 + bounded `stop_bridge()` กัน OBS ค้างตอนปิด
+  - Cache `obs_bridge` 2s ใน `/api/deck/state` (หยุดถล่ม OBS Qt UI thread 2×/วิ!) + แก้shape `{ reachable, status }` + เพิ่ม **`GET /api/deck/layout`** (ที่เดิม 404!) + ตอบ `503` เมื่อชน 32 workers
+  - ไม่ถือ `icon_cache.lock()` ข้าม GDI/disk read, gate `MFEnumDeviceSources` (กล้องปิดไม่สแกนทุก 5 วิ) & `CreateToolhelp32Snapshot` (0 game rules = 0 scan)
+  - แก้ `URL.createObjectURL` leak ใน Wizard, signature-diff `renderKeys()`/`renderScenes()` และ `faderRo.observe` ครั้งเดียวใน `deck.html` (poll `750 ms`), และใส่ `BUSY` guard + `IsWindow` check + ใช้ `is_obs_on_wifi()` ใน `tools_panel.rs`
+- **ออกจากโปรแกรมสะอาด & Auto-Updater Fail-Closed (`main.rs`, `studio/updater.rs`, `obs/updater.rs`):**
+  - Single-instance mutex (`Local\PulseLuneStudioSingleInstance`) เปิดซ้ำจะเด้งหน้าต่างเดิมแทนแจ้งพอร์ตชน + Graceful shutdown (`WM_CLOSE`, `WM_QUERYENDSESSION`, `WM_ENDSESSION`, `ID_QUIT`)
+  - Stable Releases only (`/releases/latest`), SemVer เต็มรูปแบบ (`alpha`/`beta`/`rc`), `WinHttpSetTimeouts`, คืน error หากเกิน `max_bytes`, **Fail-Closed exact-filename SHA-256**
+  - `studio/updater.rs`: `CREATE_NO_WINDOW`, `-Verb RunAs` ใน `try/catch`, ส่ง `/COMPONENTS=` & `--tray`, ห้ามปิด OBS ขณะไลฟ์/อัดคลิป, ลบ temp file และ relaunch เดิมถ้า UAC ยกเลิก/พลาด; `ui/index.html` แสดง `#updateBanner` เมื่อ `error` ด้วย; `obs/updater.rs`: `.bak` rollback + ตรวจ `is_obs_busy_live()` + แก้ `PulseLink-OBS` เป็น `PulseLune-OBS`
+- **ตัวติดตั้ง `.exe` ใหม่ (`installer/PulseLune.iss` + `scripts/build.ps1`, Inno Setup 6.7.3):**
+  - **`WizardStyle=modern dark`** + การ์ดปุ่มใหญ่ 3 บทบาท **`bsCommandLink`** + ตรวจ OBS แนะนำอัตโนมัติ + ซ่อน `wpSelectComponents`/`wpSelectDir` หลังติ๊กขั้นสูง + สรุป IP/`Private|Public`/Firewall ใน `UpdateReadyMemo` + `--tray` บน autostart + role-scoped Firewall + ล้าง `bin\64bit\pulselune-obs.dll` & `0.1.0-source.zip` เก่า + ปุ่มเปิด Sender/OBS/Network Settings หลังติดตั้งเสร็จ; `build.ps1` เช็กครบ 5 เวอร์ชันและสร้าง `SHA256SUMS.txt` อัตโนมัติ
+- **ผลตรวจจริง:**
+  - `node --check` ผ่าน (`index.html`, `deck.html`), `cargo test --workspace --offline` **86/86 (0 warnings)**
+  - `1080p BENCHMARK`: `CPU_bgra_to_nv12 = 66.34 ms/frame` → **`GPU_0copy_VP+QSV = 11.63 ms/frame` (~5.7× เร็วขึ้น, `emitted=8/8`, `err=None`)**
+  - `scripts/build.ps1` + Inno Setup 6.7.3: **0 warnings, 0 errors**, `libobs 33.0.3` **PASS** (deploy `192.168.1.41` `match=True`)
+  - **Live E2E (`48380`):** `VERSION_OK: 3.1.0`, `DECK_LAYOUT_GET_200: OK`, `DECK_STATE_BRIDGE_SHAPE_OK`, **`IDLE_5S: cpu=0.0314% ws=24.24MiB private=5.08MiB`**, **Sustained 3s `udp-fec`: `tcp_eof=False`, `plkv_rx=3208`, `kf_shards=184`, `frames=103`, `fps=31.5`, `kbps=8069`, `codec=h264-gpu-0copy`, `gpu0c=True`, `err=''`**, `CLEAN_QUIT_RC=0`
+- **SHA-256 (`v3.1.0`):** Setup `97c5f246b483d2e1f4a689ba40c4c8223a24d3e28a24d7ba2de74295565f9fe5`, source.zip `b100c67cff2f7d4631b9e3ec744fbc4c10ef66cd64086709eee6cd040bf8a4fc`, Sender `57aae8db0c9f50cb0c30d759c42846fec8a5ca9c569bc151f5c65f63f4393817`, OBS DLL `530a77790a3583116c622b5a721e5a81426c51f577dd174d4a81eff8048053af`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **สำรองก่อนแก้:** `dist/backups/v3.1.0-start/` · **ข้อจำกัดที่โปร่งใส:** ยังต้องทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`) + มือถือจริง + รันตัวติดตั้ง `v3.1.0` (UAC) 1 ครั้งทั้ง 2 เครื่องเพื่อเปิดกฎ Firewall ใหม่และล้าง `bin\64bit\pulselune-obs.dll` เก่า; ไบนารียัง unsigned (ตรวจผ่าน `SHA256SUMS.txt`)
+
+---
+
+## ประวัติเดิม · 2026-12-24 · **`v3.0.0`** (Precision Broadcast Console OLED Redesign + 5-Step Setup Wizard + Pro Hardware Deck + Moonlight-Grade Low Latency)
 
 **PulseLune Studio `v3.0.0`** เสร็จสมบูรณ์ (**0 warnings, 86/86 tests passed, `libobs 33.0.3` PASS, Sustained 3s UDP+FEC E2E PASS, Headless Edge Visual Check PASS across Desktop + Mobile `390×844` / `844×390`, OBS DLL deployed on `192.168.1.41`**):
 - **Precision Broadcast Console UI (`design-system/pulselune-studio/MASTER.md`, `ui/glass.css`, `ui/index.html`, `ui/l10n.js`):** ออกแบบใหม่ทั้งหมดด้วย **OLED Dark `#090C12`** (**0 `backdrop-filter: blur()`, 0 emoji**), Left Rail `216px` (5 หน้า: `หน้าแรก` | `หน้าจอ` | `เสียง` | `กล้อง & Deck` | `ตั้งค่า`), `48px` Top Telemetry Bar (codec/FPS/Mbps/status/`ปิด`), `52px` Bottom Console Bar (Mic meter/Mute + ปุ่ม `ฉุกเฉิน BRB` แยกฝั่งขวา) — พอดีจอ `1280×800` ไร้ scroll

@@ -264,6 +264,9 @@ unsafe fn open_media_source(sym_link: &str) -> Result<IMFMediaSource, String> {
     MFEnumDeviceSources(&attrs, &mut devices_ptr, &mut count)
         .map_err(|e| format!("MFEnumDeviceSources: {e}"))?;
     if devices_ptr.is_null() || count == 0 {
+        if !devices_ptr.is_null() {
+            CoTaskMemFree(Some(devices_ptr as *const _));
+        }
         return Err("No webcam detected on Gaming PC".to_string());
     }
 
@@ -602,16 +605,20 @@ pub fn start_camera_engine(state: Arc<SharedState>) {
         let st = state.clone();
         thread::spawn(move || {
             let _guard = ComMfGuard::enter();
+            let mut last_scan = Instant::now() - Duration::from_secs(60);
             loop {
-                if st.is_ui_active() {
+                let cam_enabled = st.config.lock().map(|c| c.camera.enabled).unwrap_or(false);
+                // Only hit MFEnumDeviceSources when camera is enabled OR first cold scan (avoids USB/PnP stutter!).
+                if (cam_enabled && st.is_ui_active() && last_scan.elapsed() >= Duration::from_secs(8))
+                    || last_scan.elapsed() >= Duration::from_secs(60)
+                {
                     let cams = enumerate_cameras();
                     if let Ok(mut g) = st.cameras.lock() {
                         *g = cams;
                     }
-                    thread::sleep(Duration::from_secs(5));
-                } else {
-                    thread::sleep(Duration::from_secs(3));
+                    last_scan = Instant::now();
                 }
+                thread::sleep(Duration::from_secs(3));
             }
         });
     }

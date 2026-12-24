@@ -7,7 +7,7 @@
 //!   uses Windows 11 Dark Titlebar, opens in <5 ms, and frees 100% of resources on close (`0.00%` idle CPU).
 
 use crate::telemetry::{
-    clear_diagnostic_history, detect_obs_link_type, diagnosis_label, diagnostic_history_count,
+    clear_diagnostic_history, is_obs_on_wifi, diagnosis_label, diagnostic_history_count,
     diagnostic_history_enabled, diagnostic_history_text, diagnostic_loss_warning_threshold,
     get_discovered_sender, record_diagnostic_history, run_diagnostics,
     set_diagnostic_history_enabled, snapshot_return_filters, snapshot_sources, trigger_test_tone,
@@ -752,7 +752,7 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         let (audio_sources, cam_sources) = snapshot_sources();
         let ret_filters = snapshot_return_filters();
         let update = get_update_status();
-        let obs_link = detect_obs_link_type();
+        let obs_link = if is_obs_on_wifi() { "wifi" } else { "lan" };
         let ar = st.async_res.lock().map(|g| g.clone()).unwrap_or_default();
         let loss_threshold = diagnostic_loss_warning_threshold();
         let recent_loss = recent_window_packet_loss(st, &audio_sources);
@@ -2249,23 +2249,51 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
             );
         }
         ActionId::PanicBrb => {
-            match crate::trigger_panic_brb() {
-                Ok(out) => st.set_banner(
-                    1,
-                    if th {
-                        format!("Panic BRB ทำงานแล้ว (ปิดเสียง {} ช่อง)", out.muted_sources)
-                    } else {
-                        format!("Panic BRB active ({} source(s) muted).", out.muted_sources)
-                    },
-                ),
-                Err(e) => st.set_banner(3, format!("Panic BRB error: {e}")),
-            }
+            let ar = st.async_res.clone();
+            let hwnd_val = hwnd as isize;
+            thread::spawn(move || {
+                let msg = match crate::trigger_panic_brb() {
+                    Ok(out) => (
+                        1u8,
+                        if th {
+                            format!("Panic BRB ทำงานแล้ว (ปิดเสียง {} ช่อง)", out.muted_sources)
+                        } else {
+                            format!("Panic BRB active ({} source(s) muted).", out.muted_sources)
+                        },
+                    ),
+                    Err(e) => (3u8, format!("Panic BRB error: {e}")),
+                };
+                if let Ok(mut g) = ar.lock() {
+                    g.banner_kind = msg.0;
+                    g.banner_msg = msg.1;
+                }
+                unsafe {
+                    let h = hwnd_val as HWND;
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
+                        InvalidateRect(h, ptr::null(), 0);
+                    }
+                }
+            });
         }
         ActionId::SaveReplay => {
-            match crate::trigger_save_replay() {
-                Ok(msg) => st.set_banner(1, msg),
-                Err(e) => st.set_banner(2, e),
-            }
+            let ar = st.async_res.clone();
+            let hwnd_val = hwnd as isize;
+            thread::spawn(move || {
+                let msg = match crate::trigger_save_replay() {
+                    Ok(m) => (1u8, m),
+                    Err(e) => (2u8, e),
+                };
+                if let Ok(mut g) = ar.lock() {
+                    g.banner_kind = msg.0;
+                    g.banner_msg = msg.1;
+                }
+                unsafe {
+                    let h = hwnd_val as HWND;
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
+                        InvalidateRect(h, ptr::null(), 0);
+                    }
+                }
+            });
         }
         ActionId::GenBridgePin => {
             let (listening, port, _, _) = crate::control_bridge::bridge_status_summary();
@@ -2305,18 +2333,23 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 }
                 unsafe {
                     let h = hwnd_val as HWND;
-                    if h != 0 {
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
                         InvalidateRect(h, ptr::null(), 0);
                     }
                 }
             });
         }
         ActionId::AutoSetup => {
+            static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) { return; }
             let ar = st.async_res.clone();
             let inc_m = st.include_music;
             let vod_t2 = st.vod_exclude_t2;
             let hwnd_val = hwnd as isize;
             thread::spawn(move || {
+                struct Reset;
+                impl Drop for Reset { fn drop(&mut self) { BUSY.store(false, std::sync::atomic::Ordering::Release); } }
+                let _r = Reset;
                 let res = crate::run_one_click_auto_setup(inc_m, true, vod_t2);
                 thread::sleep(Duration::from_millis(180));
                 let health = crate::inspect_obs_scene_health();
@@ -2361,16 +2394,21 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 }
                 unsafe {
                     let h = hwnd_val as HWND;
-                    if h != 0 {
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
                         InvalidateRect(h, ptr::null(), 0);
                     }
                 }
             });
         }
         ActionId::CleanupDuplicates => {
+            static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) { return; }
             let ar = st.async_res.clone();
             let hwnd_val = hwnd as isize;
             thread::spawn(move || {
+                struct Reset;
+                impl Drop for Reset { fn drop(&mut self) { BUSY.store(false, std::sync::atomic::Ordering::Release); } }
+                let _r = Reset;
                 let res = crate::cleanup_duplicate_pulselune_sources();
                 thread::sleep(Duration::from_millis(120));
                 let health = crate::inspect_obs_scene_health();
@@ -2393,7 +2431,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 }
                 unsafe {
                     let h = hwnd_val as HWND;
-                    if h != 0 {
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
                         InvalidateRect(h, ptr::null(), 0);
                     }
                 }
@@ -2432,7 +2470,7 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                 }
                 unsafe {
                     let h = hwnd_val as HWND;
-                    if h != 0 {
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
                         InvalidateRect(h, ptr::null(), 0);
                     }
                 }

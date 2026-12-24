@@ -22,7 +22,7 @@ use pulselink_dsp::CueKind;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -32,11 +32,12 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    TrackPopupMenu, TranslateMessage, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, TrackPopupMenu, TranslateMessage, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MSG, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_QUERYENDSESSION, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -112,11 +113,26 @@ fn launch_studio_window(port: u16) {
 }
 
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+fn perform_graceful_stop() {
+    if SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(st) = STATE.get() {
+        st.streaming.store(false, Ordering::Release);
+        st.mic_test_enabled.store(false, Ordering::Release);
+        crate::screen::set_active(false);
+        crate::camera::notify_camera_config_changed();
+    }
+    // Give active audio/screen/camera loops a short window to stop WASAPI & send final DTX/BYE.
+    std::thread::sleep(std::time::Duration::from_millis(220));
+}
 
 pub fn request_app_quit() {
     if let Some(st) = STATE.get() {
-        st.streaming.store(false, Ordering::Relaxed);
-        st.mic_test_enabled.store(false, Ordering::Relaxed);
+        st.streaming.store(false, Ordering::Release);
+        st.mic_test_enabled.store(false, Ordering::Release);
         crate::screen::set_active(false);
     }
     let hwnd_raw = TRAY_HWND.load(Ordering::Acquire);
@@ -124,12 +140,13 @@ pub fn request_app_quit() {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                 HWND(hwnd_raw as *mut std::ffi::c_void),
-                WM_DESTROY,
+                WM_CLOSE,
                 WPARAM(0),
                 LPARAM(0),
             );
         }
     } else {
+        perform_graceful_stop();
         std::process::exit(0);
     }
 }
@@ -394,16 +411,27 @@ unsafe extern "system" fn tray_wnd_proc(
                         }
                     }
                     ID_QUIT => {
-                        st.streaming.store(false, Ordering::Relaxed);
-                        st.mic_test_enabled.store(false, Ordering::Relaxed);
-                        PostQuitMessage(0);
+                        request_app_quit();
                     }
                     _ => {}
                 }
             }
             LRESULT(0)
         }
+        WM_CLOSE => {
+            perform_graceful_stop();
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_QUERYENDSESSION => LRESULT(1),
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                perform_graceful_stop();
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
+            perform_graceful_stop();
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -419,6 +447,20 @@ fn main() {
     let auto_start = cfg.auto_start && !cfg.panic_active;
     let web_port = cfg.web_port;
 
+    // Named single-instance mutex (also respected by Inno Setup AppMutex!).
+    let _instance_mutex = unsafe {
+        use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows::Win32::System::Threading::CreateMutexW;
+        let h = CreateMutexW(None, false, w!("Local\\PulseLuneStudioSingleInstance")).ok();
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if !silent_tray {
+                launch_studio_window(web_port);
+            }
+            return;
+        }
+        h
+    };
+
     let state = SharedState::new(cfg);
     if auto_start {
         if let Err(error) = state.set_audio_streaming(true) {
@@ -428,9 +470,9 @@ fn main() {
     let _ = STATE.set(state.clone());
 
     if server::start_server(state.clone()).is_err() {
-        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING};
-        let msg = to_wide(&format!("เปิดพอร์ต {web_port} ไม่ได้ โปรดตรวจ PulseLune ในถาดระบบ หรือปิด Sender รุ่นเก่าก่อนเปิดใหม่"));
-        if !silent_tray { unsafe { MessageBoxW(HWND::default(), PCWSTR(msg.as_ptr()), w!("PulseLune Studio"), MB_ICONWARNING); } }
+        if !silent_tray {
+            launch_studio_window(web_port);
+        }
         return;
     }
     audio::start_audio_engine(state.clone());
