@@ -41,6 +41,23 @@
 <div class="searchbar"><label for="settingsSearch">ค้นหาการตั้งค่าทุกหน้า</label><input id="settingsSearch" type="search" placeholder="เช่น ไมค์ กล้อง เครือข่าย" autocomplete="off"><div id="searchResults" hidden></div></div>
 <div id="updateBanner" class="card" hidden style="margin:10px 18px 0;padding:10px 14px;align-items:center;justify-content:space-between;gap:12px;border-color:rgba(56,189,248,.45)"><span id="updateBannerText" style="font-size:13px"></span><button class="btn primary" id="updateBannerBtn">อัปเดตทันที (ไม่ต้องติดตั้งใหม่)</button></div>
 <main><span hidden id="crumb"></span>
+<section id="guidedSetup" class="card" hidden style="margin-bottom:18px;border-color:rgba(56,189,248,.5);padding:20px">
+ <div class="split" style="margin-bottom:10px"><div><div class="eyebrow">เริ่มต้นแบบจับมือทำ</div><h2 style="margin:2px 0">เชื่อมต่อ OBS ให้เสร็จก่อน (3 ขั้นตอน)</h2><p class="hint">ตั้งค่าแค่ครั้งเดียว แล้วกดแชร์จอ + เสียงได้เลย ไม่ต้องกรอกหลายช่อง</p></div><button class="btn" id="skipGuidedBtn">ข้ามไปหน้าตั้งค่าทั้งหมด</button></div>
+ <div style="display:grid;gap:10px">
+  <div class="card" id="gStep1" style="padding:12px 14px;background:rgba(15,23,42,.55)"><b id="gStep1Title">1. เปิด OBS Studio บนเครื่องสตรีม</b><p class="hint" id="gStep1Desc">เปิด OBS แล้วเช็กว่ามีปลั๊กอิน PulseLune Studio (พอร์ตค้นหา 48309)</p></div>
+  <div class="card" id="gStep2" style="padding:12px 14px;background:rgba(15,23,42,.55)"><b id="gStep2Title">2. เลือกเครื่องสตรีม (OBS PC)</b>
+   <div id="gPeerList" style="display:grid;gap:8px;margin-top:8px"></div>
+   <div class="actions" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+    <input id="gManualIp" placeholder="หรือกรอก IP เครื่องสตรีม เช่น 192.168.1.41" spellcheck="false" style="min-width:240px;flex:1" data-no-i18n>
+    <button class="btn primary" id="gConnectManualBtn">เชื่อมต่อ IP นี้</button>
+    <button class="btn" id="gUseLocalBtn">เครื่องเดียวกัน</button>
+   </div>
+  </div>
+  <div class="card" id="gStep3" style="padding:12px 14px;background:rgba(15,23,42,.55)"><b id="gStep3Title">3. เริ่มแชร์หน้าจอ + เสียงเข้า OBS</b><p class="hint" id="gStep3Desc">เมื่อเลือกเครื่องสตรีมด้านบนแล้ว กดปุ่มนี้ทีเดียวเริ่มทั้งภาพและเสียง</p>
+   <div class="actions" style="margin-top:8px"><button class="btn primary" id="gStartAllBtn" disabled>เริ่มแชร์หน้าจอ + เสียงเลย!</button></div>
+  </div>
+ </div>
+</section>
 <section class="page" id="page-screen">
  <div class="hero">
   <div class="hero-copy">
@@ -436,7 +453,39 @@ function renderStatus(s){
  $("connectionText").textContent=sc.error?"ตรวจสอบการแชร์":live?"กำลังส่งภาพ":sc.active?(connected?"กำลังเตรียมภาพ":"กำลังรอ OBS"):connected?"เชื่อมต่อแล้ว":"ยังไม่เชื่อมต่อ OBS";
  $("start").hidden=sc.active;$("stop").hidden=!sc.active;
  $("start").disabled=changing||!displayReady;
- $("screenStatus").textContent=sc.error||(!sc.active?(!displayReady?"เลือกจอที่ต้องการแชร์":connected?"เชื่อมต่อแล้ว กดเริ่มเพื่อแชร์ทั้งจอ":"เลือกจอและระบุ IP เครื่องสตรีมเพื่อส่งภาพเข้า OBS"):live?"กำลังส่งทั้งจอไปยัง "+s.config.target_ip:connected?"กำลังเริ่มจับภาพ":"เปิด PulseLune Screen Receiver ใน OBS เพื่อรับภาพ");
+ $("screenStatus").textContent=sc.error||(!sc.active?(!displayReady?"เลือกจอที่ต้องการแชร์":connected?"เชื่อมต่อแล้ว กดเริ่มเพื่อแชร์ทั้งจอ":"เลือกจอและระบุ IP เครื่องสตรีมเพื่อส่งภาพเข้า OBS"):live?"กำลังส่งทั้งจอไปยัง "+s.config.target_ip:connected?"กำลังเริ่มจับภาพ":"รอ OBS ("+s.config.target_ip+") ต่อเข้ามาที่ "+(ip||"IP เครื่องเกม")+":"+port+" — ตรวจ Firewall / กดลบ Source ซ้ำใน OBS");
+ if($("guidedSetup")){
+  const cfgIp=(s.config.target_ip||"auto").trim();
+  const hasTarget=cfgIp!=="auto"&&cfgIp!=="";
+  const peers=s.companion.discovered_obs||[];
+  const doneGuide=connected||live||window.__plSkipGuide;
+  $("guidedSetup").hidden=!!doneGuide;
+  if(!doneGuide){
+   $("gStep1Title").textContent=(peers.length>0||hasTarget?"✓ ":"")+"1. เปิด OBS Studio บนเครื่องสตรีม";
+   $("gStep1Desc").textContent=peers.length?"พบ OBS แล้ว "+peers.length+" เครื่องในวง LAN":"เปิด OBS บนเครื่องสตรีมที่มีปลั๊กอิน PulseLune Studio (พอร์ตค้นหา 48309)";
+   $("gStep2Title").textContent=(hasTarget?"✓ ":"")+"2. เลือกเครื่องสตรีม (OBS PC)"+(hasTarget?" · เลือก "+cfgIp+" แล้ว":"");
+   const gList=$("gPeerList");
+   const gKey=JSON.stringify([cfgIp,peers.map(p=>[p.ip,p.hostname])]);
+   if(gList&&gList.dataset.key!==gKey){
+    gList.dataset.key=gKey;gList.replaceChildren();
+    for(const p of peers){
+     const row=document.createElement("div");row.className="app-row";row.style.gap="10px";
+     const lbl=document.createElement("span");lbl.setAttribute("data-no-i18n","");
+     lbl.textContent=p.hostname+" · "+p.ip+(cfgIp===p.ip?" (เลือกอยู่)":"");
+     const b=document.createElement("button");b.className=cfgIp===p.ip?"btn":"btn primary";
+     b.textContent=cfgIp===p.ip?t("เลือกแล้ว"):t("เชื่อมต่อเครื่องนี้");
+     b.onclick=()=>run(async()=>{
+      await api("/api/config",{target_ip:p.ip});
+      $("target").value=p.ip;$("netTarget").value=p.ip;if($("obsPairHost"))$("obsPairHost").value=p.ip;
+      await refresh(true);toast("เชื่อมต่อเครื่องสตรีม "+p.ip+" แล้ว — กดขั้นที่ 3 ได้เลย");
+     });
+     row.append(lbl,b);gList.append(row);
+    }
+   }
+   $("gStartAllBtn").disabled=!hasTarget||!displayReady;
+   $("gStep3Desc").textContent=hasTarget?"พร้อมแล้ว! กดปุ่มนี้เพื่อเริ่มส่งภาพและเสียงไปที่ "+cfgIp:"เลือกเครื่องสตรีมในขั้นที่ 2 ก่อน";
+  }
+ }
  $("screenStatus").classList.toggle("error",!!sc.error);
  $("captureTag").textContent=live?sc.width+" × "+sc.height+" · "+sc.fps+" fps":"สูงสุด "+$("width").value+" px · "+$("fps").value+" fps";
  $("modeTag").textContent=({lan:"LAN",wifi:"Wi-Fi"})[s.companion.detected_link_type]||"เครือข่ายภายใน";
@@ -734,6 +783,10 @@ $("obsRecStopBtn").onclick=()=>run(async()=>{if(!confirm(t("ยืนยัน�
 $("obsUnpairBtn").onclick=()=>run(async()=>{await api("/api/obs/unpair",{});await refreshObsBridge();toast("ยกเลิกการจับคู่ OBS แล้ว")});
 $("obsPairPinBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{host:$("obsPairHost").value.trim(),pin:$("obsPairPin").value.trim()});$("obsPairPin").value="";await refreshObsBridge();toast("จับคู่ OBS Bridge สำเร็จ")});
 $("obsPairLocalBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{auto_local:true});await refreshObsBridge();toast("จับคู่ OBS เครื่องเดียวกันสำเร็จ")});
+if($("skipGuidedBtn"))$("skipGuidedBtn").onclick=()=>{window.__plSkipGuide=true;$("guidedSetup").hidden=true};
+if($("gUseLocalBtn"))$("gUseLocalBtn").onclick=()=>run(async()=>{await api("/api/config",{target_ip:"127.0.0.1"});$("target").value="127.0.0.1";$("netTarget").value="127.0.0.1";await refresh(true);toast("เลือกเครื่องเดียวกันแล้ว — กดขั้นที่ 3 ได้เลย")});
+if($("gConnectManualBtn"))$("gConnectManualBtn").onclick=()=>run(async()=>{const ip=$("gManualIp").value.trim();if(!validIp(ip))throw Error("กรุณาระบุ IPv4 ของเครื่องสตรีม เช่น 192.168.1.41");if(state?.companion?.lan_ip&&ip===state.companion.lan_ip)throw Error("IP นี้คือเครื่องเกมตัวเอง — กรอก IP ของเครื่องสตรีมแทน");await api("/api/config",{target_ip:ip});$("target").value=ip;$("netTarget").value=ip;if($("obsPairHost"))$("obsPairHost").value=ip;await refresh(true);toast("เชื่อมต่อเครื่องสตรีม "+ip+" แล้ว — กดขั้นที่ 3 ได้เลย")});
+if($("gStartAllBtn"))$("gStartAllBtn").onclick=()=>run(async()=>{const ip=state?.config?.target_ip||$("target").value.trim();if(!ip||ip==="auto")throw Error("เลือกเครื่องสตรีมในขั้นที่ 2 ก่อน");if(!displayReady)await loadDisplays();if($("display").value)await saveScreen();await api("/api/screen/start",{display:$("display").value,target_ip:ip});await api("/api/stream",{streaming:true});window.__plSkipGuide=true;$("guidedSetup").hidden=true;await refresh(true);toast("เริ่มแชร์หน้าจอและเสียงไปยัง "+ip+" แล้ว!")});
 $("openWizardBtn").onclick=()=>{if($("wizObsHost")&&!$("wizObsHost").value)$("wizObsHost").value=$("target").value||"";refreshObsBridge();$("wizardDialog").showModal()};
 $("closeWizard").onclick=()=>$("wizardDialog").close();
 $("wizAutoLocalBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{auto_local:true});await refreshObsBridge();toast("จับคู่ OBS เครื่องเดียวกันสำเร็จ")});

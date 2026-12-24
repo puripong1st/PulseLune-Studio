@@ -1,6 +1,16 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v2.3.2`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v2.4.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v2.4.0` (แก้บั๊ก UDP Keyframe Drop + จับมือทำ 3 ขั้นตอน + ลบ Source ซ้ำทุก Scene)
+- **แก้บั๊กจริงที่ทำให้ภาพไม่ขึ้น (พบจาก OBS Log จริง!):** ขยาย kernel UDP buffer เป็น **2 MB Send / 4 MB Receive**, เพิ่ม burst pacing ทุก 16 datagrams, retry `WSAEWOULDBLOCK` แทนการตัด TCP session, และข้าม ICMP `10054` — **Sustained 3s E2E: `tcp_eof=False`, `plkv_rx=810 / 827`, `frames=55`, `h264-gpu-0copy`, `2.16 Mbps`**
+- **หน้าเริ่มต้นแบบจับมือทำ 3 ขั้นตอน (`#guidedSetup`):** เชื่อม OBS ให้เสร็จก่อน **1. เปิด OBS → 2. เลือกเครื่องสตรีม → 3. กดเริ่มแชร์หน้าจอ + เสียงเลย!** (มีปุ่มข้ามสำหรับผู้ใช้ขั้นสูง) และแจ้ง IP/Port ชัดเมื่อ `active && !connected`
+- **ลบ Source ซ้ำข้ามทุก Scene:** `cleanup_duplicate_pulselune_sources()` สแกนทุก Scene (รวม `PulseLune BRB`) ล้าง `... 2` หมดในคลิกเดียว
+- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, อัปเดต DLL `v2.4.0` ลงเครื่องสตรีม `192.168.1.41` แล้ว
+
+---
+
+## ประวัติเดิม · **`v2.3.2`**
 
 ## สิ่งใหม่ใน `v2.3.2` (Public & Free + Silent In-App Auto-Update)
 - **เปิดซอร์สสาธารณะ ใช้ฟรี 100% (`MIT License`):** โค้ดทั้งหมดอยู่บน GitHub Public Repository ไม่ต้องใช้ Token เพื่อตรวจหรือดาวน์โหลดอัปเดตอีกต่อไป (คง `LICENSE-PulseLink.txt`, `LICENSE-Moonlight.txt`, `LICENSE-Sarabun.txt`, และ `THIRD-PARTY-NOTICES.txt` ครบ)

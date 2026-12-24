@@ -348,3 +348,13 @@
 - **Self-IP Guard:** ใน `handle_obs_pair` ดัก IP ตัวเองพร้อมอธิบาย `os error 10061` ชัดเจน
 - **ผลตรวจจริง:** `node --check` + inline `<script>` PASS, `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, อัปเดต `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` บนเครื่องสตรีมเป็น `v2.3.2` สำเร็จ (`match=True`)
 - **SHA-256:** Setup `a47a1b4ebe060865bea1971556cd4d047e8500dd25e64dcfda3eea4fe1bd2da1`, source.zip `ca810353087a726fe3810c1f643b2a86edb0e76664a3150822e0f6eae2818857`, Sender `4f9f2d8244d61603ec82819b458b501c7993934cce05a3cf1ef7a3ddedf5fc1f`, OBS DLL `2a918ca811426bdfd2c92e200033e42c14fdb3bd19625757610b33a406bcd70d`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+
+## 2026-12-24 · **`v2.4.0`** · แก้บั๊ก UDP `WouldBlock` หลุดทุก 750 ms + จับมือทำ 3 ขั้นตอน + ลบ Source ซ้ำทุก Scene
+- **ต้นตอจริงจาก OBS Log `2026-12-24 17-31-12.txt`:** `screen.rs` ส่ง 1080p IDR keyframe บน non-blocking UDP socket (64 KB default buffer) แล้วสั่ง `return false` ทันทีเมื่อเจอ `WSAEWOULDBLOCK` ทำให้ตัด TCP session ทุก ~750 ms วนลูปไม่มีวันขึ้นภาพ! และ `PulseLune BRB` มี `Screen 2` ซ้ำกับ `Untitled`
+- **วิธีแก้:**
+  - เพิ่ม `tune_video_udp_socket()` ใน `pulselink-proto` (2 MB `SO_SNDBUF` / 4 MB `SO_RCVBUF`)
+  - `screen.rs`: burst pacing ทุก 16 packets, retry `WouldBlock`/`Interrupted` สูงสุด 20 ครั้ง (ไม่ตัด TCP!), ignore ICMP `ConnectionReset` (`10054`)
+  - `pulselink-obs`: ignore `ConnectionReset`, log disconnect reason, และแก้ `cleanup_duplicate_pulselune_sources()` ให้สแกน **ทุก Scene** ผ่าน `with_obs_scenes`
+  - `ui/index.html` + `ui/l10n.js`: เพิ่ม **`#guidedSetup`** จับมือทำ **1. เปิด OBS → 2. เลือกเครื่องสตรีม → 3. กดเริ่มแชร์หน้าจอ + เสียงเลย!** + แสดง IP/Port ชัดเมื่อ `active && !connected`
+- **ผลตรวจจริง:** `node --check` PASS, `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, อัปเดต DLL `v2.4.0` ลง `192.168.1.41` สำเร็จ (`match=True`), **Sustained 3s E2E (`48380`): `tcp_eof=False`, `plkv_rx=810 / 827`, `frames=55`, `h264-gpu-0copy`, `kbps=2158`**
+- **SHA-256:** Setup `500359685c89b13c7247bf0193b5238e1eae9c388867be7441de4111e81a28e4`, source.zip `6c9d103cc72acbdcb2e954be3dd5ab0946ccd8efbe9d2e4b70d4934d963ffa13`, Sender `80367289f95a5d6dbee816968ba83014414af43b0a968212596494bf95722854`, OBS DLL `29524a935b1460159c734def372837055c95844415049ef395c42460a795875e`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`

@@ -1,6 +1,19 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v2.3.2`** (Public & Free + Silent In-App Auto-Updater + Self-IP Guard)
+## สถานะล่าสุด · 2026-12-24 · **`v2.4.0`** (Fix UDP Keyframe Drop Bug + 3-Step Hand-Holding Onboarding + All-Scene Dedup)
+
+**PulseLune Studio `v2.4.0`** เสร็จสมบูรณ์ (**0 warnings, 86/86 tests passed, Sustained 3s UDP+FEC+0-Copy E2E PASS, OBS DLL deployed on `192.168.1.41`**):
+- **แก้บั๊กจริงที่ทำให้ภาพไม่ขึ้น (พบจาก OBS Log จริง `2026-12-24 17-31-12.txt`!):**
+  - สาเหตุ: `screen.rs` ตั้ง UDP `nonblocking` + default 64 KB send buffer และสั่ง `return false;` ทันทีที่ `sock.send_to()` ได้ `WSAEWOULDBLOCK` ตอนส่ง **1080p IDR keyframe** → TCP หลุดทุก ~750 ms วนลูปไม่มีวันได้ภาพ!
+  - แก้ถาวร: เพิ่ม `tune_video_udp_socket()` (`ws2_32::setsockopt` — **2 MB `SO_SNDBUF` / 4 MB `SO_RCVBUF`**), burst pacing ทุก 16 packets, retry `WouldBlock`/`Interrupted` สูงสุด 20 ครั้ง (ไม่ตัด TCP session!), ignore ICMP `ConnectionReset` (`10054`) และ log สาเหตุการหลุดจริงใน `pulselune-obs`
+  - **Sustained 3s E2E (`48380`):** **`tcp_eof=False`, `plkv_rx=810 / 827`, `frames=55`, `video_codec="h264-gpu-0copy"`, `gpu_zero_copy=True`, `kbps=2158`**
+- **ลบ Source ซ้ำข้ามทุก Scene (`cleanup_duplicate_pulselune_sources`):** สแกนผ่าน `with_obs_scenes` ลบ `... 2` ใน `PulseLune BRB` และทุก Scene ในคลิกเดียว!
+- **หน้าเริ่มต้นแบบจับมือทำ 3 ขั้นตอน (`#guidedSetup`):** บังคับโฟกัส **1. เปิด OBS → 2. เลือกเครื่องสตรีม → 3. กดเริ่มแชร์จอ + เสียงเลย!** พร้อมปุ่มข้ามไปหน้าตั้งค่าทั้งหมด และแจ้ง IP/Port ชัดเมื่อ `active && !connected`
+- **SHA-256 (`v2.4.0`):** Setup `500359685c89b13c7247bf0193b5238e1eae9c388867be7441de4111e81a28e4`, source.zip `6c9d103cc72acbdcb2e954be3dd5ab0946ccd8efbe9d2e4b70d4934d963ffa13`, Sender `80367289f95a5d6dbee816968ba83014414af43b0a968212596494bf95722854`, OBS DLL `29524a935b1460159c734def372837055c95844415049ef395c42460a795875e`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+
+---
+
+## ประวัติเดิม · **`v2.3.2`** (Public & Free + Silent In-App Auto-Updater + Self-IP Guard)
 
 **PulseLune Studio `v2.3.2`** เปิดเป็น **Public & Free (MIT)** แล้วที่ https://github.com/puripong1st/PulseLune-Studio (**0 warnings, 86/86 tests passed, OBS DLL deployed on `192.168.1.41`**):
 - **Public Repository + MIT `LICENSE`:** เปลี่ยน visibility เป็น `PUBLIC` (ตรวจ secret scan สะอาด 0 leaked tokens, verified `/releases/latest` แบบไม่ต้องใช้ token)

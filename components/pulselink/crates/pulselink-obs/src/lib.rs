@@ -23,11 +23,11 @@ mod voice_fx;
 use pulselink_proto::{
     bind_discovery_udp_reuse, decode_discovery_beacon, decode_pong, discovery_broadcast_targets,
     encode_discovery_beacon_v2, encode_dtx_keepalive, encode_hello_with_flags, encode_pcm_packet,
-    encode_xor_parity, CamFrameHeader, JitterFecReceiver, PacketHeader, UdpVideoFecAssembler,
-    VideoCtrlPacket, BUS_CHAT, BUS_GAME, BUS_MIC, BUS_MUSIC, BUS_RETURN, CAM_HEADER_SIZE,
-    DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT,
-    DEFAULT_MUSIC_PORT, DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, FLAG_PCM, HEADER_SIZE,
-    HELLO_FLAG_WIFI, MAX_FRAME_SAMPLES, SAMPLE_RATE, VIDEO_SHARD_HEADER_SIZE,
+    encode_xor_parity, tune_video_udp_socket, CamFrameHeader, JitterFecReceiver, PacketHeader,
+    UdpVideoFecAssembler, VideoCtrlPacket, BUS_CHAT, BUS_GAME, BUS_MIC, BUS_MUSIC, BUS_RETURN,
+    CAM_HEADER_SIZE, DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT,
+    DEFAULT_MIC_PORT, DEFAULT_MUSIC_PORT, DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, FLAG_PCM,
+    HEADER_SIZE, HELLO_FLAG_WIFI, MAX_FRAME_SAMPLES, SAMPLE_RATE, VIDEO_SHARD_HEADER_SIZE,
     VIDEO_SHARD_MAX_PAYLOAD, VKIND_BYE, VKIND_HELLO, VKIND_PLI,
 };
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -1042,6 +1042,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let udp_sock = if use_udp {
             UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| {
                 let _ = s.set_read_timeout(Some(Duration::from_millis(20)));
+                tune_video_udp_socket(&s, 256 * 1024, 4 * 1024 * 1024);
                 let p = s.local_addr().ok()?.port();
                 Some((s, p))
             })
@@ -1104,6 +1105,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
         let udp_start = Instant::now();
         let mut got_any_udp = false;
+        let mut disconnect_reason = "loop-exit";
 
         while !shared.stop.load(Ordering::Relaxed)
             && shared.visible.load(Ordering::Relaxed)
@@ -1112,11 +1114,15 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             let hdr: CamFrameHeader = if let Some((ref usock, ctrl_addr)) = udp_active {
                 // Non-blocking TCP EOF probe detects Sender disconnect immediately.
                 match stream.read(&mut tcp_probe_buf) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        disconnect_reason = "tcp-eof";
+                        break;
+                    }
                     Err(e)
                         if e.kind() != std::io::ErrorKind::WouldBlock
                             && e.kind() != std::io::ErrorKind::TimedOut =>
                     {
+                        disconnect_reason = "tcp-err";
                         break;
                     }
                     _ => {}
@@ -1158,17 +1164,24 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                         if !got_any_udp && udp_start.elapsed() >= Duration::from_millis(1800) {
                             // Firewall may block UDP -> fall back seamlessly to TCP for 30s.
                             force_tcp_until = Some(Instant::now() + Duration::from_secs(30));
+                            disconnect_reason = "udp-timeout-tcp-fallback";
                             break;
                         }
                         continue;
                     }
-                    Err(_) => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                    Err(_) => {
+                        disconnect_reason = "udp-err";
+                        break;
+                    }
                 }
             } else {
                 if !read_exact_or_stop(&mut stream, &mut hdr_buf, &shared) {
+                    disconnect_reason = "tcp-read-stop";
                     break;
                 }
                 let Some(h) = CamFrameHeader::decode(&hdr_buf) else {
+                    disconnect_reason = "bad-hdr";
                     break;
                 };
                 h
@@ -1309,6 +1322,15 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         if let Some((usock, ctrl_addr)) = udp_active {
             let bye = VideoCtrlPacket { kind: VKIND_BYE, flags: 0, last_frame_id: 0, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
             let _ = usock.send_to(&bye.encode(), ctrl_addr);
+        }
+        unsafe {
+            let reason_c = std::ffi::CString::new(disconnect_reason).unwrap();
+            (api.blog)(
+                LOG_INFO,
+                b"[PulseLune] Video receiver disconnected (%s, got_udp=%u)\0".as_ptr() as *const c_char,
+                reason_c.as_ptr(),
+                got_any_udp as u32,
+            );
         }
         drop(stream);
         shared.metrics.connected.store(false, Ordering::Relaxed);
@@ -2198,20 +2220,14 @@ pub fn cleanup_duplicate_pulselune_sources() -> Result<usize, String> {
     let res = run_on_obs_ui_thread(|| -> Result<usize, String> {
         let api = OBS_API.get().ok_or("OBS API unavailable")?;
         let fe = OBS_FRONTEND_API.get().ok_or("OBS Frontend API unavailable")?;
-        let (get_scene, scene_from, enum_items, get_item_src, remove_item, rel_src, get_id) = (
-            fe.obs_frontend_get_current_scene.ok_or("obs_frontend_get_current_scene unavailable")?,
+        let (scene_from, enum_items, get_item_src, remove_item, get_id) = (
             api.obs_scene_from_source.ok_or("obs_scene_from_source unavailable")?,
             api.obs_scene_enum_items.ok_or("obs_scene_enum_items unavailable")?,
             api.obs_sceneitem_get_source.ok_or("obs_sceneitem_get_source unavailable")?,
             api.obs_sceneitem_remove.ok_or("obs_sceneitem_remove unavailable")?,
-            api.obs_source_release.ok_or("obs_source_release unavailable")?,
             api.obs_source_get_id.ok_or("obs_source_get_id unavailable")?,
         );
         unsafe {
-            let scene_src = get_scene();
-            if scene_src.is_null() { return Err("No active OBS scene".to_string()); }
-            let scene = scene_from(scene_src);
-            if scene.is_null() { rel_src(scene_src); return Err("Current source is not a scene".to_string()); }
             struct Collect {
                 seen_audio: Vec<i64>,
                 seen_cam: bool,
@@ -2247,13 +2263,34 @@ pub fn cleanup_duplicate_pulselune_sources() -> Result<usize, String> {
                 }
                 true
             }
-            enum_items(scene, cb, &mut st as *mut Collect as *mut c_void);
-            let removed = st.to_remove.len();
-            for item in st.to_remove {
-                remove_item(item);
+            // Scan ALL scenes in OBS so duplicates in secondary scenes (like PulseLune BRB) are removed too!
+            if let Some(removed) = with_obs_scenes(|_a, _f, scenes| {
+                for &scene_src in scenes {
+                    let scene = scene_from(scene_src);
+                    if !scene.is_null() {
+                        enum_items(scene, cb, &mut st as *mut Collect as *mut c_void);
+                    }
+                }
+                let n = st.to_remove.len();
+                for item in st.to_remove.drain(..) {
+                    remove_item(item);
+                }
+                n
+            }) {
+                Ok(removed)
+            } else {
+                let get_scene = fe.obs_frontend_get_current_scene.ok_or("obs_frontend_get_current_scene unavailable")?;
+                let rel_src = api.obs_source_release.ok_or("obs_source_release unavailable")?;
+                let scene_src = get_scene();
+                if scene_src.is_null() { return Err("No active OBS scene".to_string()); }
+                let scene = scene_from(scene_src);
+                if scene.is_null() { rel_src(scene_src); return Err("Current source is not a scene".to_string()); }
+                enum_items(scene, cb, &mut st as *mut Collect as *mut c_void);
+                let n = st.to_remove.len();
+                for item in st.to_remove { remove_item(item); }
+                rel_src(scene_src);
+                Ok(n)
             }
-            rel_src(scene_src);
-            Ok(removed)
         }
     });
     res.unwrap_or_else(|| Err("OBS UI task timed out".to_string()))

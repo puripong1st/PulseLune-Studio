@@ -6,9 +6,9 @@ use crate::config::{
 };
 use jpeg_encoder::{ColorType, Encoder};
 use pulselink_proto::{
-    cam_flags_to_vshard, encode_video_fec_shards, normalize_source_id, video_capabilities_flags,
-    CamFrameHeader, VideoCtrlPacket, CAM_FLAG_H264, CAM_FLAG_HEVC, CAM_FLAG_PRIVACY_MUTED,
-    MAX_MULTI_SCREEN_SLOTS, VIDEO_CTRL_SIZE, VKIND_BYE, VKIND_PLI,
+    cam_flags_to_vshard, encode_video_fec_shards, normalize_source_id, tune_video_udp_socket,
+    video_capabilities_flags, CamFrameHeader, VideoCtrlPacket, CAM_FLAG_H264, CAM_FLAG_HEVC,
+    CAM_FLAG_PRIVACY_MUTED, MAX_MULTI_SCREEN_SLOTS, VIDEO_CTRL_SIZE, VKIND_BYE, VKIND_PLI,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -1130,6 +1130,7 @@ pub fn serve_slot_ex(
             match (udp_video_port, peer, UdpSocket::bind("0.0.0.0:0")) {
                 (Some(port), Some(ip), Ok(sock)) => {
                     let _ = sock.set_nonblocking(true);
+                    tune_video_udp_socket(&sock, 2 * 1024 * 1024, 256 * 1024);
                     let ctrl_port = sock.local_addr().ok().map(|a| a.port()).unwrap_or(0);
                     if ctrl_port > 0 {
                         let hdr_line = format!("X-PulseLune-UDP-Ctrl: {ctrl_port}\r\n");
@@ -1177,12 +1178,41 @@ pub fn serve_slot_ex(
         *seq = seq.wrapping_add(1);
         let vflags = cam_flags_to_vshard(cam_flags, is_annexb_keyframe(cam_flags, payload));
         let n = encode_video_fec_shards(fid, vflags, w, h, fps, fec_k, payload, shards);
-        for pkt in &shards[..n] {
-            if sock.send_to(pkt, dest).is_err() {
-                return false;
+        let mut sent = 0u64;
+        for (idx, pkt) in shards[..n].iter().enumerate() {
+            // Pace large IDR keyframe bursts gently so Wi-Fi/NIC queues never overflow.
+            if idx > 0 && (idx % 16) == 0 {
+                std::thread::sleep(Duration::from_micros(60));
+            }
+            let mut retries = 0u8;
+            loop {
+                match sock.send_to(pkt, dest) {
+                    Ok(_) => {
+                        sent += 1;
+                        break;
+                    }
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::Interrupted =>
+                    {
+                        retries += 1;
+                        if retries > 20 {
+                            // Drop single shard gracefully — NEVER tear down the TCP session!
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_micros(150));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {
+                        // Windows ICMP port-unreachable on UDP (10054) — ignore and keep streaming!
+                        break;
+                    }
+                    Err(_) => {
+                        return false;
+                    }
+                }
             }
         }
-        UDP_SHARDS_SENT.fetch_add(n as u64, Ordering::Relaxed);
+        UDP_SHARDS_SENT.fetch_add(sent, Ordering::Relaxed);
         true
     };
 

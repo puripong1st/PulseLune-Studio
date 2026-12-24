@@ -1,4 +1,4 @@
-#define AppVersion "2.3.2"
+#define AppVersion "2.4.0"
 #define Stage "..\dist\stage"
 
 [Setup]

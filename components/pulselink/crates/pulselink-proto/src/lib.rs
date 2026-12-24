@@ -179,6 +179,32 @@ pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
         .ok()
 }
 
+/// Enlarge UDP kernel socket send/receive buffers (critical for 1080p/1440p IDR keyframes
+/// so bursty video shards never drop or trigger `WSAEWOULDBLOCK` disconnects on Windows).
+#[cfg(windows)]
+pub fn tune_video_udp_socket(sock: &std::net::UdpSocket, snd_bytes: i32, rcv_bytes: i32) {
+    use std::os::windows::io::AsRawSocket;
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn setsockopt(s: usize, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
+    }
+    const SOL_SOCKET: i32 = 0xFFFF;
+    const SO_SNDBUF: i32 = 0x1001;
+    const SO_RCVBUF: i32 = 0x1002;
+    let raw = sock.as_raw_socket() as usize;
+    unsafe {
+        if snd_bytes > 0 {
+            let _ = setsockopt(raw, SOL_SOCKET, SO_SNDBUF, (&snd_bytes as *const i32).cast(), 4);
+        }
+        if rcv_bytes > 0 {
+            let _ = setsockopt(raw, SOL_SOCKET, SO_RCVBUF, (&rcv_bytes as *const i32).cast(), 4);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn tune_video_udp_socket(_sock: &std::net::UdpSocket, _snd_bytes: i32, _rcv_bytes: i32) {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {
     pub bus_id: u8,
