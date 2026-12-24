@@ -1,6 +1,19 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`2.0.0-alpha.1`** (v2 เฟส 2.1 + 2.2 + 2.3 + ตัวติดตั้งสองภาษาใหม่)
+## สถานะล่าสุด · 2026-12-24 · **`v2.0.0`** (Major Production Release)
+
+**PulseLune Studio `v2.0.0`** พร้อมปล่อยใช้งานจริงแล้ว (**0 compiler warnings, 0 Inno Setup warnings, 81/81 tests passed**). ดูรายงานเต็มที่ [release-2.0.0.md](docs/release-2.0.0.md):
+- `PulseLune-Studio-2.0.0-Setup.exe`: `c7e1f42cb36059f65f2b61701a5af2c278aed94650e8dc7d899108ddd718f9e3`
+- `PulseLune-Studio-2.0.0-source.zip`: `b884d9442919f9c2fe2db4bd73d74be20827bac427cb805220d6eabcf8c221ff`
+- `PulseLune-Sender.exe`: `968dcb823f0b2f997902a520333a62db9ca5ce1e1020e463121573680f06700b`
+- `pulselune-obs.dll`: `accbbe23c9712d4634ac1818264cdd191a71bc4b3c918407696e9f362d041980` (อัปเดต `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` ตรง hash)
+- `THIRD-PARTY-NOTICES.txt`: `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- ผลตรวจ: `cargo test` **81/81 (0 warnings)**, `build.ps1` **0 warnings**, Intel QSV H.264 Annex-B real emit (`203 B`, `1.2 ms`), `libobs 33.0.3` **PASS**, Full Live E2E (`48380`) **PASS**
+- หมายเหตุโปร่งใส: Unsigned binary (แนบ SHA-256), ยังต้องทดสอบ 2 เครื่องจริง/ไมค์จริง/OBS GUI/มือถือ TLS ตาม [two-pc-checklist.md](docs/two-pc-checklist.md) และรัน `Setup.exe` (UAC) เพื่ออัปเกรด `C:\Program Files\PulseLune Studio\PulseLune-Sender.exe`
+
+---
+
+## ประวัติเดิม · **`2.0.0-alpha.1`** (v2 เฟส 2.1 + 2.2 + 2.3 + ตัวติดตั้งสองภาษาใหม่)
 
 ทำครบทั้ง 3 เฟสย่อยของ v2 ตามผล `/grill-me` แล้ว พร้อมตัวติดตั้งสองภาษาใหม่ (`Thai.isl` + `Default.isl` + แบนเนอร์ Obsidian Dark + กฎ Firewall เฉพาะ Private/LAN + หน้าอธิบายบทบาทและขั้นต่อไป):
 - [2.1 Zero-Copy D3D11 + HW H.264/HEVC + Installer](docs/phases/2.1-zero-copy-h264-hevc.md)

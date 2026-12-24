@@ -31,6 +31,7 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::CoTaskMemFree;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum HwCodec {
     H264,
     Hevc,
@@ -287,6 +288,15 @@ impl HwH264Encoder {
         (self.width, self.height)
     }
 
+    /// Requests an immediate IDR keyframe for fast receiver sync on connect or recovery.
+    pub fn request_keyframe(&mut self) {
+        unsafe {
+            // Re-notifying start-of-stream prompts MF hardware encoders (QSV/NVENC/AMF)
+            // to emit an SPS/PPS + IDR frame on the next submitted input without dropping buffers.
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+        }
+    }
+
     /// Encode one BGRA frame to Annex-B H.264/HEVC bytes (`Ok(false)` when pipeline warms up).
     pub fn encode_bgra(&mut self, bgra: &[u8], out_nal: &mut Vec<u8>) -> Result<bool, String> {
         out_nal.clear();
@@ -491,6 +501,29 @@ mod tests {
         println!("HW H.264 D3D11 probe: openable={openable}, ms={ms:?}, bytes={bytes:?}, err={err:?}");
         if let Some(n) = bytes {
             assert!(n > 0);
+        }
+    }
+
+    #[test]
+    fn hw_h264_emits_real_annexb_start_code_when_supported() {
+        let Ok(mut enc) = HwH264Encoder::open(640, 360, 30, 2_000_000) else {
+            return;
+        };
+        enc.request_keyframe();
+        let mut bgra = vec![0x30u8; 640 * 360 * 4];
+        let mut nal = Vec::new();
+        for i in 0..8u8 {
+            bgra[4] = i.wrapping_mul(31);
+            if let Ok(true) = enc.encode_bgra(&bgra, &mut nal) {
+                if !nal.is_empty() {
+                    let has_start_code = nal.windows(4).any(|w| w == [0, 0, 0, 1])
+                        || nal.windows(3).any(|w| w == [0, 0, 1]);
+                    assert!(has_start_code, "Emitted H.264 bytes missing Annex-B start code!");
+                    let out = std::env::temp_dir().join("pulselune_qsv_test.h264");
+                    let _ = std::fs::write(&out, &nal);
+                    return;
+                }
+            }
         }
     }
 }

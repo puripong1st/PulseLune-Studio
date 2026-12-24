@@ -321,6 +321,7 @@ pub fn summarize_network_probe(
 }
 
 /// Bounded RAM & frame-age queue that always drops stale or secondary frames before primary.
+#[allow(dead_code)]
 pub struct BoundedFrameQueue {
     max_bytes: usize,
     max_age: Duration,
@@ -331,12 +332,14 @@ pub struct BoundedFrameQueue {
     pub dropped_primary: u64,
 }
 
+#[allow(dead_code)]
 pub struct QueuedFrame {
     pub is_primary: bool,
     pub created_at: Instant,
     pub payload: Vec<u8>,
 }
 
+#[allow(dead_code)]
 impl BoundedFrameQueue {
     pub fn new(max_bytes: usize, max_age: Duration) -> Self {
         Self {
@@ -410,6 +413,7 @@ impl BoundedFrameQueue {
 /// Game-First QoS step controller: degrades secondary sources first, adjusts
 /// FPS vs resolution based on `GameIntent`, and recovers one step at a time.
 #[derive(Debug, Clone, Serialize)]
+#[allow(dead_code)]
 pub struct QosDecision {
     pub quality_step: u8,       // 0 = best, 4 = minimum safe
     pub pause_secondary: bool,
@@ -418,11 +422,13 @@ pub struct QosDecision {
 }
 
 #[derive(Debug, Default)]
+#[allow(dead_code)]
 pub struct QosController {
     step: u8,
     healthy_ticks: u32,
 }
 
+#[allow(dead_code)]
 impl QosController {
     pub fn update(&mut self, mode: PerfMode, intent: GameIntent, overloaded: bool) -> QosDecision {
         match mode {

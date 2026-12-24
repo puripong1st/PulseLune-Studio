@@ -419,15 +419,26 @@ fn process_line(
                     serde_json::json!({"ok": true, "decision": decision})
                 }
                 "self_heal_status" => {
+                    let (audio, _cam) = crate::telemetry::snapshot_sources();
+                    let is_wifi = crate::telemetry::is_obs_on_wifi();
+                    let worst_loss = audio
+                        .iter()
+                        .map(|a| a.loss_pct)
+                        .fold(0.0f32, f32::max);
+                    let cur_jitter = audio
+                        .first()
+                        .map(|a| a.jitter_ms)
+                        .unwrap_or(if is_wifi { 15 } else { 10 });
+                    let cur_sync = audio.first().map(|a| a.sync_offset_ms).unwrap_or(0);
                     let metrics = crate::self_heal::LinkMetrics {
-                        rtt_ms: 2.0,
-                        jitter_ms: 1.0,
-                        loss_pct: 0.0,
+                        rtt_ms: audio.first().map(|a| a.est_latency_ms).unwrap_or(0.0),
+                        jitter_ms: if is_wifi { 3.0 } else { 0.8 },
+                        loss_pct: worst_loss,
                         audio_video_drift_ms: 0,
-                        current_jitter_buf_ms: 15,
-                        current_sync_offset_ms: 0,
+                        current_jitter_buf_ms: cur_jitter,
+                        current_sync_offset_ms: cur_sync,
                         fec_enabled: true,
-                        is_wifi: crate::telemetry::is_obs_on_wifi(),
+                        is_wifi,
                     };
                     serde_json::json!({"ok": true, "self_heal": crate::self_heal::compute_heal(&metrics)})
                 }

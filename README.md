@@ -1,6 +1,18 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`2.0.0-alpha.1`** (v2 เฟส 2.1–2.3 + ตัวติดตั้งสองภาษาใหม่) · ดูรายละเอียดที่ [2.1](docs/phases/2.1-zero-copy-h264-hevc.md), [2.2](docs/phases/2.2-stream-hub-autopilot-selfheal.md), [2.3](docs/phases/2.3-voicefx-privacy-replay.md), และ [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v2.0.0`** (Major Production Release) · ดูรายงานส่งมอบฉบับเต็มที่ [release-2.0.0.md](docs/release-2.0.0.md) และรายการตรวจสองเครื่องจริงที่ [two-pc-checklist.md](docs/two-pc-checklist.md)
+
+## สิ่งใหม่ใน `v2.0.0`
+- **Zero-Copy D3D11 + HW H.264/HEVC Encode/Decode:** ผูก `IMFDXGIDeviceManager` + `MF_LOW_LATENCY` + IDR keyframe request (Intel QSV ปล่อย Annex-B H.264 NAL จริงใน **`1.2 ms`**) พร้อม Smart Auto-Fallback เป็น CPU JPEG
+- **OBS Control Bridge (`48286`) + 60-Second Setup Wizard + Local SVG QR Deck:** คุมฉาก, อัดคลิป (confirm 2 จังหวะ), Save Replay และ **Panic BRB แตะเดียว** จากเครื่องเกมหรือมือถือ
+- **Stream Hub Tools Panel + Auto-Pilot + Real-Telemetry Self-Heal:** ปุ่ม **Bridge Pair PIN**, **Panic BRB**, **บันทึก Replay** ใน `OBS → Tools → PulseLune Settings` (Pure Rust/Win32, 0 WebView2)
+- **Offloaded VoiceFX + Zero-Lag Privacy Shield (250ms cache) + 9:16 ClipWall**
+- **ตัวติดตั้ง `.exe` สองภาษาใหม่ (`Thai.isl` + `Default.isl`, 0 warnings):** แบนเนอร์ Obsidian Dark, หน้าอธิบายบทบาทชัดเจน, กฎ Firewall เฉพาะ `profile=private`, และหน้าสรุป "ขั้นต่อไปหลังติดตั้งเสร็จ"
+- **ผลตรวจจริง:** `cargo test` **81/81 (0 warnings)**, Release build & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E **PASS**
+
+---
+
+## ประวัติเดิม · **`2.0.0-alpha.1`**
 
 ## สิ่งใหม่ใน `2.0.0-alpha.1`
 

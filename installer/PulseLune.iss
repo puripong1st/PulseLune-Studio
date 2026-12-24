@@ -1,4 +1,4 @@
-#define AppVersion "2.0.0-alpha.1"
+#define AppVersion "2.0.0"
 #define Stage "..\dist\stage"
 
 [Setup]
@@ -109,10 +109,10 @@ Name: "{group}\PulseLune Quick Start"; Filename: "{app}\README.md"
 Name: "{group}\PulseLune Sender"; Filename: "{app}\PulseLune-Sender.exe"; Components: gaming; IconFilename: "{app}\pulselune.ico"
 Name: "{autodesktop}\PulseLune Studio"; Filename: "{app}\PulseLune-Sender.exe"; Components: gaming; Tasks: desktopicon; IconFilename: "{app}\pulselune.ico"
 Name: "{group}\Uninstall PulseLune Studio"; Filename: "{uninstallexe}"
+Name: "{commonstartup}\PulseLune Sender"; Filename: "{app}\PulseLune-Sender.exe"; Components: gaming; Tasks: autostart; IconFilename: "{app}\pulselune.ico"
 
 [Registry]
 Root: HKLM64; Subkey: "Software\PulseLune Studio"; ValueType: dword; ValueName: "ReceiversV3"; ValueData: 1; Components: streaming; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PulseLuneSender"; ValueData: """{app}\PulseLune-Sender.exe"""; Components: gaming; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall

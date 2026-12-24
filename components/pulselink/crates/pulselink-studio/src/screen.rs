@@ -572,6 +572,8 @@ struct Capture {
     pixels: Vec<u8>,
     columns: Vec<usize>,
     jpeg: Vec<u8>,
+    cached_private_rects: Vec<(i32, i32, i32, i32)>,
+    private_rects_at: Option<Instant>,
 }
 
 impl Capture {
@@ -615,6 +617,8 @@ impl Capture {
                 pixels: Vec::new(),
                 columns: Vec::new(),
                 jpeg: Vec::new(),
+                cached_private_rects: Vec::new(),
+                private_rects_at: None,
             })
         }
     }
@@ -638,29 +642,37 @@ impl Capture {
             CaptureSourceKind::Window => Some(validate_locked_window(studio_cfg, cfg, &self.display)?),
         };
 
-        // Collect both user private-app rects and Zero-Lag Privacy Shield auto-detected windows.
-        let shield_cfg = crate::privacy_shield::PrivacyShieldConfig::default();
-        let mut shield_hits = 0u64;
-        let private_rects: Vec<(i32, i32, i32, i32)> = enumerate_windows(studio_cfg)
-            .into_iter()
-            .filter(|w| {
-                if w.is_minimized {
-                    return false;
-                }
-                if w.is_private {
-                    return true;
-                }
-                if crate::privacy_shield::match_sensitive_window(&shield_cfg, &w.exe_name, &w.title).is_some() {
-                    shield_hits += 1;
-                    return true;
-                }
-                false
-            })
-            .map(|w| (w.x, w.y, w.x + w.w as i32, w.y + w.h as i32))
-            .collect();
-        if shield_hits > 0 {
-            PRIVACY_SHIELD_HITS.fetch_add(shield_hits, Ordering::Relaxed);
+        // Throttle window enumeration to 250ms to minimize Gaming PC CPU overhead at 60 FPS
+        // while keeping both explicit private-app masks and Zero-Lag Privacy Shield active.
+        let need_win_refresh = self
+            .private_rects_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+        if need_win_refresh {
+            let shield_cfg = crate::privacy_shield::PrivacyShieldConfig::default();
+            let mut shield_hits = 0u64;
+            self.cached_private_rects = enumerate_windows(studio_cfg)
+                .into_iter()
+                .filter(|w| {
+                    if w.is_minimized {
+                        return false;
+                    }
+                    if w.is_private {
+                        return true;
+                    }
+                    if crate::privacy_shield::match_sensitive_window(&shield_cfg, &w.exe_name, &w.title).is_some() {
+                        shield_hits += 1;
+                        return true;
+                    }
+                    false
+                })
+                .map(|w| (w.x, w.y, w.x + w.w as i32, w.y + w.h as i32))
+                .collect();
+            self.private_rects_at = Some(Instant::now());
+            if shield_hits > 0 {
+                PRIVACY_SHIELD_HITS.fetch_add(shield_hits, Ordering::Relaxed);
+            }
         }
+        let private_rects = &self.cached_private_rects;
 
         unsafe {
             let mut info = Default::default();
@@ -772,7 +784,7 @@ impl Capture {
                     self.display.left + (cx + cw) as i32,
                     self.display.top + (cy + ch) as i32,
                 );
-                for pr in &private_rects {
+                for pr in private_rects {
                     if let Some((ol, ot, or_, ob)) = compute_overlap_rect(cap_desktop, *pr) {
                         let rx = ((ol - cap_desktop.0) as usize * fw) / cw.max(1);
                         let ry = ((ot - cap_desktop.1) as usize * fh) / ch.max(1);
@@ -1112,7 +1124,9 @@ pub fn serve_slot_ex(
                     if hw_enc.is_none() || hw_enc_size != target_key {
                         let bitrate = ((width as u32) * (height as u32) * cfg.fps / 12).clamp(2_000_000, 18_000_000);
                         match crate::h264_mf::HwH264Encoder::open(width as u32, height as u32, cfg.fps, bitrate) {
-                            Ok(enc) => {
+                            Ok(mut enc) => {
+                                enc.request_keyframe();
+                                let _ = enc.dimensions();
                                 hw_enc = Some(enc);
                                 hw_enc_size = target_key;
                             }
@@ -1126,7 +1140,7 @@ pub fn serve_slot_ex(
                     if let Some(enc) = hw_enc.as_mut() {
                         match enc.encode_bgra(&c.pixels, &mut nal_buf) {
                             Ok(true) if !nal_buf.is_empty() => {
-                                sent_flags = pulselink_proto::CAM_FLAG_H264;
+                                sent_flags = enc.codec.flag_bit();
                                 sent_len = nal_buf.len();
                                 used_hw = true;
                                 ACTIVE_CODEC.store(1, Ordering::Relaxed);

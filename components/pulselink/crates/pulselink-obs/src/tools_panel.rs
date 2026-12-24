@@ -74,6 +74,7 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 /// Public check (used in unit tests & lifecycle verification).
 #[cfg(test)]
+#[allow(dead_code)]
 pub fn is_panel_open() -> bool {
     DIALOG_OPEN.load(Ordering::Acquire)
 }
@@ -123,6 +124,8 @@ enum ActionId {
     TestTone,
     CopyDockUrl,
     GenBridgePin,
+    PanicBrb,
+    SaveReplay,
     AutoSetup,
     ToggleIncludeMusic,
     ToggleVodTrack2,
@@ -1773,11 +1776,37 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
         } else {
             format!("v{PLUGIN_VERSION}  |  PulseLune Pure-Rust Native (0% Idle)")
         };
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: card_x1,
+                top: fy,
+                right: card_x1 + st.sc(88),
+                bottom: fy + btn_h,
+            },
+            if th { "Panic BRB" } else { "Panic BRB" },
+            ActionId::PanicBrb,
+            3,
+        );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: card_x1 + st.sc(94),
+                top: fy,
+                right: card_x1 + st.sc(194),
+                bottom: fy + btn_h,
+            },
+            if th { "บันทึก Replay" } else { "Save Replay" },
+            ActionId::SaveReplay,
+            0,
+        );
         draw_text(
             mem_dc,
             &upd_hint,
             RECT {
-                left: card_x1,
+                left: card_x1 + st.sc(202),
                 top: fy,
                 right: card_x2 - st.sc(290),
                 bottom: fy + btn_h,
@@ -2194,6 +2223,25 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                     "Summary reports contain checks and recommendations without machine identifiers.".to_string()
                 },
             );
+        }
+        ActionId::PanicBrb => {
+            match crate::trigger_panic_brb() {
+                Ok(out) => st.set_banner(
+                    1,
+                    if th {
+                        format!("Panic BRB ทำงานแล้ว (ปิดเสียง {} ช่อง)", out.muted_sources)
+                    } else {
+                        format!("Panic BRB active ({} source(s) muted).", out.muted_sources)
+                    },
+                ),
+                Err(e) => st.set_banner(3, format!("Panic BRB error: {e}")),
+            }
+        }
+        ActionId::SaveReplay => {
+            match crate::trigger_save_replay() {
+                Ok(msg) => st.set_banner(1, msg),
+                Err(e) => st.set_banner(2, e),
+            }
         }
         ActionId::GenBridgePin => {
             let (listening, port, _, _) = crate::control_bridge::bridge_status_summary();

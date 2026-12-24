@@ -2318,6 +2318,16 @@ impl control_bridge::BridgeBackend for RealObsBackend {
     }
 }
 
+pub fn trigger_panic_brb() -> Result<control_bridge::PanicOutcome, String> {
+    use control_bridge::BridgeBackend;
+    RealObsBackend.panic_brb(pulselink_proto::PANIC_BRB_SCENE_NAME)
+}
+
+pub fn trigger_save_replay() -> Result<String, String> {
+    use control_bridge::BridgeBackend;
+    RealObsBackend.replay_save()
+}
+
 unsafe fn register_tools_menu_item() -> bool {
     let hmod = GetModuleHandleA(b"obs-frontend-api.dll\0".as_ptr());
     if hmod == 0 { return false; }
