@@ -22,7 +22,7 @@ use pulselink_dsp::CueKind;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -108,6 +108,29 @@ fn launch_studio_window(port: u16) {
             PCWSTR::null(),
             SW_SHOW,
         );
+    }
+}
+
+static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+
+pub fn request_app_quit() {
+    if let Some(st) = STATE.get() {
+        st.streaming.store(false, Ordering::Relaxed);
+        st.mic_test_enabled.store(false, Ordering::Relaxed);
+        crate::screen::set_active(false);
+    }
+    let hwnd_raw = TRAY_HWND.load(Ordering::Acquire);
+    if hwnd_raw != 0 {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                HWND(hwnd_raw as *mut std::ffi::c_void),
+                WM_DESTROY,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    } else {
+        std::process::exit(0);
     }
 }
 
@@ -447,6 +470,7 @@ fn main() {
             None,
         )
         .expect("Create tray host window failed");
+        TRAY_HWND.store(hwnd.0 as isize, Ordering::Release);
 
         let hicon = LoadIconW(hinst, PCWSTR(1 as *const u16)).unwrap_or_default();
         let mut nid = NOTIFYICONDATAW {
@@ -471,5 +495,6 @@ fn main() {
         }
 
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        std::process::exit(0);
     }
 }

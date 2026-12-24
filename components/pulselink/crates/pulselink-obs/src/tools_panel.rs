@@ -127,6 +127,7 @@ enum ActionId {
     PanicBrb,
     SaveReplay,
     AutoSetup,
+    CleanupDuplicates,
     ToggleIncludeMusic,
     ToggleVodTrack2,
     SyncMinus10,
@@ -1400,9 +1401,9 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             st.sc(215),
             inc_m,
             if th {
-                "เพิ่มช่อง Music / VOD (48204)"
+                "เพิ่มช่อง Music / VOD (48304)"
             } else {
-                "Include Music / VOD (48204)"
+                "Include Music / VOD (48304)"
             },
             ActionId::ToggleIncludeMusic,
         );
@@ -1439,15 +1440,32 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             ActionId::AutoSetup,
             2,
         );
+        draw_button(
+            mem_dc,
+            st,
+            RECT {
+                left: tx1 + st.sc(248),
+                top: setup_btn_y,
+                right: tx1 + st.sc(388),
+                bottom: setup_btn_y + btn_h,
+            },
+            if th {
+                "ลบ Source ซ้ำ"
+            } else {
+                "Remove Duplicates"
+            },
+            ActionId::CleanupDuplicates,
+            0,
+        );
         draw_text(
             mem_dc,
             if th {
-                "Audio Return: คลิกขวา Alert Box -> Filters -> + PulseLune Audio Return"
+                "พอร์ตเฉพาะ 48300–48304 (ไม่ชน PulseLink)"
             } else {
-                "Audio Return: Right-click Alert Box -> Filters -> + PulseLune Audio Return"
+                "Dedicated ports 48300–48304"
             },
             RECT {
-                left: tx1 + st.sc(250),
+                left: tx1 + st.sc(398),
                 top: setup_btn_y,
                 right: tx2,
                 bottom: setup_btn_y + btn_h,
@@ -1492,17 +1510,23 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             c_text,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
+        let bind_errs = audio_sources.iter().filter(|a| !a.bound_ok).count();
+        let badge_txt = if bind_errs > 0 {
+            format!("{bind_errs} Bind Err · {total_src} Total")
+        } else {
+            format!("{total_src} Active")
+        };
         draw_text(
             mem_dc,
-            &format!("{total_src} Active"),
+            &badge_txt,
             RECT {
-                left: tx2 - st.sc(110),
+                left: tx2 - st.sc(190),
                 top: c3_top + st.sc(8),
                 right: tx2,
                 bottom: c3_top + st.sc(30),
             },
             st.font_mono,
-            c_sky,
+            if bind_errs > 0 { c_red } else { c_sky },
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
 
@@ -2294,10 +2318,25 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
             let hwnd_val = hwnd as isize;
             thread::spawn(move || {
                 let res = crate::run_one_click_auto_setup(inc_m, true, vod_t2);
+                thread::sleep(Duration::from_millis(180));
                 let health = crate::inspect_obs_scene_health();
+                let (audio_now, _) = snapshot_sources();
+                let bind_errs = audio_now.iter().filter(|a| !a.bound_ok).count();
                 if let Ok(mut g) = ar.lock() {
                     g.scene_health = health;
                     match res {
+                        Ok(_rep) if bind_errs > 0 => {
+                            g.banner_kind = 3;
+                            g.banner_msg = if th {
+                                format!(
+                                    "พบ Bind Err {bind_errs} ช่อง — กด 'ลบ Source ซ้ำ' หรือตรวจโปรแกรมที่ถือพอร์ต 48300–48304"
+                                )
+                            } else {
+                                format!(
+                                    "{bind_errs} source(s) hit Bind Err — click 'Remove Duplicates' or check port conflicts."
+                                )
+                            };
+                        }
                         Ok(rep) => {
                             g.banner_kind = 1;
                             g.banner_msg = if th {
@@ -2317,6 +2356,38 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                         Err(e) => {
                             g.banner_kind = 3;
                             g.banner_msg = format!("Auto-Setup error: {e}");
+                        }
+                    }
+                }
+                unsafe {
+                    let h = hwnd_val as HWND;
+                    if h != 0 {
+                        InvalidateRect(h, ptr::null(), 0);
+                    }
+                }
+            });
+        }
+        ActionId::CleanupDuplicates => {
+            let ar = st.async_res.clone();
+            let hwnd_val = hwnd as isize;
+            thread::spawn(move || {
+                let res = crate::cleanup_duplicate_pulselune_sources();
+                thread::sleep(Duration::from_millis(120));
+                let health = crate::inspect_obs_scene_health();
+                if let Ok(mut g) = ar.lock() {
+                    g.scene_health = health;
+                    match res {
+                        Ok(n) => {
+                            g.banner_kind = 1;
+                            g.banner_msg = if th {
+                                format!("ลบ Source ซ้ำออกแล้ว {n} รายการ")
+                            } else {
+                                format!("Removed {n} duplicate source(s).")
+                            };
+                        }
+                        Err(e) => {
+                            g.banner_kind = 3;
+                            g.banner_msg = format!("Cleanup error: {e}");
                         }
                     }
                 }

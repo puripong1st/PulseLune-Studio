@@ -36,6 +36,7 @@
   <button data-page="system" title="ตั้งค่า"><svg class="icon"><use href="#i-settings"/></svg><span>ตั้งค่า</span></button>
  </nav>
  <div id="connectionPill" class="pill" role="status"><i class="dot"></i><span id="connectionText">กำลังตรวจสอบ</span></div>
+ <button class="btn stop" id="quitAppBtn" style="padding:6px 10px;font-size:12px" title="ปิดโปรแกรมถาวร">ปิดโปรแกรม</button>
 </header>
 <div class="searchbar"><label for="settingsSearch">ค้นหาการตั้งค่าทุกหน้า</label><input id="settingsSearch" type="search" placeholder="เช่น ไมค์ กล้อง เครือข่าย" autocomplete="off"><div id="searchResults" hidden></div></div>
 <main><span hidden id="crumb"></span>
@@ -85,6 +86,7 @@
      <div class="field"><label for="videoCodec">ตัวเข้ารหัส (Codec)</label><select id="videoCodec"><option value="auto">อัตโนมัติ (แนะนำ · GPU 0-Copy)</option><option value="hevc">HEVC / H.265 Hardware</option><option value="h264">H.264 Hardware</option><option value="jpeg">CPU JPEG fallback</option></select></div>
      <div class="field"><label for="bitrateMbps">บิตเรต (Mbps · 0 = อัตโนมัติ)</label><input id="bitrateMbps" type="number" min="0" max="100" step="1" value="0"></div>
     </div>
+    <div class="field" style="margin-top:8px"><label for="videoTransport">โปรโตคอลส่งภาพ</label><select id="videoTransport"><option value="auto">อัตโนมัติ (UDP + FEC + PLI)</option><option value="udp_fec">UDP + FEC (Wi-Fi / LAN หน่วงต่ำ)</option><option value="tcp">TCP (เครือข่ายจำกัด Firewall)</option></select></div>
     <div class="field"><label for="quality">คุณภาพ JPEG</label><div class="range-line"><input id="quality" type="range" min="50" max="95" value="85"><output id="qualityValue">85</output></div><div class="hint">ค่าสูงใช้เครือข่ายและ CPU มากขึ้น</div></div></details>
   </div>
   <div class="card">
@@ -161,33 +163,42 @@
   </div><div class="card"><h2>ตัวอย่างภาพ</h2><p class="hint">เปิดกล้องเฉพาะเมื่อมีผู้รับหรือเปิดตัวอย่าง</p><div class="actions"><button class="btn" id="previewButton">เปิดตัวอย่าง</button></div><p class="hint" id="cameraHealth"></p><img class="preview" id="preview" alt="ตัวอย่างกล้อง" hidden></div></div>
  </section>
  <section class="page" id="page-network" hidden>
-  <div class="section-head"><div class="eyebrow">Connection</div><h1>การเชื่อมต่อ</h1><p class="sub">ตั้งค่าเครื่องสตรีมและเครือข่าย</p></div>
-  <div class="grid"><div class="card"><h2>เครือข่าย</h2>
-   <div class="field"><label for="netTarget">IPv4 ของเครื่อง OBS</label><input id="netTarget" placeholder="192.168.1.50" spellcheck="false"></div>
+  <div class="section-head"><div class="eyebrow">Connection</div><h1>การเชื่อมต่อ</h1><p class="sub">เปิดทั้งสองเครื่องแล้วคลิกเชื่อมต่อ — พอร์ตเฉพาะ 48300–48304 ไม่ชน PulseLink</p></div>
+  <div class="card" style="margin-bottom:18px"><div class="split"><h2>เครื่อง OBS ที่พบในเครือข่าย</h2><span id="netPeerBadge" class="tag">กำลังค้นหา…</span></div>
+   <div id="obsPeerCards" style="display:grid;gap:8px;margin-top:8px"><p class="hint">กำลังค้นหา OBS อัตโนมัติ… (หากเปิดบนเครื่องเดียวกัน กดจับคู่ด้านล่างได้ทันที)</p></div>
+  </div>
+  <div class="grid"><div class="card"><h2>ตั้งค่าเครือข่าย</h2>
+   <div class="field"><label for="netTarget">IPv4 ของเครื่อง OBS (กรอกเฉพาะถ้าค้นหาไม่เจอ)</label><input id="netTarget" placeholder="192.168.1.50" spellcheck="false"></div>
    <div class="field"><label for="netMode">โหมดเครือข่าย</label><select id="netMode"><option value="auto">อัตโนมัติ</option><option value="wifi">Wi-Fi</option><option value="lan">LAN</option></select></div>
    <label class="switch"><input id="fec" type="checkbox">เปิด FEC สำหรับเสียง</label>
    <div class="field"><label for="frameMs">ขนาดเฟรมเสียง</label><select id="frameMs"><option value="5">5 ms</option><option value="10">10 ms</option><option value="20">20 ms</option></select></div>
    <div class="actions"><button class="btn primary" id="saveNetwork">บันทึกเครือข่าย</button></div>
-  </div><div class="card"><h2>สถานะเครื่องเกม</h2><div class="field"><span class="label">ชื่อเครื่อง</span><div id="hostName" data-no-i18n>—</div></div><div class="field"><span class="label">IPv4</span><div class="codebox"><code id="netIp">—</code></div></div><div class="note"><svg class="icon"><use href="#i-info"/></svg><span>ใช้เครือข่ายที่เชื่อถือได้ และอนุญาตพอร์ต 48280 บนเครื่องเกมสำหรับการรับภาพ</span></div>
+  </div><div class="card"><h2>สถานะเครื่องเกม</h2><div class="field"><span class="label">ชื่อเครื่อง</span><div id="hostName" data-no-i18n>—</div></div><div class="field"><span class="label">IPv4</span><div class="codebox"><code id="netIp">—</code></div></div><div class="note"><svg class="icon"><use href="#i-info"/></svg><span>พอร์ตเสียงเฉพาะของ PulseLune: UDP 48300–48304 / Discovery 48309 · TCP ภาพ 48280 / Bridge 48286</span></div>
    <div class="divider"><h3>ตรวจความพร้อม GPU และเครือข่าย</h3><p class="hint" id="hwProbeSummary" role="status">กดปุ่มเพื่อตรวจการ์ดจอและตัวเข้ารหัสจริง</p><div class="actions"><button class="btn" id="probeHwBtn">ตรวจ GPU / Encoder</button><button class="btn" id="preflightNetBtn">ทดสอบความหน่วงเครือข่าย</button></div><p class="hint" id="netPreflightResult" role="status"></p></div>
   </div></div>
   <div class="card" style="margin-top:18px"><h2>OBS Control Bridge</h2><p class="hint" id="obsBridgeSummary" role="status">ยังไม่ได้จับคู่กับปลั๊กอิน OBS</p>
-   <div class="actions" style="flex-wrap:wrap;gap:8px;margin:8px 0">
-    <select id="obsSceneSelect" aria-label="ฉาก OBS" data-no-i18n style="min-width:160px"></select>
-    <button class="btn" id="obsSwitchSceneBtn">สลับฉาก</button>
-    <button class="btn" id="obsReplaySaveBtn">บันทึก Replay</button>
-    <button class="btn" id="obsRecStartBtn">เริ่มอัดคลิป</button>
-    <button class="btn stop" id="obsRecStopBtn">หยุดอัดคลิป</button>
-    <button class="btn" id="obsRefreshBtn">อัปเดตสถานะ</button>
-    <button class="btn" id="obsUnpairBtn" hidden>ยกเลิกการจับคู่</button>
-   </div>
-   <details style="margin-top:6px"><summary>จับคู่ OBS Bridge (LAN / 2 เครื่อง)</summary>
-    <div class="pair" style="margin-top:6px">
-     <div class="field"><label for="obsPairHost">IP เครื่อง OBS</label><input id="obsPairHost" placeholder="192.168.1.50" spellcheck="false" data-no-i18n></div>
-     <div class="field"><label for="obsPairPin">Bridge PIN 6 หลัก</label><input id="obsPairPin" inputmode="numeric" maxlength="6" placeholder="000000" data-no-i18n></div>
+   <div id="obsBridgeControls" hidden style="margin:8px 0">
+    <div class="actions" style="flex-wrap:wrap;gap:8px">
+     <select id="obsSceneSelect" aria-label="ฉาก OBS" data-no-i18n style="min-width:160px"></select>
+     <button class="btn" id="obsSwitchSceneBtn">สลับฉาก</button>
+     <button class="btn" id="obsReplaySaveBtn">บันทึก Replay</button>
+     <button class="btn" id="obsRecStartBtn">เริ่มอัดคลิป</button>
+     <button class="btn stop" id="obsRecStopBtn">หยุดอัดคลิป</button>
+     <button class="btn" id="obsRefreshBtn">อัปเดตสถานะ</button>
+     <button class="btn" id="obsUnpairBtn">ยกเลิกการจับคู่</button>
     </div>
-    <div class="actions"><button class="btn primary" id="obsPairPinBtn">จับคู่ด้วย PIN</button><button class="btn" id="obsPairLocalBtn">จับคู่อัตโนมัติ (เครื่องเดียวกัน)</button></div>
-   </details>
+   </div>
+   <div id="obsBridgePairBox" style="margin-top:8px">
+    <div class="actions" style="flex-wrap:wrap;gap:8px;margin-bottom:8px">
+     <button class="btn primary" id="obsPairLocalBtn">จับคู่เครื่องเดียวกันทันที (1 คลิก)</button>
+     <button class="btn" id="obsRefreshBtn2">ตรวจสถานะอีกครั้ง</button>
+    </div>
+    <div class="pair">
+     <div class="field"><label for="obsPairHost">IP เครื่อง OBS</label><input id="obsPairHost" placeholder="กรอกอัตโนมัติเมื่อเลือกเครื่องด้านบน" spellcheck="false" data-no-i18n></div>
+     <div class="field"><label for="obsPairPin">Bridge PIN 6 หลัก (จาก OBS → Tools)</label><input id="obsPairPin" inputmode="numeric" maxlength="6" placeholder="000000" data-no-i18n></div>
+    </div>
+    <div class="actions"><button class="btn primary" id="obsPairPinBtn">จับคู่ด้วย PIN</button></div>
+   </div>
   </div>
   <div class="card" style="margin-top:18px"><h2>PulseLune Deck (มือถือ / แท็บเล็ต)</h2><p class="hint">แผงควบคุมของ PulseLune เอง ไม่ต้องติดตั้งแอปเสริม ไม่พึ่ง UR-DECK</p>
    <div class="field"><span class="label">ลิงก์เปิดบนเครือข่ายเดียวกัน</span><div class="codebox"><code id="deckUrl">—</code><button class="icon-btn" id="openDeckLocal" title="เปิด PulseLune Deck" aria-label="เปิด PulseLune Deck"><svg class="icon"><use href="#i-play"/></svg></button></div></div>
@@ -447,6 +458,37 @@ function renderStatus(s){
  if($("obsPeers").dataset.key!==peerKey){
   $("obsPeers").dataset.key=peerKey;
   $("obsPeers").replaceChildren(...peers.map(p=>{const o=document.createElement("option");o.value=p.ip;o.label=p.hostname;return o}));
+  if($("netPeerBadge"))$("netPeerBadge").textContent=peers.length?"พบ "+peers.length+" เครื่อง":"กำลังค้นหา…";
+  const box=$("obsPeerCards");
+  if(box){
+   box.replaceChildren();
+   if(!peers.length){
+    const h=document.createElement("p");h.className="hint";
+    h.textContent="ยังไม่พบเครื่อง OBS อื่นในวง LAN — เปิด OBS ที่มีปลั๊กอิน PulseLune Studio (พอร์ต 48309) หรือกรอก IP ด้านล่าง";
+    box.append(h);
+   }else{
+    for(const p of peers){
+     const row=document.createElement("div");row.className="app-row";row.style.gap="10px";
+     const info=document.createElement("span");info.setAttribute("data-no-i18n","");
+     const isActive=s.config.target_ip===p.ip;
+     info.textContent=p.hostname+" · "+p.ip+(isActive?" (ใช้อยู่)":"");
+     const btn=document.createElement("button");btn.className=isActive?"btn":"btn primary";
+     btn.textContent=isActive?t("เชื่อมต่อแล้ว"):t("เชื่อมต่อเครื่องนี้");
+     btn.onclick=()=>run(async()=>{
+      await api("/api/config",{target_ip:p.ip});
+      $("target").value=p.ip;$("netTarget").value=p.ip;
+      if($("obsPairHost"))$("obsPairHost").value=p.ip;
+      if($("wizObsHost"))$("wizObsHost").value=p.ip;
+      await refresh(true);await refreshObsBridge();toast("เลือกเครื่อง OBS "+p.ip+" แล้ว");
+     });
+     row.append(info,btn);box.append(row);
+    }
+   }
+  }
+  if($("obsPairHost")&&!$("obsPairHost").value){
+   const autoHost=peers.length===1?peers[0].ip:(s.config.target_ip!=="auto"?s.config.target_ip:"");
+   if(autoHost)$("obsPairHost").value=autoHost;
+  }
  }
  $("screenStats").hidden=!live;
  if(live){
@@ -455,7 +497,8 @@ function renderStatus(s){
   $("actualRate").textContent=(sc.kbps/1000).toFixed(1)+" Mbps";
   const codecMap={"h264-gpu-0copy":"H.264 0-Copy","hevc-gpu-0copy":"HEVC 0-Copy","h264-hw":"HW H.264","hevc-hw":"HW HEVC","jpeg":"JPEG"};
   const codecTag=codecMap[sc.video_codec]||sc.video_codec||"JPEG";
-  $("actualQuality").textContent=codecTag+" · Q"+(sc.effective_quality||s.config.screen.quality);
+  const txTag=sc.video_transport_active==="udp-fec"?"UDP+FEC":"TCP";
+  $("actualQuality").textContent=codecTag+" · "+txTag+" · Q"+(sc.effective_quality||s.config.screen.quality);
   if($("shieldCount"))$("shieldCount").textContent=String(sc.privacy_shield_hits||0);
   if(!window.__plSpark)window.__plSpark=[];
   window.__plSpark.push({fps:Number(sc.fps)||0,mbps:(Number(sc.kbps)||0)/1000});
@@ -477,7 +520,7 @@ function renderStatus(s){
   const dbEl=row.parentElement?.parentElement?.querySelector(".db-readout");
   if(dbEl){const db=value>0.0005?(20*Math.log10(value)).toFixed(1)+" dB":"-∞ dB";dbEl.textContent=k==="mic_peak"?`${db} · Gate ${s.mic_gate_open?"OPEN":"CLOSED"} · GR ${(Number(s.mic_comp_gr_db)||0).toFixed(1)} · Duck ${(Number(s.duck_gain)||1).toFixed(2)}`:db}
  }}
-function initForm(s){const c=s.config;PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||30);$("quality").value=sc.quality||85;if($("videoCodec"))$("videoCodec").value=sc.codec||"auto";if($("bitrateMbps"))$("bitrateMbps").value=String(Math.round((Number(sc.bitrate_kbps)||0)/1000));$("qualityValue").textContent=$("quality").value;$("target").value=c.target_ip==="auto"?"":c.target_ip;$("netTarget").value=$("target").value;if($("captureKind")){$("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";}
+function initForm(s){const c=s.config;PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||30);$("quality").value=sc.quality||85;if($("videoCodec"))$("videoCodec").value=sc.codec||"auto";if($("videoTransport"))$("videoTransport").value=sc.video_transport||"auto";if($("bitrateMbps"))$("bitrateMbps").value=String(Math.round((Number(sc.bitrate_kbps)||0)/1000));$("qualityValue").textContent=$("quality").value;$("target").value=c.target_ip==="auto"?"":c.target_ip;$("netTarget").value=$("target").value;if($("captureKind")){$("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";}
  const profiles=(c.profiles||[]).map(p=>({value:p.id,label:c.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)}));options($("profile"),profiles,c.active_profile);options($("gameProfile"),profiles,c.active_profile);
  renderMicDevices(s);
  options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(s.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],c.camera.device_sym_link||"");
@@ -555,7 +598,7 @@ function saveScreen(){
  const data={
   target_ip:ip||"auto",display:$("display").value,max_width:Number($("width").value),fps:Number($("fps").value),
   quality:Number($("quality").value),adaptive:$("adaptive").checked,source_kind:kind,
-  codec:$("videoCodec")?.value||"auto",bitrate_kbps:brMbps===0?0:Math.max(2000,brMbps*1000),
+  codec:$("videoCodec")?.value||"auto",video_transport:$("videoTransport")?.value||"auto",bitrate_kbps:brMbps===0?0:Math.max(2000,brMbps*1000),
   target_hwnd:kind==="window"?Number(winOpt?.value||0):0,
   target_exe:kind==="window"?(winOpt?.dataset.exe||""):"",
   target_title:kind==="window"?(winOpt?.dataset.title||""):"",
@@ -582,7 +625,7 @@ for(const b of document.querySelectorAll("[data-preset]"))b.onclick=()=>{
  changed();
 };
 $("quality").oninput=()=>$("qualityValue").textContent=$("quality").value;
-for(const id of ["display","width","fps","quality","adaptive","target","videoCodec","bitrateMbps"])$(id).onchange=changed;
+for(const id of ["display","width","fps","quality","adaptive","target","videoCodec","videoTransport","bitrateMbps"])$(id).onchange=changed;
 $("start").onclick=()=>run(async()=>{
  if(!validIp($("target").value.trim())){$("target").focus();throw Error("กรุณาระบุ IPv4 ของเครื่อง OBS ก่อน")}
  changing=true;$("start").disabled=true;
@@ -641,16 +684,19 @@ function renderQrInto(el,url,size){
 async function refreshObsBridge(){
  try{
   const r=await api("/api/obs/status");
-  const sum=$("obsBridgeSummary"),unpair=$("obsUnpairBtn"),sel=$("obsSceneSelect");
-  if(unpair)unpair.hidden=!r.paired;
+  const sum=$("obsBridgeSummary"),sel=$("obsSceneSelect"),ctrl=$("obsBridgeControls"),pairBox=$("obsBridgePairBox");
+  const liveOk=!!(r.paired&&r.reachable&&r.status);
+  if(ctrl)ctrl.hidden=!liveOk;
+  if(pairBox)pairBox.hidden=liveOk;
   if(!r.paired){
-   if(sum)sum.textContent=r.reachable?"พบ OBS Control Bridge ที่ "+r.bridge_addr+" · กดจับคู่ด้านล่าง":"ยังไม่ได้จับคู่กับปลั๊กอิน OBS ("+r.bridge_addr+")";
+   if(sum)sum.textContent=r.reachable?"พบ OBS Control Bridge ที่ "+r.bridge_addr+" · กดจับคู่ด้านล่างเพื่อควบคุมฉาก":"ยังไม่ได้จับคู่กับปลั๊กอิน OBS — ใช้งานเสียงและภาพได้ทันทีหลังเชื่อมเครื่อง OBS ด้านบน";
    if($("wizObsStatus"))$("wizObsStatus").textContent=sum?.textContent||"";
    return;
   }
   const st=r.status;
   if(!r.reachable||!st){
    if(sum)sum.textContent="จับคู่แล้วแต่ติดต่อ OBS ไม่ได้ ("+(r.error||r.bridge_addr)+")";
+   if(pairBox)pairBox.hidden=false;
    if($("wizObsStatus"))$("wizObsStatus").textContent=sum?.textContent||"";
    return;
   }
@@ -668,6 +714,8 @@ async function refreshObsBridge(){
  }catch(_){}
 }
 $("obsRefreshBtn").onclick=()=>refreshObsBridge();
+if($("obsRefreshBtn2"))$("obsRefreshBtn2").onclick=()=>refreshObsBridge();
+if($("quitAppBtn"))$("quitAppBtn").onclick=()=>run(async()=>{if(!confirm(t("ปิดโปรแกรม PulseLune Studio ทั้งหมด (รวมการทำงานเบื้องหลัง)?")))return;await fetch("/api/quit",{method:"POST"}).catch(()=>{});window.close();document.body.innerHTML="<div style='padding:48px;text-align:center;color:#94a3b8;font-family:sans-serif'>ปิด PulseLune Studio เรียบร้อยแล้ว — ปิดหน้าต่างนี้ได้เลย</div>"});
 $("obsSwitchSceneBtn").onclick=()=>run(async()=>{const scene=$("obsSceneSelect").value;if(!scene)return;await api("/api/obs/command",{action:"scene_switch",scene});await refreshObsBridge();toast("สลับฉาก OBS แล้ว")});
 $("obsReplaySaveBtn").onclick=()=>run(async()=>{await api("/api/obs/command",{action:"replay_save"});toast("บันทึก Replay แล้ว")});
 $("obsRecStartBtn").onclick=()=>run(async()=>{await api("/api/obs/command",{action:"record_start"});await refreshObsBridge();toast("เริ่มบันทึกใน OBS แล้ว")});

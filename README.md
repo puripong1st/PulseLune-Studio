@@ -1,6 +1,21 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v2.2.0`** (Latest Release) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v2.3.1`** (Latest Release) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v2.3.1` (2.2B UDP+FEC+PLI · 2.2C Audio ASRC · Zero-Collision Plug & Play)
+- **Phase 2.2B — UDP Video + XOR-FEC + PLI Keyframe Recovery:** ส่งภาพแบบ MTU-safe `PLKV` shard + adaptive XOR-FEC (`k=4` Wi-Fi / `k=8` LAN) + `PLKR/PLI` ขอ keyframe ทันทีเมื่อแพ็กเก็ตหาย 2+ ชิ้น (**Zero TCP Head-of-Line blocking**), fallback TCP อัตโนมัติหาก Firewall บล็อก
+- **Phase 2.2C — Audio Clock-Drift ASRC:** ชดเชยความเหลื่อมนาฬิการะหว่างเครื่องเกมกับเครื่องสตรีมแบบ zero-allocation PI-ASRC (deadband ±0.45 frame → `1.000000×` unity เมื่อนาฬิกาตรง) กันเสียงสะสมดีเลย์/ป๊อประหว่างไลฟ์ 8+ ชม.
+- **แก้ปัญหาใช้งานจริงจากหน้าจอผู้ใช้ครบทุกจุด:**
+  - **แยกพอร์ตเฉพาะ `48300–48304` / `48309`** (auto-migrate จาก `48200–48204` พร้อมสำรอง `settings.pre-v2.3.1.json`) → **ไม่ชน `PulseLink` (`48200–48209`) ถาวร**
+  - **Auto-Discovery `SO_REUSEADDR` + ส่ง 3 ทาง (`255.255.255.255`, `<subnet>.255`, `127.0.0.1`)** เจอกันทันทีแม้เปิดหลายโปรแกรมในเครื่องเดียวหรือมี virtual adapters
+  - **กันสร้าง Source ซ้ำ (`... 2`) + ปุ่ม `ลบ Source ซ้ำ` + แจ้ง `Bind Err` ตามความจริง** ใน `OBS → Tools → PulseLune Settings`
+  - **หน้า `การเชื่อมต่อ` 1 คลิกเหมือนต้นฉบับ:** โชว์การ์ด `เครื่อง OBS ที่พบในเครือข่าย` พร้อมปุ่ม `เชื่อมต่อเครื่องนี้`, ซ่อนปุ่ม/dropdown เปล่าจนกว่าจะจับคู่จริง
+  - **ปุ่ม `ปิดโปรแกรม` (`/api/quit`)** ปิดทั้งหน้าต่างและ process เบื้องหลังตายสนิท
+- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E (`48380`): `udp-fec` (`289` packets, `pli_requests: 1`, `h264-gpu-0copy`), auto-migrate, `SO_REUSEADDR` discovery, และ clean `/api/quit` **PASS**
+
+---
+
+## ประวัติเดิม · **`v2.2.0`**
 
 ## สิ่งใหม่ใน `v2.2.0` (Phase 2.2A — True Zero-Copy GPU Video Pipeline)
 - **True Zero-Copy GPU Video Pipeline:** แปลงสี BGRA→NV12 และสเกลบน **`ID3D11VideoProcessor`** (พร้อม GPU-to-GPU `CopyResource` fallback) ส่งตรงเข้า **`MFCreateDXGISurfaceBuffer`** บน `IMFDXGIDeviceManager` ที่แชร์ device กับ DXGI Desktop Duplication — **Zero CPU Readback** (เฉพาะเฟรมที่ไม่มี Privacy Mask; ถ้ามีกรอบปิดบังจะ fallback มาปิดบังบน CPU เพื่อความปลอดภัย)

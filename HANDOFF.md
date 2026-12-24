@@ -1,6 +1,22 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v2.2.0`** (Phase 2.2A — True Zero-Copy GPU Video Pipeline)
+## สถานะล่าสุด · 2026-12-24 · **`v2.3.1`** (Phases 2.2B + 2.2C + Real-World Port/Discovery/Exit Fixes)
+
+**PulseLune Studio `v2.3.1`** เสร็จสมบูรณ์ (**0 compiler warnings, 0 Inno Setup warnings, 86/86 tests passed, Full Live E2E PASS**):
+- **Phase 2.2B — UDP Video + XOR-FEC + PLI Keyframe Recovery (`pulselink-proto`, `screen.rs`, `server.rs`, `pulselink-obs`):** โปรโตคอล `PLKV` (MTU-safe 1200 B, header 24 B รองรับเฟรมใหญ่ถึง 78 MB) + adaptive XOR-FEC (`k=4` Wi-Fi / `k=8` LAN) + `PLKR/HELLO/PLI/BYE` — **Live E2E: `video_transport_active: "udp-fec"`, `udp_video_packets: 289`, `pli_requests: 1`, `video_codec: "h264-gpu-0copy"`, `gpu_zero_copy: true`**, พร้อม TCP fallback อัตโนมัติหาก Firewall บล็อก UDP
+- **Phase 2.2C — Audio Clock-Drift ASRC (`pulselink-dsp`, `pulselink-obs`):** `ClockDriftAsrc` PI-controlled zero-alloc ±2000 ppm (deadband ±0.45 frame → `1.000000×` unity เมื่อนาฬิกาตรง) รักษา buffer คงที่สำหรับไลฟ์ 8+ ชม. (`clock_drift_asrc_locks_across_extended_drift` PASS)
+- **แก้บั๊กใช้งานจริงครบชุด (จากภาพหน้าจอผู้ใช้):**
+  1. **แยกพอร์ตเฉพาะ `48300–48304` (audio) / `48309` (discovery)** ไม่ชน `PulseLink` (`48200–48209`) + auto-migrate `SETTINGS_SCHEMA = 4` (สำรอง `settings.pre-v2.3.1.json`) + อัปเดต Firewall ใน `installer/PulseLune.iss`
+  2. **`SO_REUSEADDR` + 3-Way Broadcast Discovery (`255.255.255.255` + `<subnet>.255` + `127.0.0.1`)** ใช้ Win32 `ws2_32` ไม่เพิ่ม dependency (ทดสอบ live double-bind + discovery ผ่าน!)
+  3. **กันสร้าง Source ซ้ำ (`... 2`) ใน `run_one_click_auto_setup()`** โดยเช็ค `source_id + bus_preset` ทั่วทั้ง OBS + เพิ่มปุ่ม **`ลบ Source ซ้ำ`** + แสดง `Bind Err` แดงตรงความจริงใน `tools_panel.rs`
+  4. **UI หน้า `การเชื่อมต่อ` ง่าย 1 คลิกเหมือนต้นฉบับ:** โชว์การ์ด `เครื่อง OBS ที่พบในเครือข่าย` พร้อมปุ่ม **`เชื่อมต่อเครื่องนี้`**, ซ่อน dropdown/ปุ่มควบคุมจนกว่าจะจับคู่จริง, โชว์ปุ่ม `จับคู่เครื่องเดียวกันทันที` & `PIN 6 หลัก` ชัดเจน
+  5. **ปุ่ม `ปิดโปรแกรม` (`/api/quit`) + `std::process::exit(0)`** ปิดตายสนิททั้งหน้าต่างและ process เบื้องหลัง (`PROCESS_EXITED_CLEANLY code= 0`)
+- **SHA-256 (`v2.3.1`):** Setup `047a504debeb71351aaec43f01ff6bee55adf0d893d19eb604ee8f6e0bd2b57a`, source.zip `cc99c9139dc4f8580124da03f82352f3366dd85eaae6ced1afaf5c56f35caa90`, Sender `26000fc59921dfb204f7c4c5d9cff7e68410330f4fea6a020c5ecdb95d5a6477`, OBS DLL `e6023654dcc3871e9b0dbdc12ac814b30d7ebfb8f0ac5581b0d6306d27cf3a5f`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **ขั้นตอนสำคัญบนเครื่องนี้:** ปิด OBS แล้วรัน `PulseLune-Studio-2.3.1-Setup.exe` (UAC) เพื่ออัปเดตทั้ง `PulseLune-Sender.exe` และ `pulselune-obs.dll` (เนื่องจาก `obs64.exe` PID `15548` ล็อก DLL เก่าอยู่) จากนั้นเปิด OBS → `Tools → PulseLune Settings` → กด **`ลบ Source ซ้ำ`**!
+
+---
+
+## ประวัติเดิม · **`v2.2.0`** (Phase 2.2A — True Zero-Copy GPU Video Pipeline)
 
 **PulseLune Studio `v2.2.0`** เสร็จสมบูรณ์ (**0 compiler warnings, 0 Inno Setup warnings, 82/82 tests passed, Live E2E & GPU 0-Copy Stream PASS**):
 - **True Zero-Copy GPU Video Pipeline (`h264_mf.rs`, `screen.rs`):** แปลงสี BGRA→NV12 และสเกลบน **GPU `ID3D11VideoProcessor`** (พร้อม GPU-to-GPU `CopyResource` fallback เมื่อ texture ขาด `D3D11_BIND_RENDER_TARGET`) → ส่งเข้า **`MFCreateDXGISurfaceBuffer`** บน `IMFDXGIDeviceManager` ที่แชร์ device เดียวกับ DXGI Desktop Duplication (**Zero CPU Readback**)

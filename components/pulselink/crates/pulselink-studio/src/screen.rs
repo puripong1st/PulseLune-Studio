@@ -6,13 +6,14 @@ use crate::config::{
 };
 use jpeg_encoder::{ColorType, Encoder};
 use pulselink_proto::{
-    normalize_source_id, video_capabilities_flags, CamFrameHeader, CAM_FLAG_PRIVACY_MUTED,
-    MAX_MULTI_SCREEN_SLOTS,
+    cam_flags_to_vshard, encode_video_fec_shards, normalize_source_id, video_capabilities_flags,
+    CamFrameHeader, VideoCtrlPacket, CAM_FLAG_H264, CAM_FLAG_HEVC, CAM_FLAG_PRIVACY_MUTED,
+    MAX_MULTI_SCREEN_SLOTS, VIDEO_CTRL_SIZE, VKIND_BYE, VKIND_PLI,
 };
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Write;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -46,7 +47,10 @@ static QUALITY: AtomicU32 = AtomicU32::new(0);
 static SESSION: AtomicU64 = AtomicU64::new(0);
 static PRIVACY_MASKS_APPLIED: AtomicU64 = AtomicU64::new(0);
 static PRIVACY_SHIELD_HITS: AtomicU64 = AtomicU64::new(0);
-static ACTIVE_CODEC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // 0=jpeg, 1=h264-hw
+static ACTIVE_CODEC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // 0=jpeg, 1=h264-hw, 2=h264-0copy, 3=hevc-0copy, 4=hevc-hw
+static UDP_ACTIVE: AtomicBool = AtomicBool::new(false);
+static UDP_SHARDS_SENT: AtomicU64 = AtomicU64::new(0);
+static PLI_REQUESTS: AtomicU64 = AtomicU64::new(0);
 static TRANSITION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 static ERROR: OnceLock<Mutex<String>> = OnceLock::new();
@@ -142,6 +146,9 @@ pub fn status() -> serde_json::Value {
             _ => "jpeg",
         },
         "gpu_zero_copy": matches!(ACTIVE_CODEC.load(Ordering::Relaxed), 2 | 3),
+        "video_transport_active": if UDP_ACTIVE.load(Ordering::Relaxed) { "udp-fec" } else { "tcp" },
+        "udp_video_packets": UDP_SHARDS_SENT.load(Ordering::Relaxed),
+        "pli_requests": PLI_REQUESTS.load(Ordering::Relaxed),
         "privacy_masks_applied": PRIVACY_MASKS_APPLIED.load(Ordering::Relaxed),
         "privacy_shield_hits": PRIVACY_SHIELD_HITS.load(Ordering::Relaxed),
     })
@@ -975,6 +982,7 @@ impl Drop for SlotGuard {
             FRAMES.store(0, Ordering::Relaxed);
             FPS_X10.store(0, Ordering::Relaxed);
             KBPS.store(0, Ordering::Relaxed);
+            UDP_ACTIVE.store(false, Ordering::Relaxed);
         }
         slots_map().lock().unwrap().remove(&self.source_id);
     }
@@ -999,6 +1007,7 @@ fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenC
         quality: extra.quality,
         adaptive: true,
         codec: studio_cfg.screen.codec.clone(),
+        video_transport: studio_cfg.screen.video_transport.clone(),
         bitrate_kbps: studio_cfg.screen.bitrate_kbps,
         source_kind: extra.source_kind,
         source_id: source_id.to_string(),
@@ -1017,7 +1026,40 @@ fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenC
 
 #[allow(dead_code)]
 pub fn serve_slot(stream: TcpStream, state: Arc<SharedState>, raw_source_id: &str) {
-    serve_slot_ex(stream, state, raw_source_id, false, false);
+    serve_slot_ex(stream, state, raw_source_id, false, false, None);
+}
+
+fn is_annexb_keyframe(cam_flags: u8, payload: &[u8]) -> bool {
+    if (cam_flags & (CAM_FLAG_H264 | CAM_FLAG_HEVC)) == 0 {
+        return true; // JPEG frames are always independent keyframes
+    }
+    let is_hevc = (cam_flags & CAM_FLAG_HEVC) != 0;
+    let mut i = 0usize;
+    while i + 4 < payload.len() {
+        let sc = if payload[i] == 0 && payload[i + 1] == 0 && payload[i + 2] == 1 {
+            Some(i + 3)
+        } else if payload[i] == 0 && payload[i + 1] == 0 && payload[i + 2] == 0 && payload[i + 3] == 1 {
+            Some(i + 4)
+        } else {
+            None
+        };
+        if let Some(pos) = sc {
+            if let Some(&nal) = payload.get(pos) {
+                if is_hevc {
+                    let t = (nal >> 1) & 0x3F;
+                    if matches!(t, 19..=21) {
+                        return true;
+                    }
+                } else if (nal & 0x1F) == 5 {
+                    return true;
+                }
+            }
+            i = pos + 1;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 pub fn serve_slot_ex(
@@ -1026,6 +1068,7 @@ pub fn serve_slot_ex(
     raw_source_id: &str,
     prefer_h264: bool,
     prefer_hevc: bool,
+    udp_video_port: Option<u16>,
 ) {
     let source_id = normalize_source_id(raw_source_id);
     let is_primary = source_id == "primary";
@@ -1080,12 +1123,68 @@ pub fn serve_slot_ex(
         let cfg = state.config.lock().unwrap();
         video_capabilities_flags(cfg.advanced_mode && cfg.screen.multi_source_enabled)
     };
+    let (udp_sock, udp_dest, udp_ctrl_hdr) = {
+        let want_udp = udp_video_port.is_some()
+            && state.config.lock().unwrap().screen.video_transport != "tcp";
+        if want_udp {
+            match (udp_video_port, peer, UdpSocket::bind("0.0.0.0:0")) {
+                (Some(port), Some(ip), Ok(sock)) => {
+                    let _ = sock.set_nonblocking(true);
+                    let ctrl_port = sock.local_addr().ok().map(|a| a.port()).unwrap_or(0);
+                    if ctrl_port > 0 {
+                        let hdr_line = format!("X-PulseLune-UDP-Ctrl: {ctrl_port}\r\n");
+                        (Some(sock), Some(SocketAddr::new(ip, port)), hdr_line)
+                    } else {
+                        (None, None, String::new())
+                    }
+                }
+                _ => (None, None, String::new()),
+            }
+        } else {
+            (None, None, String::new())
+        }
+    };
+    if is_primary {
+        UDP_ACTIVE.store(udp_sock.is_some(), Ordering::Relaxed);
+    }
     let hdr = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselune-screen\r\nX-PulseLune-Source: {source_id}\r\nX-PulseLune-Caps: {caps}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselune-screen\r\nX-PulseLune-Source: {source_id}\r\nX-PulseLune-Caps: {caps}\r\n{udp_ctrl_hdr}Cache-Control: no-store\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(hdr.as_bytes()).is_err() {
+        if is_primary { UDP_ACTIVE.store(false, Ordering::Relaxed); }
         return;
     }
+
+    let mut frame_seq: u32 = 1;
+    let mut shard_pool: Vec<Vec<u8>> = Vec::new();
+    let mut ctrl_buf = [0u8; 64];
+    let mut last_tcp_ka = Instant::now();
+    let fec_k: u8 = {
+        let link = state.companion.lock().unwrap().detected_link_type.clone();
+        if link == "wifi" { 4 } else { 8 }
+    };
+    let send_udp_payload = |sock: &UdpSocket,
+                            dest: SocketAddr,
+                            seq: &mut u32,
+                            shards: &mut Vec<Vec<u8>>,
+                            cam_flags: u8,
+                            w: u16,
+                            h: u16,
+                            fps: u16,
+                            payload: &[u8]|
+     -> bool {
+        let fid = *seq;
+        *seq = seq.wrapping_add(1);
+        let vflags = cam_flags_to_vshard(cam_flags, is_annexb_keyframe(cam_flags, payload));
+        let n = encode_video_fec_shards(fid, vflags, w, h, fps, fec_k, payload, shards);
+        for pkt in &shards[..n] {
+            if sock.send_to(pkt, dest).is_err() {
+                return false;
+            }
+        }
+        UDP_SHARDS_SENT.fetch_add(n as u64, Ordering::Relaxed);
+        true
+    };
 
     let mut capture: Option<Capture> = None;
     let mut display_id = String::new();
@@ -1134,6 +1233,9 @@ pub fn serve_slot_ex(
             sample_frames = 0;
             sample_bytes = 0;
             if heartbeat.elapsed() >= Duration::from_secs(1) {
+                if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                    let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, CAM_FLAG_PRIVACY_MUTED, 0, 0, 0, &[]);
+                }
                 if stream.write_all(&blank()).is_err() {
                     break;
                 }
@@ -1174,6 +1276,32 @@ pub fn serve_slot_ex(
             }
         }
         let tick = Instant::now();
+        // Drain OBS PLKR feedback (PLI keyframe request / BYE) non-blocking.
+        if let (Some(sock), Some(expected_ip)) = (udp_sock.as_ref(), peer) {
+            let mut close_requested = false;
+            while let Ok((n, src)) = sock.recv_from(&mut ctrl_buf) {
+                if src.ip() != expected_ip || n < VIDEO_CTRL_SIZE {
+                    continue;
+                }
+                if let Some(ctrl) = VideoCtrlPacket::decode(&ctrl_buf[..n]) {
+                    match ctrl.kind {
+                        VKIND_PLI => {
+                            if let Some(enc) = hw_enc.as_mut() {
+                                enc.request_keyframe();
+                            }
+                            PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
+                        }
+                        VKIND_BYE => {
+                            close_requested = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if close_requested {
+                break;
+            }
+        }
         let c = capture.as_mut().unwrap();
         let requested = cfg.quality;
         let actual = pacing.quality(&cfg);
@@ -1232,7 +1360,16 @@ pub fn serve_slot_ex(
                         sync_offset_ms: 0,
                         payload_len: sent_len as u32,
                     };
-                    if stream.write_all(&header.encode()).and_then(|_| stream.write_all(&nal_buf)).is_err() {
+                    if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                        if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, width, height, header.fps, &nal_buf) {
+                            break;
+                        }
+                        if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
+                            let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                            if stream.write_all(&ka.encode()).is_err() { break; }
+                            last_tcp_ka = Instant::now();
+                        }
+                    } else if stream.write_all(&header.encode()).and_then(|_| stream.write_all(&nal_buf)).is_err() {
                         break;
                     }
                     ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 3 } else { 2 }, Ordering::Relaxed);
@@ -1337,7 +1474,16 @@ pub fn serve_slot_ex(
                     sync_offset_ms: 0,
                     payload_len: sent_len as u32,
                 };
-                if stream
+                if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                    if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, width, height, header.fps, payload) {
+                        break;
+                    }
+                    if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
+                        let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                        if stream.write_all(&ka.encode()).is_err() { break; }
+                        last_tcp_ka = Instant::now();
+                    }
+                } else if stream
                     .write_all(&header.encode())
                     .and_then(|_| stream.write_all(payload))
                     .is_err()

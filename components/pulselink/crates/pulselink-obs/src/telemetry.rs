@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{
-    AtomicBool, AtomicI64, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+    AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -163,6 +163,7 @@ pub struct AudioSourceMetrics {
     pub packets_recovered: AtomicU64,
     pub packets_lost: AtomicU64,
     pub rtt_us: AtomicU32,
+    pub asrc_ppm: AtomicI32,
     pub last_pong_ms: AtomicU64,
     pub last_rx_ms: AtomicU64,
     pub test_tone_req: AtomicBool,
@@ -182,6 +183,7 @@ impl AudioSourceMetrics {
             packets_recovered: AtomicU64::new(0),
             packets_lost: AtomicU64::new(0),
             rtt_us: AtomicU32::new(0),
+            asrc_ppm: AtomicI32::new(0),
             last_pong_ms: AtomicU64::new(0),
             last_rx_ms: AtomicU64::new(0),
             test_tone_req: AtomicBool::new(false),
@@ -219,6 +221,8 @@ pub struct CamSourceMetrics {
     pub height: AtomicU32,
     pub fps_x10: AtomicU32,
     pub frames_total: AtomicU64,
+    pub udp_fec_recovered: AtomicU64,
+    pub pli_sent: AtomicU64,
 }
 
 impl CamSourceMetrics {
@@ -231,6 +235,8 @@ impl CamSourceMetrics {
             height: AtomicU32::new(0),
             fps_x10: AtomicU32::new(0),
             frames_total: AtomicU64::new(0),
+            udp_fec_recovered: AtomicU64::new(0),
+            pli_sent: AtomicU64::new(0),
         })
     }
 }

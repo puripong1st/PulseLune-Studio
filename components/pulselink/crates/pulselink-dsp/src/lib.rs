@@ -713,6 +713,161 @@ pub fn synthesize_cue_48k(kind: CueKind, volume_pct: f32) -> Vec<f32> {
     out
 }
 
+/// Phase 2.2C: Ultra-lightweight PI-controlled Asynchronous Sample Rate Converter (ASRC)
+/// for eliminating quartz clock drift between Gaming PC and Streaming PC across 8+ hr streams.
+///
+/// - Deadband around target jitter fill keeps steady matched clocks at exact `1.000000x` (zero resampling).
+/// - Clamped to `+/- 2000 ppm` (`+/- 0.2%`, ~0.03 semitone — completely inaudible).
+/// - Zero per-frame heap allocations; reuses caller's `out` buffer.
+pub struct ClockDriftAsrc {
+    prev_sample: [i16; 2],
+    has_prev: bool,
+    phase: f64,
+    err_smooth: f64,
+    integrator: f64,
+    ratio: f64,
+    drift_corrections: u64,
+    resampled_frames: u64,
+}
+
+impl Default for ClockDriftAsrc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClockDriftAsrc {
+    pub fn new() -> Self {
+        Self {
+            prev_sample: [0; 2],
+            has_prev: false,
+            phase: 0.0,
+            err_smooth: 0.0,
+            integrator: 0.0,
+            ratio: 1.0,
+            drift_corrections: 0,
+            resampled_frames: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.prev_sample = [0; 2];
+        self.has_prev = false;
+        self.phase = 0.0;
+        self.err_smooth = 0.0;
+        self.integrator = 0.0;
+        self.ratio = 1.0;
+    }
+
+    /// Current applied rate adjustment in parts-per-million (`+ppm` = consuming input slightly faster).
+    #[inline]
+    pub fn ratio_ppm(&self) -> i32 {
+        ((self.ratio - 1.0) * 1_000_000.0).round() as i32
+    }
+
+    #[inline]
+    pub fn stats(&self) -> (i32, u64, u64) {
+        (self.ratio_ppm(), self.drift_corrections, self.resampled_frames)
+    }
+
+    /// Process one interleaved `i16` PCM chunk (`mono` or `stereo`) into `out`,
+    /// returning the adjusted frame count written to `out`.
+    pub fn process_i16(
+        &mut self,
+        input: &[u8],
+        channels: u8,
+        buffered_frames: u32,
+        target_frames: u32,
+        out: &mut Vec<u8>,
+    ) -> usize {
+        let ch = if channels == 1 { 1usize } else { 2usize };
+        let bpf = ch * 2;
+        let in_frames = input.len() / bpf;
+        if in_frames == 0 {
+            out.clear();
+            return 0;
+        }
+
+        // Smooth jitter fill error (positive = buffer growing / Gaming PC clock faster -> speed up consumption).
+        let raw_err = (buffered_frames as f64) - (target_frames as f64);
+        self.err_smooth = self.err_smooth * 0.985 + raw_err * 0.015;
+
+        // Deadband +/- 0.45 frame keeps matched clocks untouched at exact 1.000000x.
+        if self.err_smooth.abs() <= 0.45 && self.integrator.abs() < 1e-6 {
+            self.ratio = 1.0;
+            self.phase = 0.0;
+            let last_off = (in_frames - 1) * bpf;
+            for c in 0..ch {
+                self.prev_sample[c] =
+                    i16::from_le_bytes([input[last_off + c * 2], input[last_off + c * 2 + 1]]);
+            }
+            self.has_prev = true;
+            out.clear();
+            out.extend_from_slice(&input[..in_frames * bpf]);
+            return in_frames;
+        }
+
+        // PI controller (gentle, click-free): step clamped to +/- 2000 ppm.
+        const KP: f64 = 0.000_25;
+        const KI: f64 = 0.000_002;
+        const MAX_DRIFT: f64 = 0.002;
+        self.integrator = (self.integrator + self.err_smooth * KI).clamp(-MAX_DRIFT, MAX_DRIFT);
+        let step = (1.0 + self.err_smooth * KP + self.integrator).clamp(1.0 - MAX_DRIFT, 1.0 + MAX_DRIFT);
+        self.ratio = step;
+        if (step - 1.0).abs() > 1e-6 {
+            self.drift_corrections += 1;
+        }
+
+        let read_s = |idx: isize, c: usize| -> f32 {
+            if idx < 0 {
+                if self.has_prev {
+                    self.prev_sample[c] as f32
+                } else {
+                    i16::from_le_bytes([input[c * 2], input[c * 2 + 1]]) as f32
+                }
+            } else {
+                let ui = (idx as usize).min(in_frames - 1);
+                let off = ui * bpf + c * 2;
+                i16::from_le_bytes([input[off], input[off + 1]]) as f32
+            }
+        };
+
+        out.clear();
+        let est_out = ((in_frames as f64) / step).ceil() as usize + 2;
+        if out.capacity() < est_out * bpf {
+            out.reserve(est_out * bpf - out.capacity());
+        }
+
+        let mut out_frames = 0usize;
+        let max_pos = in_frames as f64;
+        while self.phase < max_pos {
+            let i0 = self.phase.floor() as isize;
+            let frac = (self.phase - i0 as f64) as f32;
+            for c in 0..ch {
+                let s0 = read_s(i0 - 1, c);
+                let s1 = read_s(i0, c);
+                let sample = (s0 + (s1 - s0) * frac).round().clamp(-32768.0, 32767.0) as i16;
+                out.extend_from_slice(&sample.to_le_bytes());
+            }
+            out_frames += 1;
+            self.phase += step;
+        }
+        self.phase -= max_pos;
+        if self.phase < 0.0 {
+            self.phase = 0.0;
+        }
+
+        let last_off = (in_frames - 1) * bpf;
+        for c in 0..ch {
+            self.prev_sample[c] =
+                i16::from_le_bytes([input[last_off + c * 2], input[last_off + c * 2 + 1]]);
+        }
+        self.has_prev = true;
+        self.resampled_frames += out_frames as u64;
+        out_frames
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,5 +999,68 @@ mod tests {
             assert!(cue.iter().all(|s| s.is_finite() && s.abs() <= 0.25));
             assert!(cue[0].abs() < 0.01 && cue[cue.len() - 1].abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn clock_drift_asrc_locks_across_extended_drift() {
+        for ppm in [150.0f64, -150.0f64] {
+            let mut asrc = ClockDriftAsrc::new();
+            let target_frames_u32 = 2u32; // 2 frames = 20 ms target buffer
+            let mut buf_frames = 2.0f64;
+            let frame_len = 480usize; // 10 ms @ 48 kHz stereo
+            let mut input = vec![0u8; frame_len * 4];
+            let mut phase = 0.0f64;
+            let mut out = Vec::with_capacity(frame_len * 4 + 32);
+            let mut max_err_ms = 0.0f64;
+
+            // 15,000 chunks (150 s real time at +/-150 ppm = 22.5 ms raw drift without ASRC!)
+            for step in 0..15_000 {
+                for i in 0..frame_len {
+                    let s = ((phase * 2.0 * std::f64::consts::PI).sin() * 12000.0) as i16;
+                    let b = s.to_le_bytes();
+                    let off = i * 4;
+                    input[off] = b[0];
+                    input[off + 1] = b[1];
+                    input[off + 2] = b[0];
+                    input[off + 3] = b[1];
+                    phase += 440.0 / 48_000.0;
+                    if phase >= 1.0 {
+                        phase -= 1.0;
+                    }
+                }
+                buf_frames += ppm / 1_000_000.0;
+                let observed = buf_frames.round().max(0.0) as u32;
+                let out_n = asrc.process_i16(&input, 2, observed, target_frames_u32, &mut out);
+                assert!(out_n > 0);
+                // Larger output means we consumed slower; adjust simulated fill accordingly.
+                buf_frames += (out_n as f64 - frame_len as f64) / frame_len as f64;
+                if step > 4000 {
+                    let err_ms = (buf_frames - target_frames_u32 as f64).abs() * 10.0;
+                    if err_ms > max_err_ms {
+                        max_err_ms = err_ms;
+                    }
+                }
+            }
+            let (final_ppm, corrections, _) = asrc.stats();
+            assert!(corrections > 1000, "Expected active drift corrections for ppm={ppm}");
+            assert!(
+                max_err_ms < 8.0,
+                "Drift exceeded bound for ppm={ppm}: max_err_ms={max_err_ms:.3}, final_ppm={final_ppm}"
+            );
+            if ppm > 0.0 {
+                assert!(final_ppm >= 0, "Expected >=0 ppm correction, got {final_ppm}");
+            } else {
+                assert!(final_ppm <= 0, "Expected <=0 ppm correction, got {final_ppm}");
+            }
+        }
+
+        // Steady clock inside deadband stays exact 1.000000x passthrough.
+        let mut clean = ClockDriftAsrc::new();
+        let src = vec![0x11u8; 480 * 4];
+        let mut dst = Vec::new();
+        let n = clean.process_i16(&src, 2, 2, 2, &mut dst);
+        assert_eq!(n, 480);
+        assert_eq!(clean.ratio_ppm(), 0);
+        assert_eq!(dst, src);
     }
 }

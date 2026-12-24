@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const SETTINGS_SCHEMA: u32 = 3;
+pub const SETTINGS_SCHEMA: u32 = 4;
 pub const GITHUB_REPO: &str = "puripong1st/PulseLune-Studio";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +259,10 @@ fn default_video_codec() -> String {
     "auto".to_string()
 }
 
+fn default_video_transport() -> String {
+    "auto".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenConfig {
     pub display: String,
@@ -269,6 +273,8 @@ pub struct ScreenConfig {
     pub adaptive: bool,
     #[serde(default = "default_video_codec")]
     pub codec: String, // "auto" | "h264" | "hevc" | "jpeg"
+    #[serde(default = "default_video_transport")]
+    pub video_transport: String, // "auto" | "udp_fec" | "tcp"
     #[serde(default)]
     pub bitrate_kbps: u32, // 0 = auto, or 2000..=100000
     #[serde(default)]
@@ -306,6 +312,7 @@ impl Default for ScreenConfig {
             quality: 85,
             adaptive: true,
             codec: default_video_codec(),
+            video_transport: default_video_transport(),
             bitrate_kbps: 0,
             source_kind: CaptureSourceKind::Display,
             source_id: default_primary_source_id(),
@@ -329,6 +336,7 @@ impl ScreenConfig {
             && matches!(self.max_width, 1280 | 1920 | 2560 | 3840)
             && (50..=95).contains(&self.quality)
             && matches!(self.codec.as_str(), "auto" | "h264" | "hevc" | "jpeg")
+            && matches!(self.video_transport.as_str(), "auto" | "udp_fec" | "tcp")
             && (self.bitrate_kbps == 0 || (2_000..=100_000).contains(&self.bitrate_kbps))
             && self.display.len() <= 128
             && self.target_exe.len() <= 260
@@ -598,7 +606,24 @@ impl StudioConfig {
                     cfg.default_profile_id = cfg.active_profile.clone();
                 }
                 if !cfg.screen.valid() { cfg.screen = ScreenConfig::default(); }
-                if cfg.settings_schema <= SETTINGS_SCHEMA { cfg.settings_schema = SETTINGS_SCHEMA; }
+                // Schema 4: migrate legacy PulseLink-colliding ports (48200-48204) to dedicated PulseLune range (48300-48304).
+                if cfg.settings_schema < 4 {
+                    if let Some(parent) = path.parent() {
+                        let bak = parent.join("settings.pre-v2.3.1.json");
+                        if !bak.exists() {
+                            let _ = std::fs::write(&bak, &text);
+                        }
+                    }
+                    if cfg.game_port == 48200 { cfg.game_port = DEFAULT_GAME_PORT; }
+                    if cfg.chat_port == 48201 { cfg.chat_port = DEFAULT_CHAT_PORT; }
+                    if cfg.mic_port == 48202 { cfg.mic_port = DEFAULT_MIC_PORT; }
+                    if cfg.return_port == 48203 { cfg.return_port = DEFAULT_RETURN_PORT; }
+                    if cfg.music_port == 48204 { cfg.music_port = DEFAULT_MUSIC_PORT; }
+                    cfg.settings_schema = SETTINGS_SCHEMA;
+                    let _ = cfg.save();
+                } else if cfg.settings_schema < SETTINGS_SCHEMA {
+                    cfg.settings_schema = SETTINGS_SCHEMA;
+                }
                 return cfg;
             }
         }

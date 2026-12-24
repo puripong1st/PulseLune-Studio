@@ -1,4 +1,4 @@
-#define AppVersion "2.2.0"
+#define AppVersion "2.3.1"
 #define Stage "..\dist\stage"
 
 [Setup]
@@ -118,7 +118,7 @@ Root: HKLM64; Subkey: "Software\PulseLune Studio"; ValueType: dword; ValueName: 
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio TCP"" dir=in action=allow protocol=TCP localport=48280,48286 profile=private"; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio UDP"""; Flags: runhidden waituntilterminated; Tasks: firewall
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio UDP"" dir=in action=allow protocol=UDP localport=48200-48209 profile=private"; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio UDP"" dir=in action=allow protocol=UDP localport=48300-48309 profile=private"; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{app}\PulseLune-Sender.exe"; Description: "{cm:LaunchSender}"; Components: gaming; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

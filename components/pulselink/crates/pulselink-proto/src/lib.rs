@@ -77,15 +77,107 @@ pub const FLAG_DTX_SILENCE: u8 = 2;
 /// Optional flags in byte 5 of `PLKH` hello packets (backward-compatible with v2.0.x where byte 5 == 0).
 pub const HELLO_FLAG_WIFI: u8 = 1 << 0;
 
-pub const DEFAULT_GAME_PORT: u16 = 48200;
-pub const DEFAULT_CHAT_PORT: u16 = 48201;
-pub const DEFAULT_MIC_PORT: u16 = 48202;
-pub const DEFAULT_RETURN_PORT: u16 = 48203;
-pub const DEFAULT_MUSIC_PORT: u16 = 48204;
-pub const DEFAULT_DISCOVERY_PORT: u16 = 48209;
+// Dedicated PulseLune port range (48300-48309) — never collides with PulseLink (48200-48209)!
+pub const DEFAULT_GAME_PORT: u16 = 48300;
+pub const DEFAULT_CHAT_PORT: u16 = 48301;
+pub const DEFAULT_MIC_PORT: u16 = 48302;
+pub const DEFAULT_RETURN_PORT: u16 = 48303;
+pub const DEFAULT_MUSIC_PORT: u16 = 48304;
+pub const DEFAULT_DISCOVERY_PORT: u16 = 48309;
 pub const DEFAULT_WEB_PORT: u16 = 48280;
 pub const DEFAULT_OBS_BRIDGE_PORT: u16 = 48286;
 pub const PANIC_BRB_SCENE_NAME: &str = "PulseLune BRB";
+
+/// Build all LAN + loopback UDP discovery destinations so virtual adapters / multi-NIC
+/// Windows machines and single-PC tests always see beacons reliably.
+pub fn discovery_broadcast_targets(lan_ip: &str, port: u16) -> Vec<std::net::SocketAddr> {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    let mut out = vec![
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+    ];
+    if let Ok(ip) = lan_ip.trim().parse::<Ipv4Addr>() {
+        let o = ip.octets();
+        if !ip.is_loopback() && !ip.is_unspecified() {
+            let directed = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(o[0], o[1], o[2], 255)), port);
+            if !out.contains(&directed) {
+                out.push(directed);
+            }
+        }
+    }
+    out
+}
+
+/// Bind a UDP discovery socket with `SO_REUSEADDR` and `SO_BROADCAST` on Windows so multiple
+/// local processes (OBS + Sender + tests) all receive broadcast beacons on the same port.
+#[cfg(windows)]
+pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
+    use std::os::windows::io::FromRawSocket;
+    // Trigger std's one-time WSAStartup safely before calling raw ws2_32 APIs.
+    let _init = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    #[repr(C)]
+    struct SockAddrIn {
+        sin_family: u16,
+        sin_port: u16,
+        sin_addr: u32,
+        sin_zero: [u8; 8],
+    }
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn socket(af: i32, typ: i32, protocol: i32) -> usize;
+        fn setsockopt(s: usize, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
+        fn bind(s: usize, addr: *const SockAddrIn, namelen: i32) -> i32;
+        fn closesocket(s: usize) -> i32;
+    }
+    const AF_INET: i32 = 2;
+    const SOCK_DGRAM: i32 = 2;
+    const IPPROTO_UDP: i32 = 17;
+    const SOL_SOCKET: i32 = 0xFFFF;
+    const SO_REUSEADDR: i32 = 0x0004;
+    const SO_BROADCAST: i32 = 0x0020;
+    const INVALID_SOCKET: usize = !0usize;
+
+    unsafe {
+        let raw = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if raw != INVALID_SOCKET {
+            let one: i32 = 1;
+            let _ = setsockopt(
+                raw,
+                SOL_SOCKET,
+                SO_REUSEADDR,
+                (&one as *const i32).cast(),
+                std::mem::size_of::<i32>() as i32,
+            );
+            let _ = setsockopt(
+                raw,
+                SOL_SOCKET,
+                SO_BROADCAST,
+                (&one as *const i32).cast(),
+                std::mem::size_of::<i32>() as i32,
+            );
+            let addr = SockAddrIn {
+                sin_family: AF_INET as u16,
+                sin_port: port.to_be(),
+                sin_addr: 0,
+                sin_zero: [0; 8],
+            };
+            if bind(raw, &addr, std::mem::size_of::<SockAddrIn>() as i32) == 0 {
+                return Some(std::net::UdpSocket::from_raw_socket(raw as u64));
+            }
+            let _ = closesocket(raw);
+        }
+    }
+    std::net::UdpSocket::bind(("0.0.0.0", port))
+        .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))
+        .ok()
+}
+
+#[cfg(not(windows))]
+pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
+    std::net::UdpSocket::bind(("0.0.0.0", port))
+        .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))
+        .ok()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {
@@ -547,6 +639,534 @@ impl JitterFecReceiver {
             None
         }
     }
+
+    /// Current jitter-buffer fill depth (in frames) relative to playhead, for ASRC clock-drift tracking.
+    #[inline]
+    pub fn buffered_frames(&self, latest_rx_seq: u32) -> u32 {
+        match self.next_play_seq {
+            Some(play) => {
+                let ahead = latest_rx_seq.wrapping_sub(play) as i32;
+                ahead.max(0) as u32
+            }
+            None => 0,
+        }
+    }
+
+    #[inline]
+    pub fn target_frames(&self) -> u32 {
+        self.target_delay_frames
+    }
+}
+
+// ============================================================================
+// Phase 2.2B: UDP Video Shards + XOR-FEC + PLI Keyframe Recovery
+// ============================================================================
+
+pub const MAGIC_VIDEO_SHARD: [u8; 4] = *b"PLKV";
+pub const MAGIC_VIDEO_CTRL: [u8; 4] = *b"PLKR";
+pub const VIDEO_SHARD_HEADER_SIZE: usize = 24;
+pub const VIDEO_CTRL_SIZE: usize = 16;
+pub const VIDEO_SHARD_MAX_PAYLOAD: usize = 1200;
+
+pub const VSHARD_FLAG_PARITY: u8 = 1 << 0;
+pub const VSHARD_FLAG_KEYFRAME: u8 = 1 << 1;
+pub const VSHARD_FLAG_H264: u8 = 1 << 2;
+pub const VSHARD_FLAG_HEVC: u8 = 1 << 3;
+pub const VSHARD_FLAG_PRIVACY_MUTED: u8 = 1 << 4;
+pub const VSHARD_FLAG_MIRROR: u8 = 1 << 5;
+
+pub const VKIND_HELLO: u8 = 1;
+pub const VKIND_PLI: u8 = 2;
+pub const VKIND_BYE: u8 = 3;
+
+/// Convert `CAM_FLAG_*` bits to matching `VSHARD_FLAG_*` bits.
+#[inline]
+pub fn cam_flags_to_vshard(cam_flags: u8, is_keyframe: bool) -> u8 {
+    let mut f = 0u8;
+    if (cam_flags & CAM_FLAG_PRIVACY_MUTED) != 0 {
+        f |= VSHARD_FLAG_PRIVACY_MUTED;
+    }
+    if (cam_flags & CAM_FLAG_MIRROR) != 0 {
+        f |= VSHARD_FLAG_MIRROR;
+    }
+    if (cam_flags & CAM_FLAG_H264) != 0 {
+        f |= VSHARD_FLAG_H264;
+    }
+    if (cam_flags & CAM_FLAG_HEVC) != 0 {
+        f |= VSHARD_FLAG_HEVC;
+    }
+    if is_keyframe {
+        f |= VSHARD_FLAG_KEYFRAME;
+    }
+    f
+}
+
+/// Convert `VSHARD_FLAG_*` bits back to `CAM_FLAG_*` bits for decoder reuse.
+#[inline]
+pub fn vshard_flags_to_cam(vflags: u8) -> u8 {
+    let mut f = 0u8;
+    if (vflags & VSHARD_FLAG_PRIVACY_MUTED) != 0 {
+        f |= CAM_FLAG_PRIVACY_MUTED;
+    }
+    if (vflags & VSHARD_FLAG_MIRROR) != 0 {
+        f |= CAM_FLAG_MIRROR;
+    }
+    if (vflags & VSHARD_FLAG_H264) != 0 {
+        f |= CAM_FLAG_H264;
+    }
+    if (vflags & VSHARD_FLAG_HEVC) != 0 {
+        f |= CAM_FLAG_HEVC;
+    }
+    f
+}
+
+/// 24-byte MTU-safe UDP video shard header (`PLKV`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoShardHeader {
+    pub flags: u8,
+    pub fec_group_k: u8,
+    pub shard_idx: u16,
+    pub data_shards: u16,
+    pub payload_len: u16,
+    pub frame_id: u32,
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    pub last_shard_len: u16,
+}
+
+impl VideoShardHeader {
+    #[inline]
+    pub fn encode(&self) -> [u8; VIDEO_SHARD_HEADER_SIZE] {
+        let mut b = [0u8; VIDEO_SHARD_HEADER_SIZE];
+        b[0..4].copy_from_slice(&MAGIC_VIDEO_SHARD);
+        b[4] = self.flags;
+        b[5] = self.fec_group_k;
+        b[6..8].copy_from_slice(&self.shard_idx.to_le_bytes());
+        b[8..10].copy_from_slice(&self.data_shards.to_le_bytes());
+        b[10..12].copy_from_slice(&self.payload_len.to_le_bytes());
+        b[12..16].copy_from_slice(&self.frame_id.to_le_bytes());
+        b[16..18].copy_from_slice(&self.width.to_le_bytes());
+        b[18..20].copy_from_slice(&self.height.to_le_bytes());
+        b[20..22].copy_from_slice(&self.fps.to_le_bytes());
+        b[22..24].copy_from_slice(&self.last_shard_len.to_le_bytes());
+        b
+    }
+
+    #[inline]
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < VIDEO_SHARD_HEADER_SIZE || buf[0..4] != MAGIC_VIDEO_SHARD {
+            return None;
+        }
+        let fec_group_k = buf[5].clamp(1, 32);
+        let payload_len = u16::from_le_bytes([buf[10], buf[11]]);
+        if payload_len as usize > VIDEO_SHARD_MAX_PAYLOAD {
+            return None;
+        }
+        Some(Self {
+            flags: buf[4],
+            fec_group_k,
+            shard_idx: u16::from_le_bytes([buf[6], buf[7]]),
+            data_shards: u16::from_le_bytes([buf[8], buf[9]]),
+            payload_len,
+            frame_id: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+            width: u16::from_le_bytes([buf[16], buf[17]]),
+            height: u16::from_le_bytes([buf[18], buf[19]]),
+            fps: u16::from_le_bytes([buf[20], buf[21]]),
+            last_shard_len: u16::from_le_bytes([buf[22], buf[23]]),
+        })
+    }
+
+    #[inline]
+    pub fn is_parity(&self) -> bool {
+        (self.flags & VSHARD_FLAG_PARITY) != 0
+    }
+}
+
+/// 16-byte OBS -> Sender UDP video feedback packet (`PLKR`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoCtrlPacket {
+    pub kind: u8,
+    pub flags: u16,
+    pub last_frame_id: u32,
+    pub ts_us: u32,
+}
+
+impl VideoCtrlPacket {
+    #[inline]
+    pub fn encode(&self) -> [u8; VIDEO_CTRL_SIZE] {
+        let mut b = [0u8; VIDEO_CTRL_SIZE];
+        b[0..4].copy_from_slice(&MAGIC_VIDEO_CTRL);
+        b[4] = self.kind;
+        b[5] = 0;
+        b[6..8].copy_from_slice(&self.flags.to_le_bytes());
+        b[8..12].copy_from_slice(&self.last_frame_id.to_le_bytes());
+        b[12..16].copy_from_slice(&self.ts_us.to_le_bytes());
+        b
+    }
+
+    #[inline]
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < VIDEO_CTRL_SIZE || buf[0..4] != MAGIC_VIDEO_CTRL {
+            return None;
+        }
+        Some(Self {
+            kind: buf[4],
+            flags: u16::from_le_bytes([buf[6], buf[7]]),
+            last_frame_id: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+            ts_us: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+        })
+    }
+}
+
+/// Split an encoded video frame into MTU-safe `PLKV` data shards plus 1 XOR parity shard per `fec_group_k` shards.
+/// Reuses `out_shards` to eliminate per-frame heap allocations on the Gaming PC hot path.
+/// Returns number of shards populated in `out_shards`.
+pub fn encode_video_fec_shards(
+    frame_id: u32,
+    vshard_flags: u8,
+    width: u16,
+    height: u16,
+    fps: u16,
+    fec_group_k: u8,
+    payload: &[u8],
+    out_shards: &mut Vec<Vec<u8>>,
+) -> usize {
+    let k = fec_group_k.clamp(2, 32) as usize;
+    let base_flags = vshard_flags & !VSHARD_FLAG_PARITY;
+
+    // Privacy-muted / heartbeat frame: single 0-byte packet, no parity needed.
+    if payload.is_empty() {
+        if out_shards.is_empty() {
+            out_shards.push(Vec::with_capacity(VIDEO_SHARD_HEADER_SIZE));
+        }
+        let s = &mut out_shards[0];
+        s.clear();
+        let hdr = VideoShardHeader {
+            flags: base_flags,
+            fec_group_k: k as u8,
+            shard_idx: 0,
+            data_shards: 0,
+            payload_len: 0,
+            frame_id,
+            width,
+            height,
+            fps,
+            last_shard_len: 0,
+        };
+        s.extend_from_slice(&hdr.encode());
+        return 1;
+    }
+
+    let data_shards = payload.len().div_ceil(VIDEO_SHARD_MAX_PAYLOAD);
+    if data_shards > u16::MAX as usize {
+        return 0;
+    }
+    let last_len = payload.len() - (data_shards - 1) * VIDEO_SHARD_MAX_PAYLOAD;
+    let mut emitted = 0usize;
+    let mut parity_buf = [0u8; VIDEO_SHARD_MAX_PAYLOAD];
+    let mut parity_len = 0usize;
+    let mut group_idx = 0u16;
+
+    let mut push_pkt = |idx: usize, pkt_hdr: VideoShardHeader, body: &[u8]| {
+        if out_shards.len() <= idx {
+            out_shards.push(Vec::with_capacity(VIDEO_SHARD_HEADER_SIZE + VIDEO_SHARD_MAX_PAYLOAD));
+        }
+        let s = &mut out_shards[idx];
+        s.clear();
+        s.extend_from_slice(&pkt_hdr.encode());
+        s.extend_from_slice(body);
+    };
+
+    for si in 0..data_shards {
+        let start = si * VIDEO_SHARD_MAX_PAYLOAD;
+        let end = (start + VIDEO_SHARD_MAX_PAYLOAD).min(payload.len());
+        let chunk = &payload[start..end];
+        let hdr = VideoShardHeader {
+            flags: base_flags,
+            fec_group_k: k as u8,
+            shard_idx: si as u16,
+            data_shards: data_shards as u16,
+            payload_len: chunk.len() as u16,
+            frame_id,
+            width,
+            height,
+            fps,
+            last_shard_len: last_len as u16,
+        };
+        push_pkt(emitted, hdr, chunk);
+        emitted += 1;
+
+        if si % k == 0 {
+            parity_buf = [0u8; VIDEO_SHARD_MAX_PAYLOAD];
+            parity_len = 0;
+        }
+        for (j, &byte) in chunk.iter().enumerate() {
+            parity_buf[j] ^= byte;
+        }
+        if chunk.len() > parity_len {
+            parity_len = chunk.len();
+        }
+
+        let end_of_group = ((si + 1) % k == 0) || (si + 1 == data_shards);
+        if end_of_group {
+            let phdr = VideoShardHeader {
+                flags: base_flags | VSHARD_FLAG_PARITY,
+                fec_group_k: k as u8,
+                shard_idx: group_idx,
+                data_shards: data_shards as u16,
+                payload_len: parity_len as u16,
+                frame_id,
+                width,
+                height,
+                fps,
+                last_shard_len: last_len as u16,
+            };
+            push_pkt(emitted, phdr, &parity_buf[..parity_len]);
+            emitted += 1;
+            group_idx = group_idx.wrapping_add(1);
+        }
+    }
+    emitted
+}
+
+/// Bounded zero-HoL-blocking UDP video frame assembler with XOR-FEC recovery.
+/// Keeps at most 4 in-flight frames; if a newer frame completes or arrives far ahead,
+/// stale incomplete frames are dropped immediately and `needs_pli` is flagged so OBS
+/// requests an instant IDR keyframe from the Gaming PC.
+pub struct UdpVideoFecAssembler {
+    frames: Vec<InFlightFrame>,
+    last_completed_id: Option<u32>,
+    pub frames_completed: u64,
+    pub shards_recovered: u64,
+    pub frames_dropped: u64,
+    pub needs_pli: bool,
+}
+
+struct InFlightFrame {
+    frame_id: u32,
+    flags: u8,
+    width: u16,
+    height: u16,
+    fps: u16,
+    k: usize,
+    data_shards: usize,
+    last_shard_len: usize,
+    data: Vec<Option<Vec<u8>>>,
+    parity: Vec<Option<Vec<u8>>>,
+    present_data: usize,
+}
+
+impl InFlightFrame {
+    fn new(hdr: &VideoShardHeader) -> Self {
+        let k = hdr.fec_group_k.clamp(2, 32) as usize;
+        let ds = hdr.data_shards as usize;
+        let groups = ds.div_ceil(k);
+        Self {
+            frame_id: hdr.frame_id,
+            flags: hdr.flags & !VSHARD_FLAG_PARITY,
+            width: hdr.width,
+            height: hdr.height,
+            fps: hdr.fps,
+            k,
+            data_shards: ds,
+            last_shard_len: hdr.last_shard_len as usize,
+            data: vec![None; ds],
+            parity: vec![None; groups],
+            present_data: 0,
+        }
+    }
+
+    fn expected_len(&self, shard_idx: usize) -> usize {
+        if shard_idx + 1 == self.data_shards {
+            self.last_shard_len.min(VIDEO_SHARD_MAX_PAYLOAD)
+        } else {
+            VIDEO_SHARD_MAX_PAYLOAD
+        }
+    }
+
+    fn try_recover_group(&mut self, group: usize, shards_recovered: &mut u64) {
+        let Some(Some(pbuf)) = self.parity.get(group) else {
+            return;
+        };
+        let start = group * self.k;
+        let end = (start + self.k).min(self.data_shards);
+        let mut missing: Option<usize> = None;
+        for si in start..end {
+            if self.data[si].is_none() {
+                if missing.is_some() {
+                    return; // 2+ missing in same group -> unrecoverable by single XOR parity
+                }
+                missing = Some(si);
+            }
+        }
+        let Some(miss_idx) = missing else { return };
+        let mut recovered = vec![0u8; pbuf.len()];
+        recovered.copy_from_slice(pbuf);
+        for si in start..end {
+            if si == miss_idx {
+                continue;
+            }
+            if let Some(ref existing) = self.data[si] {
+                for (j, &byte) in existing.iter().enumerate() {
+                    if j < recovered.len() {
+                        recovered[j] ^= byte;
+                    }
+                }
+            }
+        }
+        let exact = self.expected_len(miss_idx);
+        recovered.truncate(exact);
+        self.data[miss_idx] = Some(recovered);
+        self.present_data += 1;
+        *shards_recovered += 1;
+    }
+
+    fn assemble_into(&self, out: &mut Vec<u8>) {
+        out.clear();
+        let cap = (self.data_shards.saturating_sub(1)) * VIDEO_SHARD_MAX_PAYLOAD + self.last_shard_len;
+        out.reserve(cap.saturating_sub(out.capacity()));
+        for si in 0..self.data_shards {
+            if let Some(ref chunk) = self.data[si] {
+                out.extend_from_slice(chunk);
+            }
+        }
+    }
+}
+
+/// Completed video frame returned by `UdpVideoFecAssembler::push_shard`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletedVideoFrame {
+    pub frame_id: u32,
+    pub cam_flags: u8,
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+}
+
+impl Default for UdpVideoFecAssembler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UdpVideoFecAssembler {
+    pub fn new() -> Self {
+        Self {
+            frames: Vec::with_capacity(4),
+            last_completed_id: None,
+            frames_completed: 0,
+            shards_recovered: 0,
+            frames_dropped: 0,
+            needs_pli: false,
+        }
+    }
+
+    pub fn take_pli(&mut self) -> bool {
+        std::mem::replace(&mut self.needs_pli, false)
+    }
+
+    pub fn push_shard(
+        &mut self,
+        pkt: &[u8],
+        out_payload: &mut Vec<u8>,
+    ) -> Option<CompletedVideoFrame> {
+        let hdr = VideoShardHeader::decode(pkt)?;
+        let body = pkt.get(VIDEO_SHARD_HEADER_SIZE..VIDEO_SHARD_HEADER_SIZE + hdr.payload_len as usize)?;
+
+        if let Some(last) = self.last_completed_id {
+            let diff = hdr.frame_id.wrapping_sub(last) as i32;
+            if diff <= 0 && diff > -10_000 {
+                return None; // late shard for already-completed/dropped frame
+            }
+        }
+
+        // Control/privacy-muted empty frame completes immediately.
+        if hdr.data_shards == 0 && !hdr.is_parity() {
+            out_payload.clear();
+            self.frames.retain(|f| (f.frame_id.wrapping_sub(hdr.frame_id) as i32) > 0);
+            self.last_completed_id = Some(hdr.frame_id);
+            self.frames_completed += 1;
+            return Some(CompletedVideoFrame {
+                frame_id: hdr.frame_id,
+                cam_flags: vshard_flags_to_cam(hdr.flags),
+                width: hdr.width,
+                height: hdr.height,
+                fps: hdr.fps,
+            });
+        }
+
+        // Guard memory against malicious/corrupted shard_total
+        if hdr.data_shards as usize > 16_384 {
+            return None;
+        }
+
+        // Locate or insert bounded in-flight frame (max 4).
+        let pos = match self.frames.iter().position(|f| f.frame_id == hdr.frame_id) {
+            Some(i) => i,
+            None => {
+                if self.frames.len() >= 4 {
+                    if let Some((min_i, _)) = self
+                        .frames
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, f)| f.frame_id.wrapping_sub(hdr.frame_id) as i32)
+                    {
+                        self.frames.remove(min_i);
+                        self.frames_dropped += 1;
+                        self.needs_pli = true;
+                    }
+                }
+                self.frames.push(InFlightFrame::new(&hdr));
+                self.frames.len() - 1
+            }
+        };
+
+        let frame = &mut self.frames[pos];
+        if hdr.is_parity() {
+            let g = hdr.shard_idx as usize;
+            if g >= frame.parity.len() {
+                return None;
+            }
+            if frame.parity[g].is_none() {
+                frame.parity[g] = Some(body.to_vec());
+                frame.try_recover_group(g, &mut self.shards_recovered);
+            }
+        } else {
+            let si = hdr.shard_idx as usize;
+            if si >= frame.data_shards {
+                return None;
+            }
+            if frame.data[si].is_none() {
+                frame.data[si] = Some(body.to_vec());
+                frame.present_data += 1;
+                frame.try_recover_group(si / frame.k, &mut self.shards_recovered);
+            }
+        }
+
+        if frame.present_data == frame.data_shards {
+            let done = self.frames.swap_remove(pos);
+            // Drop any older incomplete frames immediately (zero HoL blocking!).
+            let before = self.frames.len();
+            self.frames.retain(|f| (f.frame_id.wrapping_sub(done.frame_id) as i32) > 0);
+            let dropped = before.saturating_sub(self.frames.len());
+            if dropped > 0 {
+                self.frames_dropped += dropped as u64;
+                self.needs_pli = true;
+            }
+            done.assemble_into(out_payload);
+            self.last_completed_id = Some(done.frame_id);
+            self.frames_completed += 1;
+            return Some(CompletedVideoFrame {
+                frame_id: done.frame_id,
+                cam_flags: vshard_flags_to_cam(done.flags),
+                width: done.width,
+                height: done.height,
+                fps: done.fps,
+            });
+        }
+        None
+    }
 }
 
 /// Binary frame header for TCP camera bridge (`GET /stream/cam` on `:48280`).
@@ -682,6 +1302,15 @@ mod tests {
         assert_eq!(d.music_port, 48204);
         assert_eq!(d.return_port, 48203);
         assert_eq!(d.link_type, "lan");
+        assert!(DEFAULT_GAME_PORT == 48300 && DEFAULT_DISCOVERY_PORT == 48309);
+        let targets = discovery_broadcast_targets("192.168.1.39", DEFAULT_DISCOVERY_PORT);
+        assert!(targets.iter().any(|a| a.to_string() == "255.255.255.255:48309"));
+        assert!(targets.iter().any(|a| a.to_string() == "192.168.1.255:48309"));
+        assert!(targets.iter().any(|a| a.to_string() == "127.0.0.1:48309"));
+        let s1 = bind_discovery_udp_reuse(48399).expect("bind s1");
+        let s2 = bind_discovery_udp_reuse(48399).expect("bind s2 with SO_REUSEADDR");
+        assert_eq!(s1.local_addr().unwrap().port(), 48399);
+        assert_eq!(s2.local_addr().unwrap().port(), 48399);
     }
 
     #[test]
@@ -743,5 +1372,84 @@ mod tests {
         assert_ne!(single & VIDEO_CAP_PRIVACY_MASK, 0);
         assert_eq!(single & VIDEO_CAP_MULTI_SCREEN, 0);
         assert_ne!(multi & VIDEO_CAP_MULTI_SCREEN, 0);
+    }
+
+    #[test]
+    fn test_udp_video_fec_recovers_single_loss_including_last_partial_shard() {
+        let payload: Vec<u8> = (0..6733).map(|i| ((i * 37) & 0xFF) as u8).collect();
+        let mut shards = Vec::new();
+        let n = encode_video_fec_shards(
+            42,
+            VSHARD_FLAG_H264 | VSHARD_FLAG_KEYFRAME,
+            1920,
+            1080,
+            60,
+            4,
+            &payload,
+            &mut shards,
+        );
+        // 6733 bytes -> 6 data shards (5*1200 + 733) + 2 parity shards (group 0 of 4, group 1 of 2)
+        assert_eq!(n, 8);
+
+        let mut asm = UdpVideoFecAssembler::new();
+        let mut out = Vec::new();
+        // Drop shard index 1 (in group 0) AND shard index 5 (the partial LAST shard in group 1!)
+        let mut done = None;
+        for (i, s) in shards.iter().enumerate() {
+            if i == 1 || i == 6 {
+                // i=6 is data shard 5 (since parity 0 was emitted at i=4)
+                continue;
+            }
+            if let Some(f) = asm.push_shard(s, &mut out) {
+                done = Some(f);
+            }
+        }
+        let f = done.expect("Expected XOR-FEC to recover both missing shards");
+        assert_eq!(f.frame_id, 42);
+        assert_eq!(f.cam_flags, CAM_FLAG_H264);
+        assert_eq!(asm.shards_recovered, 2);
+        assert_eq!(out, payload);
+        assert!(!asm.take_pli());
+    }
+
+    #[test]
+    fn test_udp_video_fec_double_loss_triggers_pli_no_hol_block() {
+        let p1 = vec![0xAAu8; 3000];
+        let p2 = vec![0x55u8; 1000];
+        let mut s1 = Vec::new();
+        let mut s2 = Vec::new();
+        let n1 = encode_video_fec_shards(1, VSHARD_FLAG_H264, 1280, 720, 60, 4, &p1, &mut s1);
+        let n2 = encode_video_fec_shards(2, VSHARD_FLAG_H264 | VSHARD_FLAG_KEYFRAME, 1280, 720, 60, 4, &p2, &mut s2);
+
+        let mut asm = UdpVideoFecAssembler::new();
+        let mut out = Vec::new();
+        // Drop two shards from frame 1 -> unrecoverable
+        for s in &s1[2..n1] {
+            assert!(asm.push_shard(s, &mut out).is_none());
+        }
+        // Frame 2 arrives completely -> must immediately complete and flag PLI (no HoL blocking!)
+        let mut done = None;
+        for s in &s2[..n2] {
+            if let Some(f) = asm.push_shard(s, &mut out) {
+                done = Some(f);
+            }
+        }
+        assert_eq!(done.unwrap().frame_id, 2);
+        assert_eq!(out, p2);
+        assert_eq!(asm.frames_dropped, 1);
+        assert!(asm.take_pli());
+        assert!(!asm.take_pli());
+    }
+
+    #[test]
+    fn test_video_ctrl_packet_roundtrip() {
+        let c = VideoCtrlPacket {
+            kind: VKIND_PLI,
+            flags: 0x0003,
+            last_frame_id: 9876,
+            ts_us: 123_456,
+        };
+        let enc = c.encode();
+        assert_eq!(VideoCtrlPacket::decode(&enc), Some(c));
     }
 }

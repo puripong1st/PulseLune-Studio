@@ -3,7 +3,8 @@
 
 use crate::config::{DiscoveredPeer, SharedState};
 use pulselink_proto::{
-    decode_discovery_beacon, encode_discovery_beacon_v2, DEFAULT_DISCOVERY_PORT,
+    bind_discovery_udp_reuse, decode_discovery_beacon, discovery_broadcast_targets,
+    encode_discovery_beacon_v2, DEFAULT_DISCOVERY_PORT,
 };
 use std::collections::HashMap;
 use std::net::UdpSocket;
@@ -68,12 +69,12 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
     {
         let st = state.clone();
         let host_c = hostname;
+        let lan_ip_c = lan_ip.clone();
         thread::spawn(move || {
-            let sock = UdpSocket::bind(("0.0.0.0", DEFAULT_DISCOVERY_PORT))
-                .or_else(|_| UdpSocket::bind("0.0.0.0:0"));
-            let Ok(sock) = sock else { return };
+            let Some(sock) = bind_discovery_udp_reuse(DEFAULT_DISCOVERY_PORT) else { return };
             let _ = sock.set_broadcast(true);
             let _ = sock.set_read_timeout(Some(Duration::from_millis(800)));
+            let targets = discovery_broadcast_targets(&lan_ip_c, DEFAULT_DISCOVERY_PORT);
 
             let mut peers: HashMap<String, (String, Instant)> = HashMap::new();
             let mut last_tx = Instant::now() - Duration::from_secs(10);
@@ -104,7 +105,9 @@ pub fn start_companion_and_discovery(state: Arc<SharedState>) {
                     let beacon = encode_discovery_beacon_v2(
                         "sender", &host_c, gp, cp, mp, wp, musp, retp, &link_str,
                     );
-                    let _ = sock.send_to(&beacon, ("255.255.255.255", DEFAULT_DISCOVERY_PORT));
+                    for addr in &targets {
+                        let _ = sock.send_to(&beacon, addr);
+                    }
                 }
 
                 while let Ok((n, src)) = sock.recv_from(&mut rx) {
