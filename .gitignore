@@ -1,0 +1,12 @@
+**/target/
+**/build/
+**/.deps/
+dist/
+*.user
+*.pdb
+*.log
+__pycache__/
+settings.json
+PulseLink.json
+*.pre-*.json
+components/moonlight/deps/moonlight-common-c/

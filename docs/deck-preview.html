@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>PulseLune Deck · ทดลองใช้งาน</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 85% 20%,#30498b,transparent 46%),radial-gradient(ellipse at 12% 80%,#205661,transparent 48%),#090e27;color:#f3f7ff;min-height:100vh;font:16px/1.5 "Leelawadee UI",sans-serif;padding:20px 14px}
+main{max-width:480px;margin:auto}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{font-size:21px;letter-spacing:-.5px;font-weight:650}
+header b:before{content:"";display:inline-block;width:23px;height:23px;border-radius:50%;box-shadow:inset 6px -4px #91ecff;vertical-align:-3px;margin-right:9px;transform:rotate(-20deg)}
+small,p{font-size:14px;color:#c4d5ef}p{margin:8px 0 16px}
+section,button{border:1px solid #d2ecff38;background:linear-gradient(150deg,#c2deff22,#839afa0a),#0f183780;box-shadow:inset 0 1px #ffffff21,0 8px 24px #0001;border-radius:22px}
+section{padding:16px;margin:12px 0}
+button{font:inherit;font-weight:600;color:inherit;padding:11px 7px;cursor:pointer;min-height:47px;border-radius:15px}
+button:hover{border-color:#a7f6ff}button:focus-visible{outline:3px solid white}button:disabled{opacity:.48;cursor:default}
+button[aria-pressed=true]{background:#a5ecff;color:#07243b}
+.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px}
+#mic{display:flex;align-items:center;justify-content:center;width:100%;gap:14px;min-height:108px;border-radius:25px;background:linear-gradient(120deg,#175769,#193f64);font-size:22px}
+#mic.off,#panic{background:#642844a8;border-color:#fc93ac96;color:#ffe0e9}
+#mic small{display:block;font-weight:400;color:inherit}svg{width:42px}
+#panic{width:100%;margin-top:10px}#report{min-height:42px;color:#beeaff;margin:10px 0}
+#link{font-size:14px;padding:6px 10px;min-height:44px}
+label{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:15px}input{flex:1;min-width:0;accent-color:#acecff}output{width:46px;text-align:right}
+@media(max-width:355px){.row button{font-size:14px}section{padding:12px}}
+</style>
+<main>
+ <header><b>PulseLune Deck</b><small>โหมดจำลอง</small></header>
+ <p>ลองกดได้โดยไม่มีผลกับไมค์หรือ OBS จริง</p>
+ <div class="line"><span id="status"></span><button id="link">จำลองเน็ตหลุด</button></div>
+ <p id="report" role="status">ลองปิดไมค์ แล้วเปลี่ยนโปรไฟล์เสียง</p>
+ <button id="mic"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><rect x="17" y="4" width="14" height="25" rx="7"/><path d="M10 21a14 14 0 0 0 28 0M24 35v9m-7 0h14"/><path id="slash" d="M5 5l38 38"/></svg><span><span id="micText"></span><small id="micHint"></small></span></button>
+ <section>โปรไฟล์เสียงเครื่องเกม
+  <div class="row" id="profile"><button>เล่นเกม</button><button>คุยกับแชต</button><button>ฟังเพลง</button></div>
+  <label>เกมเข้า OBS<input type="range" min="0" max="200" id="gain"><output id="value"></output></label>
+ </section>
+ <section>ฉาก OBS
+  <div class="row" id="scene"><button>ภาพเกม</button><button>กล้อง</button><button>ภาพพัก</button></div>
+ </section>
+ <button id="panic"></button>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let connected=true,muted=false,panic=false,profile=0,scene=0;
+const levels=[100,45,70];
+function show(message){
+ const locked=panic||!connected;
+ el("status").textContent=connected?"เครื่องเกมและ OBS พร้อม":"เครื่องเกมหลุด · OBS พร้อม";
+ el("link").textContent=connected?"จำลองเน็ตหลุด":"เชื่อมต่อใหม่";
+ el("mic").disabled=el("gain").disabled=locked;
+ el("mic").classList.toggle("off",muted||panic);
+ el("slash").style.display=muted||panic?"":"none";
+ el("micText").textContent=!connected?"ไมค์ยังไม่ยืนยัน":panic?"ระงับไมค์แล้ว":muted?"ไมค์ปิด":"ไมค์เปิด";
+ el("micHint").textContent=locked?"ไมค์เครื่องเกม":muted?"แตะเพื่อเปิดไมค์ต้นทาง":"แตะเพื่อปิดไมค์ต้นทาง";
+ for(const group of ["profile","scene"]){
+  const audio=group==="profile";
+  [...el(group).children].forEach((btn,i)=>{
+   btn.disabled=audio?locked:panic;
+   btn.setAttribute("aria-pressed",audio?connected&&profile===i:(panic?2:scene)===i);
+   btn.onclick=()=>{if(audio)profile=i;else scene=i;show((audio?"โปรไฟล์เสียง":"ฉาก OBS")+" · "+btn.textContent)};
+  });
+ }
+ el("gain").value=levels[profile];el("value").textContent=connected?levels[profile]+"%":"—";
+ el("panic").textContent=panic?"ยืนยันเพื่อออกจากโหมดฉุกเฉิน":"ฉุกเฉิน · พักภาพและตัดเสียง";
+ el("panic").disabled=panic&&!connected;
+ if(message)el("report").textContent=message;
+}
+el("gain").oninput=e=>{levels[profile]=Number(e.target.value);el("value").textContent=e.target.value+"%"};
+el("mic").onclick=()=>{muted=!muted;show(muted?"ปิดไมค์ต้นทางแล้ว":"เปิดไมค์ต้นทางแล้ว")};
+el("link").onclick=()=>{connected=!connected;show(!connected?"ควบคุมได้เฉพาะ OBS บนเครื่องสตรีม":panic?"เชื่อมต่อแล้ว โหมดฉุกเฉินยังทำงาน":"อ่านสถานะล่าสุดแล้ว")};
+el("panic").onclick=()=>{
+ if(panic&&!confirm("กลับไปฉากก่อนหน้าและคืนสถานะเสียงเดิมหรือไม่"))return;
+ panic=!panic;
+ show(!panic?"คืนสถานะเดิมแล้ว":connected?"ทั้งสองเครื่องเข้าสู่โหมดฉุกเฉิน":"OBS พักภาพและตัดเสียงแล้ว รอเครื่องเกมยืนยัน");
+};
+show();
+</script>
+</html>

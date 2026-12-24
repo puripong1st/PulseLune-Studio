@@ -1,0 +1,1233 @@
+//! On-demand Windows screen, window, and region capture for PulseLune OBS receivers.
+//! Enforces global visual privacy masking, Alt+Tab window lock, multi-source slots
+//! (advanced mode), and atomic stage/commit transitions before JPEG encoding.
+use crate::config::{
+    AppRoute, CaptureSourceKind, ScreenConfig, ScreenRegion, SharedState, StudioConfig,
+};
+use jpeg_encoder::{ColorType, Encoder};
+use pulselink_proto::{
+    normalize_source_id, video_capabilities_flags, CamFrameHeader, CAM_FLAG_PRIVACY_MUTED,
+    MAX_MULTI_SCREEN_SLOTS,
+};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::io::Write;
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use windows::core::{Interface, PWSTR};
+use windows::Win32::Foundation::{BOOL, CloseHandle, HMODULE, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible,
+};
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+static FPS_X10: AtomicU32 = AtomicU32::new(0);
+static KBPS: AtomicU32 = AtomicU32::new(0);
+static WIDTH: AtomicU32 = AtomicU32::new(0);
+static HEIGHT: AtomicU32 = AtomicU32::new(0);
+static QUALITY: AtomicU32 = AtomicU32::new(0);
+static SESSION: AtomicU64 = AtomicU64::new(0);
+static PRIVACY_MASKS_APPLIED: AtomicU64 = AtomicU64::new(0);
+static TRANSITION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+static ERROR: OnceLock<Mutex<String>> = OnceLock::new();
+static SLOTS: OnceLock<Mutex<HashMap<String, SlotMetrics>>> = OnceLock::new();
+static STAGED: OnceLock<Mutex<Option<StagedTransition>>> = OnceLock::new();
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlotMetrics {
+    pub source_id: String,
+    pub connected: bool,
+    pub frames: u64,
+    pub fps: f32,
+    pub kbps: u32,
+    pub width: u32,
+    pub height: u32,
+    pub error: String,
+}
+
+impl SlotMetrics {
+    fn new(source_id: String) -> Self {
+        Self {
+            source_id,
+            connected: false,
+            frames: 0,
+            fps: 0.0,
+            kbps: 0,
+            width: 0,
+            height: 0,
+            error: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StagedTransition {
+    pub transition_id: u64,
+    pub proposed_screen: ScreenConfig,
+    pub linked_audio_route: Option<(String, AppRoute)>,
+}
+
+fn error_slot() -> &'static Mutex<String> {
+    ERROR.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn slots_map() -> &'static Mutex<HashMap<String, SlotMetrics>> {
+    SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn staged_slot() -> &'static Mutex<Option<StagedTransition>> {
+    STAGED.get_or_init(|| Mutex::new(None))
+}
+
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+pub fn set_active(active: bool) {
+    ACTIVE.store(false, Ordering::Release);
+    SESSION.fetch_add(1, Ordering::AcqRel);
+    QUALITY.store(0, Ordering::Relaxed);
+    *error_slot().lock().unwrap() = String::new();
+    FRAMES.store(0, Ordering::Relaxed);
+    FPS_X10.store(0, Ordering::Relaxed);
+    KBPS.store(0, Ordering::Relaxed);
+    WIDTH.store(0, Ordering::Relaxed);
+    HEIGHT.store(0, Ordering::Relaxed);
+    PRIVACY_MASKS_APPLIED.store(0, Ordering::Relaxed);
+    ACTIVE.store(active, Ordering::Release);
+}
+
+pub fn status() -> serde_json::Value {
+    let slots = slots_map().lock().unwrap();
+    let primary_connected = slots.get("primary").is_some_and(|s| s.connected);
+    let slot_list: Vec<SlotMetrics> = slots.values().cloned().collect();
+    let active_count = slot_list.iter().filter(|s| s.connected).count();
+    serde_json::json!({
+        "active": ACTIVE.load(Ordering::Acquire),
+        "connected": primary_connected || active_count > 0,
+        "connected_slots": active_count,
+        "slots": slot_list,
+        "effective_quality": QUALITY.load(Ordering::Relaxed),
+        "error": *error_slot().lock().unwrap(),
+        "frames": FRAMES.load(Ordering::Relaxed),
+        "fps": FPS_X10.load(Ordering::Relaxed) as f32 / 10.0,
+        "kbps": KBPS.load(Ordering::Relaxed),
+        "width": WIDTH.load(Ordering::Relaxed),
+        "height": HEIGHT.load(Ordering::Relaxed),
+        "privacy_masks_applied": PRIVACY_MASKS_APPLIED.load(Ordering::Relaxed),
+    })
+}
+
+pub fn stage_transition(
+    current: &StudioConfig,
+    mut proposed: ScreenConfig,
+    linked_audio_route: Option<(String, AppRoute)>,
+) -> Result<serde_json::Value, String> {
+    if !proposed.valid() {
+        return Err("Proposed screen configuration is invalid".into());
+    }
+    proposed.source_id = normalize_source_id(&proposed.source_id);
+    if proposed.source_kind == CaptureSourceKind::Window {
+        if proposed.target_hwnd == 0 || proposed.target_exe.trim().is_empty() {
+            return Err("Select a specific window before staging".into());
+        }
+        if current.is_video_private(&proposed.target_exe) {
+            return Err("Selected window belongs to the global private video list".into());
+        }
+    }
+    if proposed.multi_source_enabled && !current.advanced_mode {
+        return Err("Enable Advanced Mode to use multiple screen sources".into());
+    }
+    let tid = TRANSITION_SEQ.fetch_add(1, Ordering::Relaxed);
+    let diff = serde_json::json!({
+        "transition_id": tid,
+        "from_kind": current.screen.source_kind,
+        "to_kind": proposed.source_kind,
+        "from_display": current.screen.display,
+        "to_display": proposed.display,
+        "from_target_exe": current.screen.target_exe,
+        "to_target_exe": proposed.target_exe,
+        "to_source_id": proposed.source_id,
+        "linked_audio_route": linked_audio_route,
+    });
+    *staged_slot().lock().unwrap() = Some(StagedTransition {
+        transition_id: tid,
+        proposed_screen: proposed,
+        linked_audio_route,
+    });
+    Ok(diff)
+}
+
+pub fn cancel_transition(transition_id: Option<u64>) -> bool {
+    let mut slot = staged_slot().lock().unwrap();
+    match (*slot).as_ref() {
+        Some(st) if transition_id.is_none() || transition_id == Some(st.transition_id) => {
+            *slot = None;
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn take_staged_transition(transition_id: u64) -> Result<StagedTransition, String> {
+    let mut slot = staged_slot().lock().unwrap();
+    let Some(st) = slot.as_ref() else {
+        return Err("No staged screen transition found".into());
+    };
+    if st.transition_id != transition_id {
+        return Err("Staged transition changed; stage again before confirming".into());
+    }
+    Ok(slot.take().unwrap())
+}
+
+#[derive(Clone)]
+pub struct Display {
+    pub index: u32,
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    adapter: IDXGIAdapter1,
+    output: IDXGIOutput1,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WindowInfo {
+    pub hwnd: u64,
+    pub pid: u32,
+    pub exe_name: String,
+    pub title: String,
+    pub display_id: String,
+    pub display_index: u32,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub dpi: u32,
+    pub is_minimized: bool,
+    pub is_private: bool,
+}
+
+fn displays() -> Result<Vec<Display>, String> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(|e| e.to_string())?;
+        let mut list = Vec::new();
+        for ai in 0..32 {
+            let Ok(adapter) = factory.EnumAdapters1(ai) else {
+                break;
+            };
+            for oi in 0..32 {
+                let Ok(output) = adapter.EnumOutputs(oi) else {
+                    break;
+                };
+                let Ok(desc) = output.GetDesc() else { continue };
+                if !desc.AttachedToDesktop.as_bool() {
+                    continue;
+                }
+                let Ok(output) = output.cast::<IDXGIOutput1>() else {
+                    continue;
+                };
+                let id = String::from_utf16_lossy(&desc.DeviceName)
+                    .trim_end_matches('\0')
+                    .to_string();
+                let r = desc.DesktopCoordinates;
+                let width = (r.right - r.left).max(0) as u32;
+                let height = (r.bottom - r.top).max(0) as u32;
+                if width > 0 && height > 0 {
+                    list.push(Display {
+                        index: (list.len() + 1) as u32,
+                        id,
+                        width,
+                        height,
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                        adapter: adapter.clone(),
+                        output,
+                    });
+                }
+            }
+        }
+        Ok(list)
+    }
+}
+
+pub fn display_list() -> Result<Vec<serde_json::Value>, String> {
+    Ok(displays()?
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "index": d.index,
+                "id": d.id,
+                "width": d.width,
+                "height": d.height,
+                "left": d.left,
+                "top": d.top,
+            })
+        })
+        .collect())
+}
+
+fn exe_name_from_pid(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            h,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(h);
+        if ok.is_err() || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let name = full.rsplit('\\').next().unwrap_or(&full).to_string();
+        (!name.is_empty()).then_some(name)
+    }
+}
+
+fn window_dpi(hwnd: HWND) -> u32 {
+    unsafe {
+        type GetDpiForWindowFn = unsafe extern "system" fn(HWND) -> u32;
+        if let Ok(user32) = GetModuleHandleA(windows::core::s!("user32.dll")) {
+            if let Some(sym) = GetProcAddress(user32, windows::core::s!("GetDpiForWindow")) {
+                let func: GetDpiForWindowFn = std::mem::transmute(sym);
+                let dpi = func(hwnd);
+                if dpi >= 72 {
+                    return dpi;
+                }
+            }
+        }
+    }
+    96
+}
+
+fn monitor_id_for_window(hwnd: HWND) -> String {
+    unsafe {
+        let hm = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hm, &mut info as *mut _ as *mut _).as_bool() {
+            let end = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+            return String::from_utf16_lossy(&info.szDevice[..end]);
+        }
+    }
+    String::new()
+}
+
+pub fn enumerate_windows(cfg: &StudioConfig) -> Vec<WindowInfo> {
+    struct EnumCtx<'a> {
+        cfg: &'a StudioConfig,
+        display_indices: HashMap<String, u32>,
+        out: Vec<WindowInfo>,
+        self_pid: u32,
+    }
+
+    unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut EnumCtx<'_>);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let title_len = GetWindowTextLengthW(hwnd);
+        if title_len <= 0 {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == ctx.self_pid {
+            return BOOL(1);
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return BOOL(1);
+        }
+        let is_minimized = IsIconic(hwnd).as_bool();
+        let w = (rect.right - rect.left).max(0) as u32;
+        let h = (rect.bottom - rect.top).max(0) as u32;
+        if !is_minimized && (w < 64 || h < 64) {
+            return BOOL(1);
+        }
+        let mut buf = vec![0u16; (title_len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..copied.max(0) as usize]);
+        let exe_name = exe_name_from_pid(pid).unwrap_or_default();
+        if exe_name.is_empty() {
+            return BOOL(1);
+        }
+        let display_id = monitor_id_for_window(hwnd);
+        let display_index = ctx.display_indices.get(&display_id).copied().unwrap_or(1);
+        let is_private = ctx.cfg.is_video_private(&exe_name);
+        ctx.out.push(WindowInfo {
+            hwnd: hwnd.0 as usize as u64,
+            pid,
+            exe_name,
+            title,
+            display_id,
+            display_index,
+            x: rect.left,
+            y: rect.top,
+            w,
+            h,
+            dpi: window_dpi(hwnd),
+            is_minimized,
+            is_private,
+        });
+        BOOL(1)
+    }
+
+    let display_indices: HashMap<String, u32> = displays()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| (d.id, d.index))
+        .collect();
+    let mut ctx = EnumCtx {
+        cfg,
+        display_indices,
+        out: Vec::new(),
+        self_pid: std::process::id(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(callback), LPARAM(&mut ctx as *mut _ as isize));
+    }
+    ctx.out.sort_by(|a, b| {
+        a.display_index
+            .cmp(&b.display_index)
+            .then_with(|| a.exe_name.to_lowercase().cmp(&b.exe_name.to_lowercase()))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+    ctx.out
+}
+
+pub fn list_sources(cfg: &StudioConfig) -> serde_json::Value {
+    let display_items = display_list().unwrap_or_default();
+    let windows = enumerate_windows(cfg);
+    let multi_enabled = cfg.advanced_mode && cfg.screen.multi_source_enabled;
+    serde_json::json!({
+        "displays": display_items,
+        "windows": windows,
+        "private_video_apps": cfg.private_video_apps,
+        "capabilities": {
+            "flags": video_capabilities_flags(multi_enabled),
+            "multi_source_enabled": multi_enabled,
+            "max_slots": if multi_enabled { MAX_MULTI_SCREEN_SLOTS } else { 1 },
+            "privacy_mask": true,
+            "window_lock": true,
+            "region": true,
+        }
+    })
+}
+
+/// Pure intersection math for private-window occlusion masking inside a capture rect.
+pub fn compute_overlap_rect(
+    capture: (i32, i32, i32, i32),
+    target: (i32, i32, i32, i32),
+) -> Option<(i32, i32, i32, i32)> {
+    let left = capture.0.max(target.0);
+    let top = capture.1.max(target.1);
+    let right = capture.2.min(target.2);
+    let bottom = capture.3.min(target.3);
+    if right > left && bottom > top {
+        Some((left, top, right, bottom))
+    } else {
+        None
+    }
+}
+
+/// Validate and clamp a crop region against the source display dimensions.
+pub fn compute_crop_region(
+    sw: usize,
+    sh: usize,
+    region: &ScreenRegion,
+) -> Result<(usize, usize, usize, usize), String> {
+    if !region.valid() {
+        return Err("Invalid capture region dimensions".into());
+    }
+    let x = (region.x as usize).min(sw.saturating_sub(1));
+    let y = (region.y as usize).min(sh.saturating_sub(1));
+    let w = (region.w as usize).min(sw.saturating_sub(x));
+    let h = (region.h as usize).min(sh.saturating_sub(y));
+    if w < 16 || h < 16 {
+        return Err("Capture region is outside the current display bounds".into());
+    }
+    Ok((x, y, w, h))
+}
+
+/// Draw an opaque Obsidian privacy block (#070B12) directly into a BGRA frame before JPEG encoding.
+pub fn apply_rect_mask_bgra(
+    pixels: &mut [u8],
+    frame_w: usize,
+    frame_h: usize,
+    rx: usize,
+    ry: usize,
+    rw: usize,
+    rh: usize,
+) {
+    let x0 = rx.min(frame_w);
+    let y0 = ry.min(frame_h);
+    let x1 = rx.saturating_add(rw).min(frame_w);
+    let y1 = ry.saturating_add(rh).min(frame_h);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    const MASK_BGRA: [u8; 4] = [0x12, 0x0B, 0x07, 0xFF];
+    for y in y0..y1 {
+        let row_start = y * frame_w * 4;
+        for x in x0..x1 {
+            let off = row_start + x * 4;
+            if off + 4 <= pixels.len() {
+                pixels[off..off + 4].copy_from_slice(&MASK_BGRA);
+            }
+        }
+    }
+}
+
+fn validate_locked_window(
+    cfg: &StudioConfig,
+    screen_cfg: &ScreenConfig,
+    display: &Display,
+) -> Result<ScreenRegion, String> {
+    if screen_cfg.target_hwnd == 0 {
+        return Err("No locked window selected".into());
+    }
+    if cfg.is_video_private(&screen_cfg.target_exe) {
+        return Err("Locked window is marked private; showing placeholder".into());
+    }
+    let hwnd = HWND(screen_cfg.target_hwnd as usize as *mut _);
+    unsafe {
+        if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            return Err("Locked window closed or hidden; showing placeholder".into());
+        }
+        if IsIconic(hwnd).as_bool() {
+            return Err("Locked window minimized; showing placeholder".into());
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let exe = exe_name_from_pid(pid).unwrap_or_default();
+        if !screen_cfg.target_exe.is_empty() && !exe.eq_ignore_ascii_case(&screen_cfg.target_exe) {
+            return Err("Window handle no longer matches target executable; showing placeholder".into());
+        }
+        if cfg.is_video_private(&exe) {
+            return Err("Window executable is in global private video list".into());
+        }
+        if screen_cfg.target_dpi >= 72 {
+            let cur_dpi = window_dpi(hwnd);
+            if cur_dpi != screen_cfg.target_dpi {
+                return Err("Display DPI changed; confirm window bounds before resuming".into());
+            }
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).map_err(|_| "Cannot read target window rect".to_string())?;
+        let cap_rect = (display.left, display.top, display.right, display.bottom);
+        let win_rect = (rect.left, rect.top, rect.right, rect.bottom);
+        let (l, t, r, b) = compute_overlap_rect(cap_rect, win_rect)
+            .ok_or_else(|| "Locked window moved off the captured display; showing placeholder".to_string())?;
+        Ok(ScreenRegion {
+            x: (l - display.left) as u32,
+            y: (t - display.top) as u32,
+            w: (r - l) as u32,
+            h: (b - t) as u32,
+        })
+    }
+}
+
+struct Capture {
+    display: Display,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    duplication: IDXGIOutputDuplication,
+    staging: Option<ID3D11Texture2D>,
+    staging_size: (u32, u32),
+    pixels: Vec<u8>,
+    columns: Vec<usize>,
+    jpeg: Vec<u8>,
+}
+
+impl Capture {
+    fn open(id: &str) -> Result<Self, String> {
+        let list = displays()?;
+        let display = if id.is_empty() {
+            list.first()
+        } else {
+            list.iter().find(|d| d.id == id)
+        }
+        .ok_or("Selected display is unavailable")?
+        .clone();
+        unsafe {
+            let mut device = None;
+            let mut context = None;
+            D3D11CreateDevice(
+                &display.adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+            .map_err(|e| format!("D3D11: {e}"))?;
+            let device = device.ok_or("Missing D3D11 device")?;
+            let context = context.ok_or("Missing D3D11 context")?;
+            let duplication = display
+                .output
+                .DuplicateOutput(&device)
+                .map_err(|e| format!("Desktop Duplication: {e}"))?;
+            Ok(Self {
+                display,
+                device,
+                context,
+                duplication,
+                staging: None,
+                staging_size: (0, 0),
+                pixels: Vec::new(),
+                columns: Vec::new(),
+                jpeg: Vec::new(),
+            })
+        }
+    }
+
+    fn frame(
+        &mut self,
+        studio_cfg: &StudioConfig,
+        cfg: &ScreenConfig,
+        timeout_ms: u32,
+    ) -> Result<Option<(u16, u16)>, String> {
+        if studio_cfg.panic_active {
+            return Err("Panic Mode active".into());
+        }
+        let crop_region = match cfg.source_kind {
+            CaptureSourceKind::Display => None,
+            CaptureSourceKind::Region => Some(
+                cfg.region
+                    .clone()
+                    .ok_or_else(|| "Region capture requires a region".to_string())?,
+            ),
+            CaptureSourceKind::Window => Some(validate_locked_window(studio_cfg, cfg, &self.display)?),
+        };
+
+        // Collect private-app rects overlapping this display before encoding.
+        let private_rects: Vec<(i32, i32, i32, i32)> = if !studio_cfg.private_video_apps.is_empty() {
+            enumerate_windows(studio_cfg)
+                .into_iter()
+                .filter(|w| w.is_private && !w.is_minimized)
+                .map(|w| (w.x, w.y, w.x + w.w as i32, w.y + w.h as i32))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        unsafe {
+            let mut info = Default::default();
+            let mut resource = None;
+            match self
+                .duplication
+                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
+            {
+                Ok(()) => (),
+                Err(e) if e.code().0 as u32 == 0x887A0027 => return Ok(None),
+                Err(e) => return Err(format!("Acquire frame: {e}")),
+            }
+            let result = (|| -> Result<Option<(u16, u16, usize, usize, usize, usize)>, String> {
+                let texture: ID3D11Texture2D = resource
+                    .ok_or("Empty desktop texture")?
+                    .cast()
+                    .map_err(|e| e.to_string())?;
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                texture.GetDesc(&mut desc);
+                if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+                    || desc.Width == 0
+                    || desc.Height == 0
+                    || desc.Width > 8192
+                    || desc.Height > 4320
+                {
+                    return Err("Unsupported desktop texture format or size".into());
+                }
+                if self.staging_size != (desc.Width, desc.Height) {
+                    desc.Usage = D3D11_USAGE_STAGING;
+                    desc.BindFlags = 0;
+                    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                    desc.MiscFlags = 0;
+                    let mut staging = None;
+                    self.device
+                        .CreateTexture2D(&desc, None, Some(&mut staging))
+                        .map_err(|e| e.to_string())?;
+                    self.staging = staging;
+                    self.columns.clear();
+                    self.staging_size = (desc.Width, desc.Height);
+                }
+                let staging = self.staging.as_ref().ok_or("Missing staging texture")?;
+                self.context.CopyResource(staging, &texture);
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                self.context
+                    .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                    .map_err(|e| e.to_string())?;
+                let sw = self.staging_size.0 as usize;
+                let sh = self.staging_size.1 as usize;
+                let (cx, cy, cw, ch) = match &crop_region {
+                    Some(reg) => compute_crop_region(sw, sh, reg)?,
+                    None => (0, 0, sw, sh),
+                };
+                let (w, h) = scaled_size(cw, ch, cfg.max_width as usize);
+                let result: Result<(), String> = if mapped.pData.is_null()
+                    || (mapped.RowPitch as usize) < sw * 4
+                    || w > 3840
+                    || h > 2160
+                {
+                    Err("Unsupported mapped desktop size".into())
+                } else {
+                    self.pixels.resize(w * h * 4, 0);
+                    if w != cw && self.columns.len() != w {
+                        self.columns.clear();
+                        self.columns.extend((0..w).map(|x| (cx + (x * cw / w)) * 4));
+                    }
+                    let base = mapped.pData as *const u8;
+                    for (y, dst) in self.pixels.chunks_exact_mut(w * 4).enumerate() {
+                        let sy = cy + (y * ch / h);
+                        let row = std::slice::from_raw_parts(
+                            base.add(sy * mapped.RowPitch as usize),
+                            sw * 4,
+                        );
+                        if w == cw && cx == 0 {
+                            dst.copy_from_slice(row);
+                        } else if w == cw {
+                            let start = cx * 4;
+                            dst.copy_from_slice(&row[start..start + cw * 4]);
+                        } else {
+                            for (pixel, &xoff) in dst.chunks_exact_mut(4).zip(&self.columns) {
+                                pixel.copy_from_slice(&row[xoff..xoff + 4]);
+                            }
+                        }
+                    }
+                    Ok(())
+                };
+                self.context.Unmap(staging, 0);
+                result?;
+                Ok(Some((w as u16, h as u16, cx, cy, cw, ch)))
+            })();
+            let _ = self.duplication.ReleaseFrame();
+            let dimensions = result?;
+            if let Some((w, h, cx, cy, cw, ch)) = dimensions {
+                let fw = w as usize;
+                let fh = h as usize;
+                let mut masks_hit = 0u64;
+                // Apply explicit user privacy masks (relative to captured display/region).
+                for mask in &cfg.privacy_masks {
+                    let rx = (mask.x as usize * fw) / cw.max(1);
+                    let ry = (mask.y as usize * fh) / ch.max(1);
+                    let rw = ((mask.w as usize * fw) / cw.max(1)).max(1);
+                    let rh = ((mask.h as usize * fh) / ch.max(1)).max(1);
+                    apply_rect_mask_bgra(&mut self.pixels, fw, fh, rx, ry, rw, rh);
+                    masks_hit += 1;
+                }
+                // Apply global private-window occlusion masks before JPEG encoding.
+                let cap_desktop = (
+                    self.display.left + cx as i32,
+                    self.display.top + cy as i32,
+                    self.display.left + (cx + cw) as i32,
+                    self.display.top + (cy + ch) as i32,
+                );
+                for pr in &private_rects {
+                    if let Some((ol, ot, or_, ob)) = compute_overlap_rect(cap_desktop, *pr) {
+                        let rx = ((ol - cap_desktop.0) as usize * fw) / cw.max(1);
+                        let ry = ((ot - cap_desktop.1) as usize * fh) / ch.max(1);
+                        let rw = (((or_ - ol) as usize * fw) / cw.max(1)).max(1);
+                        let rh = (((ob - ot) as usize * fh) / ch.max(1)).max(1);
+                        apply_rect_mask_bgra(&mut self.pixels, fw, fh, rx, ry, rw, rh);
+                        masks_hit += 1;
+                    }
+                }
+                if masks_hit > 0 {
+                    PRIVACY_MASKS_APPLIED.fetch_add(masks_hit, Ordering::Relaxed);
+                }
+
+                self.jpeg.clear();
+                Encoder::new(&mut self.jpeg, cfg.quality)
+                    .encode(&self.pixels, w, h, ColorType::Bgra)
+                    .map_err(|e| e.to_string())?;
+                return Ok(Some((w, h)));
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// On-demand single-frame JPEG preview for source selection.
+/// Never leaks pixels from Panic Mode or globally private video apps.
+pub fn capture_preview_jpeg(studio_cfg: &StudioConfig, proposed: &ScreenConfig) -> Result<Vec<u8>, String> {
+    if studio_cfg.panic_active {
+        return Err("Panic Mode active; preview disabled".into());
+    }
+    if proposed.source_kind == CaptureSourceKind::Window
+        && studio_cfg.is_video_private(&proposed.target_exe)
+    {
+        return Err("Source is in the global private video list; preview blocked".into());
+    }
+    let mut cap = Capture::open(&proposed.display)?;
+    let mut preview_cfg = proposed.clone();
+    preview_cfg.max_width = 960;
+    preview_cfg.quality = 68;
+    for _ in 0..3 {
+        if let Some((_w, _h)) = cap.frame(studio_cfg, &preview_cfg, 120)? {
+            return Ok(cap.jpeg);
+        }
+    }
+    Err("No new desktop frame available for preview right now".into())
+}
+
+fn scaled_size(w: usize, h: usize, max_width: usize) -> (usize, usize) {
+    let scale = (max_width as f64 / w.max(1) as f64)
+        .min(2160.0 / h.max(1) as f64)
+        .min(1.0);
+    (
+        ((w as f64 * scale) as usize).max(1),
+        ((h as f64 * scale) as usize).max(1),
+    )
+}
+
+#[derive(Default)]
+struct Pacing {
+    penalty: u8,
+    late: u32,
+    early: u32,
+}
+impl Pacing {
+    fn quality(&self, cfg: &ScreenConfig) -> u8 {
+        if cfg.adaptive {
+            cfg.quality.saturating_sub(self.penalty).max(50)
+        } else {
+            cfg.quality
+        }
+    }
+    fn observe(&mut self, cfg: &ScreenConfig, cost: Duration) {
+        if !cfg.adaptive {
+            *self = Self::default();
+            return;
+        }
+        let load = cost.as_secs_f64() * cfg.fps as f64;
+        if load > 1.1 {
+            self.early = 0;
+            self.late += 1;
+            if self.late >= 4 {
+                self.penalty = (self.penalty + 5)
+                    .min(25)
+                    .min(cfg.quality.saturating_sub(50));
+                self.late = 0;
+            }
+        } else {
+            self.late = 0;
+            if load < 0.78 {
+                self.early += 1;
+            } else {
+                self.early = 0;
+            }
+            if self.early >= cfg.fps * 2 {
+                self.penalty = self.penalty.saturating_sub(2);
+                self.early = 0;
+            }
+        }
+    }
+}
+
+fn blank() -> [u8; pulselink_proto::CAM_HEADER_SIZE] {
+    CamFrameHeader {
+        flags: CAM_FLAG_PRIVACY_MUTED,
+        width: 0,
+        height: 0,
+        fps: 0,
+        sync_offset_ms: 0,
+        payload_len: 0,
+    }
+    .encode()
+}
+
+struct SlotGuard {
+    source_id: String,
+    is_primary: bool,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if self.is_primary {
+            FRAMES.store(0, Ordering::Relaxed);
+            FPS_X10.store(0, Ordering::Relaxed);
+            KBPS.store(0, Ordering::Relaxed);
+        }
+        slots_map().lock().unwrap().remove(&self.source_id);
+    }
+}
+
+fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenConfig> {
+    if source_id == "primary" {
+        return Some(studio_cfg.screen.clone());
+    }
+    if !studio_cfg.advanced_mode || !studio_cfg.screen.multi_source_enabled {
+        return None;
+    }
+    let extra = studio_cfg
+        .screen
+        .secondary_sources
+        .iter()
+        .find(|s| normalize_source_id(&s.source_id) == source_id)?;
+    Some(ScreenConfig {
+        display: extra.display.clone(),
+        fps: extra.fps,
+        max_width: extra.max_width,
+        quality: extra.quality,
+        adaptive: true,
+        source_kind: extra.source_kind,
+        source_id: source_id.to_string(),
+        target_hwnd: extra.target_hwnd,
+        target_exe: extra.target_exe.clone(),
+        target_title: extra.target_title.clone(),
+        target_monitor_index: 0,
+        target_dpi: 0,
+        region: extra.region.clone(),
+        privacy_masks: studio_cfg.screen.privacy_masks.clone(),
+        multi_source_enabled: true,
+        secondary_sources: Vec::new(),
+        linked_audio_exe: None,
+    })
+}
+
+pub fn serve_slot(mut stream: TcpStream, state: Arc<SharedState>, raw_source_id: &str) {
+    let source_id = normalize_source_id(raw_source_id);
+    let is_primary = source_id == "primary";
+    let peer = stream.peer_addr().ok().map(|a| a.ip());
+    if peer.is_none() || peer != state.config.lock().unwrap().target_ip.parse().ok() {
+        let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    {
+        let cfg = state.config.lock().unwrap();
+        let multi = cfg.advanced_mode && cfg.screen.multi_source_enabled;
+        if !is_primary && !multi {
+            let msg = r#"{"ok":false,"error":"Multi-source screen streaming requires Advanced Mode and multi_source_enabled on Sender"}"#;
+            let resp = format!(
+                "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+                msg.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            return;
+        }
+        let mut slots = slots_map().lock().unwrap();
+        if slots.contains_key(&source_id) {
+            let msg = r#"{"ok":false,"error":"Screen source slot already connected; assign a unique source_id in Advanced Mode"}"#;
+            let resp = format!(
+                "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+                msg.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            return;
+        }
+        if slots.len() >= if multi { MAX_MULTI_SCREEN_SLOTS } else { 1 } {
+            let msg = r#"{"ok":false,"error":"Maximum screen source slots reached"}"#;
+            let resp = format!(
+                "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+                msg.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            return;
+        }
+        let mut m = SlotMetrics::new(source_id.clone());
+        m.connected = true;
+        slots.insert(source_id.clone(), m);
+    }
+
+    let _guard = SlotGuard {
+        source_id: source_id.clone(),
+        is_primary,
+    };
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+    let caps = {
+        let cfg = state.config.lock().unwrap();
+        video_capabilities_flags(cfg.advanced_mode && cfg.screen.multi_source_enabled)
+    };
+    let hdr = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselune-screen\r\nX-PulseLune-Source: {source_id}\r\nX-PulseLune-Caps: {caps}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+
+    let mut capture: Option<Capture> = None;
+    let mut display_id = String::new();
+    let mut heartbeat = Instant::now();
+    let mut sample_start = Instant::now();
+    let mut sample_frames = 0u64;
+    let mut sample_bytes = 0u64;
+    let mut pacing = Pacing::default();
+    let mut generation = SESSION.load(Ordering::Acquire);
+    let mut cfg = {
+        let s = state.config.lock().unwrap();
+        slot_config_for(&s, &source_id).unwrap_or_else(|| s.screen.clone())
+    };
+
+    loop {
+        let studio_snapshot = state.config.lock().unwrap().clone();
+        if peer != studio_snapshot.target_ip.parse().ok() {
+            break;
+        }
+        let Some(next_cfg) = slot_config_for(&studio_snapshot, &source_id) else {
+            // Secondary slot removed or multi-source disabled -> clear cleanly without affecting primary.
+            let _ = stream.write_all(&blank());
+            break;
+        };
+        if cfg != next_cfg {
+            cfg = next_cfg;
+            pacing = Pacing::default();
+        }
+        let current = SESSION.load(Ordering::Acquire);
+        if generation != current {
+            generation = current;
+            capture = None;
+            pacing = Pacing::default();
+            if stream.write_all(&blank()).is_err() {
+                break;
+            }
+            heartbeat = Instant::now();
+        }
+        if !is_active() || studio_snapshot.panic_active {
+            capture = None;
+            sample_start = Instant::now();
+            sample_frames = 0;
+            sample_bytes = 0;
+            if heartbeat.elapsed() >= Duration::from_secs(1) {
+                if stream.write_all(&blank()).is_err() {
+                    break;
+                }
+                heartbeat = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        if capture.is_none() || display_id != cfg.display {
+            capture = None;
+            match Capture::open(&cfg.display) {
+                Ok(c) => {
+                    capture = Some(c);
+                    display_id = cfg.display.clone();
+                    if is_primary {
+                        *error_slot().lock().unwrap() = String::new();
+                    }
+                    if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                        m.error.clear();
+                    }
+                }
+                Err(e) => {
+                    if stream.write_all(&blank()).is_err() {
+                        break;
+                    }
+                    if is_primary {
+                        FRAMES.store(0, Ordering::Relaxed);
+                        if is_active() {
+                            *error_slot().lock().unwrap() = e.clone();
+                        }
+                    }
+                    if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                        m.error = e;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+            }
+        }
+        let tick = Instant::now();
+        let c = capture.as_mut().unwrap();
+        let requested = cfg.quality;
+        let actual = pacing.quality(&cfg);
+        cfg.quality = actual;
+        let result = c.frame(&studio_snapshot, &cfg, 16);
+        cfg.quality = requested;
+        match result {
+            Ok(Some((width, height))) => {
+                if !is_active() || generation != SESSION.load(Ordering::Acquire) {
+                    continue;
+                }
+                let header = CamFrameHeader {
+                    flags: 0,
+                    width,
+                    height,
+                    fps: cfg.fps as u16,
+                    sync_offset_ms: 0,
+                    payload_len: c.jpeg.len() as u32,
+                };
+                if stream
+                    .write_all(&header.encode())
+                    .and_then(|_| stream.write_all(&c.jpeg))
+                    .is_err()
+                {
+                    break;
+                }
+                pacing.observe(&cfg, tick.elapsed());
+                if is_primary {
+                    QUALITY.store(actual as u32, Ordering::Relaxed);
+                    FRAMES.fetch_add(1, Ordering::Relaxed);
+                    WIDTH.store(width as u32, Ordering::Relaxed);
+                    HEIGHT.store(height as u32, Ordering::Relaxed);
+                }
+                if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                    m.frames += 1;
+                    m.width = width as u32;
+                    m.height = height as u32;
+                    m.error.clear();
+                }
+                sample_frames += 1;
+                sample_bytes += c.jpeg.len() as u64;
+                heartbeat = Instant::now();
+            }
+            Ok(None) => {
+                if heartbeat.elapsed() >= Duration::from_secs(1) {
+                    let heartbeat_packet = CamFrameHeader {
+                        flags: 0,
+                        width: 0,
+                        height: 0,
+                        fps: cfg.fps as u16,
+                        sync_offset_ms: 0,
+                        payload_len: 0,
+                    };
+                    if stream.write_all(&heartbeat_packet.encode()).is_err() {
+                        break;
+                    }
+                    heartbeat = Instant::now();
+                }
+            }
+            Err(e) => {
+                if stream.write_all(&blank()).is_err() {
+                    break;
+                }
+                if is_primary {
+                    FRAMES.store(0, Ordering::Relaxed);
+                    if is_active() {
+                        *error_slot().lock().unwrap() = e.clone();
+                    }
+                }
+                if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                    m.error = e;
+                }
+                capture = None;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+        let elapsed = sample_start.elapsed().as_secs_f64();
+        if elapsed >= 1.0 {
+            let fps_x10 = (sample_frames as f64 * 10.0 / elapsed) as u32;
+            let kbps = (sample_bytes as f64 * 8.0 / 1000.0 / elapsed) as u32;
+            if is_primary {
+                FPS_X10.store(fps_x10, Ordering::Relaxed);
+                KBPS.store(kbps, Ordering::Relaxed);
+            }
+            if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                m.fps = fps_x10 as f32 / 10.0;
+                m.kbps = kbps;
+            }
+            sample_start = Instant::now();
+            sample_frames = 0;
+            sample_bytes = 0;
+        }
+        std::thread::sleep(
+            Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64).saturating_sub(tick.elapsed()),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::PrivacyMask;
+    #[test]
+    fn adaptive_quality_respects_limits_and_recovers() {
+        let mut cfg = ScreenConfig::default();
+        let mut p = Pacing::default();
+        for _ in 0..50 {
+            p.observe(&cfg, Duration::from_millis(50));
+        }
+        assert_eq!(p.quality(&cfg), 60);
+        for _ in 0..60 {
+            p.observe(&cfg, Duration::from_millis(8));
+        }
+        assert_eq!(p.quality(&cfg), 62);
+        cfg.quality = 55;
+        assert_eq!(p.quality(&cfg), 50);
+        cfg.adaptive = false;
+        assert_eq!(p.quality(&cfg), 55);
+    }
+    #[test]
+    fn stop_clears_the_last_frame() {
+        let packet = CamFrameHeader::decode(&blank()).unwrap();
+        assert!(packet.is_privacy_muted());
+        assert_eq!(packet.payload_len, 0);
+    }
+    #[test]
+    fn scales_without_upscaling() {
+        assert_eq!(scaled_size(3840, 2160, 1920), (1920, 1080));
+        assert_eq!(scaled_size(1280, 720, 1920), (1280, 720));
+    }
+    #[test]
+    fn privacy_mask_and_overlap_cover_private_window_only() {
+        let overlap = compute_overlap_rect((0, 0, 1920, 1080), (1800, 100, 2200, 500));
+        assert_eq!(overlap, Some((1800, 100, 1920, 500)));
+        assert_eq!(compute_overlap_rect((0, 0, 1920, 1080), (1920, 0, 2500, 500)), None);
+        let mut px = vec![255u8; 4 * 4 * 4];
+        apply_rect_mask_bgra(&mut px, 4, 4, 1, 1, 2, 2);
+        assert_eq!(&px[0..4], &[255, 255, 255, 255]); // corner untouched
+        assert_eq!(&px[(1 * 4 + 1) * 4..(1 * 4 + 1) * 4 + 4], &[0x12, 0x0B, 0x07, 0xFF]); // masked
+    }
+    #[test]
+    fn crop_region_validates_and_clamps() {
+        let reg = ScreenRegion { x: 100, y: 100, w: 500, h: 400 };
+        assert_eq!(compute_crop_region(1920, 1080, &reg).unwrap(), (100, 100, 500, 400));
+        let off = ScreenRegion { x: 1915, y: 0, w: 100, h: 100 };
+        assert!(compute_crop_region(1920, 1080, &off).is_err());
+        let mask = PrivacyMask { x: 0, y: 0, w: 100, h: 50, label: "chat".into() };
+        assert!(mask.valid());
+    }
+    #[test]
+    fn stage_commit_and_cancel_protect_privacy_and_mode() {
+        let mut cfg = StudioConfig::default();
+        cfg.private_video_apps.insert("discord.exe".into());
+        let mut priv_screen = cfg.screen.clone();
+        priv_screen.source_kind = CaptureSourceKind::Window;
+        priv_screen.target_hwnd = 999;
+        priv_screen.target_exe = "Discord.exe".into();
+        assert!(stage_transition(&cfg, priv_screen, None).is_err());
+
+        let mut multi_screen = cfg.screen.clone();
+        multi_screen.multi_source_enabled = true;
+        assert!(stage_transition(&cfg, multi_screen.clone(), None).is_err());
+        cfg.advanced_mode = true;
+        let diff = stage_transition(&cfg, multi_screen, None).unwrap();
+        let tid = diff["transition_id"].as_u64().unwrap();
+        assert!(cancel_transition(Some(tid)));
+        assert!(take_staged_transition(tid).is_err());
+    }
+}

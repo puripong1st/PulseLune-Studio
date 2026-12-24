@@ -1,0 +1,261 @@
+# บันทึกความคืบหน้า
+
+## 2026-12-23 · ตรวจไฟล์ส่งมอบรอบสุดท้ายผ่าน
+
+ตรวจ hash ของ Setup ตรงกับ .sha256 อ่านไฟล์จาก ZIP เทียบ HANDOFF, GLOSSARY, รายงาน, UI และ config.rs ตรงกับ workspace ไม่พบ deck.rs หรือเส้นทางส่งออกเก่าในซอร์สปลั๊กอิน Log จาก libobs ระบุ v0.3.1 ถูกต้อง ทวน Sender และ UI ผ่านอีกครั้งหลัง build สุดท้าย ผู้ใช้กำหนดพักก่อน 0.4
+
+## 2026-12-23 · จบ 0.3.1 และพักตามคำสั่ง
+
+ถอดตัวเชื่อมภายนอก ป้องกันเขียนทับค่าที่เสีย แก้ข้อความรุ่น และรวมเอกสารใน ZIP ทวน Rust 24 รายการ UI 16 จุดต่อขนาด Sender และ libobs ผ่าน รายละเอียดใน [รายงาน](release-0.3.1.md) และ [เฟส](phases/0.3.1.md) ไม่เริ่ม 0.4 จนกว่าผู้ใช้ให้ทำต่อ ยังไม่ทดสอบสองเครื่องและการติดตั้งบนเครื่องสะอาด
+
+## 2026-12-23 · เริ่มพัฒนาหลังผู้ใช้อนุมัติ
+
+เริ่มงาน 0.3.1-1 รัน UDP เดี่ยว ก่อนถอดต้นแบบ UR-DECK และทดสอบ workspace ผลรอการตรวจ ไม่มีการอนุมัติเพิ่มที่ต้องขอสำหรับงานตามแผนนี้
+
+2026-12-23 เริ่มขยายแผนทั้งแปดเฟส ตรวจซอร์ส Sender ระบุ 0.3.1 และตัวติดตั้งล่าสุดที่พบ 0.3.0 จุดเสี่ยงคือการสับสนระหว่างงานที่ตกลงกับงานที่ผ่านทดสอบแล้ว
+
+[สถานะปัจจุบัน](../HANDOFF.md) · [แผนรายเฟส](phases/README.md)
+
+## 2026-12-23 · ตั้งต้นประวัติจากหลักฐานเดิม
+
+- [0.3.0](phases/0.3.0.md) มีตัวติดตั้งจริง ผลทดสอบเดิมอยู่ใน README
+- [0.3.1](phases/0.3.1.md) บันทึกเดิม dist/031-tests.log แสดง OBS ผ่าน 5 ล้มเหลว 1 ที่ UDP RTT ไม่ได้รับ PONG ยังสรุปสาเหตุไม่ได้
+- เปลี่ยนทิศทางจากตัวเชื่อมภายนอกเป็น [Deck ภายใน](pulselune-deck.md) ทดสอบตรรกะจำลองใน Node เดิมผ่าน ยังไม่ใช่ผลบนมือถือจริง
+- รอบนี้เขียน AGENTS.md, README.md, HANDOFF.md, docs/phases และ docs/PROGRESS.md ติดตั้ง karpathy-guidelines ใน .agents/skills ตรวจเนื้อหาตรงกับ commit ที่ระบุใน HANDOFF.md ไม่มีการแก้ runtime หรือรันชุด Rust ซ้ำเพราะเป็นงานเอกสารและสกิล
+- งานถัดไปให้ทวน UDP และแยกต้นแบบที่เลิกใช้ตามเฟส 0.3.1 การย้อนการเปลี่ยนแปลงเอกสารให้เก็บประวัติเดิมและเพิ่มบันทึกแก้ไข
+
+## รูปแบบรายการใหม่ ให้ต่อท้ายทุกจุดตรวจ
+
+```md
+## YYYY-MM-DD · เฟส · ชื่องาน · สถานะ
+- คำขอและเกณฑ์รับ
+- ไฟล์ที่เปลี่ยนและพฤติกรรมจริง
+- คำสั่งทดสอบ รุ่น สภาพแวดล้อม ผลวัดและตำแหน่งหลักฐาน
+- สิ่งที่ยังไม่ทดสอบ เหตุผล ปัญหา และความเสี่ยง
+- วิธีคืนค่า
+- ขั้นต่อไปพร้อมไฟล์เริ่มต้น
+```
+
+## 2026-12-23 · ตรวจเอกสารส่งต่อ · ผ่าน
+
+ตรวจเอกสาร 14 ไฟล์ด้วย PowerShell โดยใช้ Test-Path ตรวจลิงก์ภายใน 74 จุด พบปลายทางครบ มีเอกสาร 9 เฟสและสารบัญ ตรวจ SKILL.md เทียบกับ GitHub แล้วตรงกันหลังปรับรูปแบบขึ้นบรรทัดใหม่ งานค้างในซอร์สยังอยู่ที่ 0.3.1
+
+## 2026-12-23 · แผน Q1–Q35 พร้อมทบทวน
+
+ปรับ HANDOFF.md และ docs/phases/README.md พร้อมไฟล์เฟส 0.3.1 ถึง 1.0 ครบ 8 เฟส ใช้ Select-String ตรวจพบเกณฑ์ตรวจรับ 33 งาน ตรงกับจำนวนงานที่อ่านกลับจากหน้าแผน ตรวจปลายทางไฟล์ภายใน 81 จุดด้วย Test-Path ผ่าน ยังไม่ได้รัน Rust หรือวัดฮาร์ดแวร์เพราะรอบนี้วางแผนเท่านั้น เก็บฐานเดิมไว้ก่อนหัวข้อแผนงานย่อย หากเปลี่ยนข้อกำหนดให้แก้เฉพาะหัวข้อที่เกี่ยวข้องและเก็บประวัติ หลังอนุมัติเริ่มที่ 0.3.1-1 ใน HANDOFF.md
+
+## 2026-12-23 · 0.4 · เริ่มหลังอนุมัติ · planned
+- อ่านเอกสารตามลำดับครบ ตรวจซอร์สแยกไบนารีเดิม: Rust 24 ผ่านและ Sender smoke ผ่านนอก sandbox; ภายใน sandbox UDP/localhost ล้มเหลว จึงทวนภายนอกโดยไม่เปลี่ยน timeout
+- Setup SHA256 ตรงไฟล์กำกับ รากไม่มี Git สำรองก่อนแก้ใน dist/backups/phase-0.4-start/
+- เปลี่ยน HANDOFF และเฟส 0.4 ระบุคำสั่งล่าสุดให้รายงานแล้วถามก่อนเฟสถัดไป งานถัดไป 0.4-1 config.rs/server.rs ยังไม่เผยแพร่รุ่นใหม่
+
+
+## 2026-12-23 · 0.4-1/2/3/5 · จุดตรวจโค้ดแรก · implemented / tested เฉพาะ unit
+- เปลี่ยน `config.rs`, `server.rs`, `audio.rs`, `camera.rs`, `main.rs`, `pulselink-dsp/src/lib.rs`, `ui/index.html`: preview โปรไฟล์พร้อม revision, บันทึกก่อน apply, undo/redo เฉพาะมิกซ์, backup schema เดิม, เลือก duck เกม/แชต/เพลง, ไมค์เฉพาะคู่ที่อนุญาต และ Panic ฝั่ง Sender
+- `cargo test --manifest-path components/pulselink/Cargo.toml --workspace --locked --offline` ผ่าน 30 รายการนอก sandbox (5 DSP + 6 OBS + 4 proto + 15 Sender) ใน sandbox การทดสอบ save เกิด Access denied ที่ rename หลัง sync_all; ทวนภายนอกผ่านโดยไม่แก้โค้ด
+- ผู้ใช้ยืนยันเครื่องพัฒนานี้เป็นเครื่องสตรีม และมีเครื่องเกม/ไมค์สองตัวพร้อมทดสอบ ต้องวัดสองบทบาทจริงแยกกัน
+- ยังไม่ผ่านเฟส: ยังไม่มีผลเสียงจริง/เปลี่ยนไมค์จริง/ภาระระหว่างเล่นเกม; headphone mixer, privacy โปรเซสลูก, Adaptive Layout และการตรวจ UI ยังมีงาน ต้องไม่ใช้ unit test แทนการตรวจรับ
+- ยังไม่แพ็กหรือเผยแพร่ ไบนารีใน dist/stage ยังคงเป็นฐาน 0.3.1 เดิม คืนค่าซอร์สจาก `dist/backups/phase-0.4-start/`; settings เดิมจะเก็บเป็น `settings.pre-0.4.json` ก่อนการบันทึกแรกเมื่อ schema เก่า
+- ถัดไปทวนความปลอดภัย runtime และ UI, สร้างไบนารีทดสอบแยกโฟลเดอร์ ไม่ทับตัวติดตั้งเดิม
+
+## 2026-12-23 · 0.4-4 · แก้ข้อสรุป UI และออกแบบ scrollbar · planned
+- ผู้ใช้ขอเปลี่ยนแถบเลื่อน native สีเทาที่ไม่เข้ากับแอป: ใช้รางโปร่ง หัวเลื่อนขอบมนฟ้าอมม่วง ไม่มีลูกศร คง native scrolling และ keyboard ไม่เพิ่ม animation/polling
+- เปลี่ยนเฉพาะ `ui/glass.css` และสคริปต์ตรวจ layout ที่เกี่ยวข้อง เกณฑ์รับ: ภาพยาว 20/100 แอปไม่มีแถบเทาหรือปุ่มลูกศร แถบไม่ทับปุ่ม ยังคงเลื่อนในแผงและมี focus/forced-colors รองรับ
+- ตรวจภาพพบว่า UI test เดิมสั่ง window 390 แต่ไม่ได้ยืนยัน innerWidth จริง ภาพมีส่วนถูกตัด จึงยกเลิกข้อสรุป mobile ผ่านก่อนหน้า ต้องบังคับ iframe viewport และ assert ความกว้างจริงก่อนทดสอบซ้ำ
+- ยังไม่เผยแพร่ คืนค่า scrollbar ได้จาก CSS ใน `dist/backups/phase-0.4-start/`; ถัดไปแก้ CSS และทวนภาพ/geometry บน viewport จริง
+
+## 2026-12-23 · 0.4 · จุดส่งต่อชุดพัฒนาและ scrollbar · implemented / tested ในเครื่องสตรีม ยังไม่ released
+
+### สถานะตามรหัสงาน
+
+| งาน | โค้ดและผลที่ยืนยันแล้ว | งานที่ยังไม่ผ่าน |
+| --- | --- | --- |
+| 0.4-1 | preview/revision, บันทึกก่อน apply, undo/redo หนึ่งระดับ, สำรอง schema, รักษา Mute/private/Panic ผ่าน unit และ API | ตรวจค่าผู้ใช้จริงและครบทุกอุปกรณ์ |
+| 0.4-2 | ducking แยกเกม/แชต/เพลงผ่าน unit, ค่า OBS 30% บันทึกผ่าน API | เสียงจริง, สไลเดอร์หูฟัง/OBS เชื่อมและ Mute สองฝั่ง, กันเสียงแรกของโปรเซสลูก |
+| 0.4-3 | เลือกเฉพาะไมค์หลัก/สำรองที่อนุญาตและปฏิเสธ default ที่ไม่ได้เลือก ผ่าน unit | ถอดเสียบไมค์จริงและวัดเวลาฟื้น/เสียงขาด Scanner ประมาณ 4 วินาที ไม่ใช่ instant failover |
+| 0.4-4 | Adaptive panels/tabs/search และ scrollbar Liquid Glass; UI 36 กรณีด้วย iframe innerWidth จริง 390/1180 และ native panel scroll ผ่าน | ภาษาอังกฤษเต็ม, keyboard ทุกปุ่ม, Windows DPI จริง/หน้าต่างย่อ |
+| 0.4-5 | Deck ในเครื่อง, Mute เป้าหมายแยกจาก Unmute ใน tray, Panic ฝั่ง Sender, ระงับ auto profile ขณะแชร์; API ซ้ำ/restart ผ่าน | tray/UI สองทางจริง, ล็อกเกมขณะสองเกมจริง, ภาระสองเครื่อง |
+
+### ผลทดสอบและสิ่งที่แก้ข้อสรุป
+
+- `cargo test --manifest-path components/pulselink/Cargo.toml --workspace --locked --offline` ผ่าน 30 รายการนอก sandbox บันทึก `dist/04-tests-final.log`; ภายใน sandbox เคยล้มเหลว UDP และ rename settings จึงไม่ใช้ผลนั้นตัดสินโค้ด
+- `cargo build --manifest-path components/pulselink/Cargo.toml --release --locked --offline -p pulselink-studio -p pulselink-obs` สำเร็จ สร้าง `dist/dev-0.4/` แยกจาก 0.3.1
+- พบสำเนา Sender ถูกคัดลอกก่อน build รอบ scrollbar จบ ทำให้ hash ไม่ตรง เปลี่ยนมารอ build จบแล้วคัดลอกใหม่ ตรวจ target กับ dev hash ตรง และทวน API/UI ใหม่กับไบนารีสำเนาจริง ไม่ใช้รอบสำเนาเก่าเป็นหลักฐาน scrollbar
+- `python scripts/test-phase-04.py --ui` ผ่าน API และ 36 UI cases รอบสุดท้าย `dist/04-api-ui-glass-verified.log`: 390/1180 CSS px ที่ assert innerWidth, Chromium scale 100/125/150%, แอปจำลอง 1/20/100 และ fixture th/en ยังไม่ใช่คำแปลอังกฤษผ่านทั้งโปรแกรม
+- แก้ข้อสรุปเดิมที่ใช้ `--window-size` โดยไม่ยืนยัน viewport ยกเลิกผล mobile เก่า ตรวจภาพรอบใหม่ `dist/04-ui-1180.png` และ `dist/04-ui-390.png` แล้ว ไม่มีแถบเทาหรือลูกศรในแผง ใช้ native scrolling ไม่เพิ่ม timer/animation
+- `python scripts/test-obs.py --plugin dist/dev-0.4/obs/pulselune-obs.dll` ผ่าน libobs 33.0.3 พบ Source สามรายการและ Audio Return log ระบุ v0.4.0-dev.1 ปิดสะอาด ไม่มีการแก้ฉากหรือปลั๊กอินที่ติดตั้ง
+- `scripts/build.ps1` ปฏิเสธรุ่น Sender/OBS dev ที่ไม่ตรง installer 0.3.1 ตามที่ตั้งใจ ก่อนเปลี่ยน stage เพื่อป้องกันทับชุดเดิม
+- `package-notices.py --output dist/dev-0.4/licenses/THIRD-PARTY-NOTICES.txt` รวบรวม 72 dependency notices เก็บใบอนุญาตต้นฉบับ ไม่มีการแก้โครงการภายนอก
+
+### ผลวัดและข้อจำกัด
+
+เครื่องสตรีม: Core i5-12500H 16 logical CPUs, RAM 8,269,017,088 bytes, Intel UHD Graphics driver 30.0.101.1660, Windows 11 Home Single Language build 26200, libobs 33.0.3
+
+`python scripts/measure-idle.py <exe> --seconds 20` ใช้ LOCALAPPDATA ชั่วคราว UI/ภาพ/เสียงปิด: ฐาน 0.3.1 CPU 0.0145% ของเครื่อง, peak WS 15.50 MiB/private 3.80 MiB; dev CPU 0.0097%, peak WS 14.41 MiB/private 3.68 MiB; process write bytes 0 ทั้งคู่ (`dist/04-idle-baseline.json`, `dist/04-idle-development.json`) วัด dev ก่อนเปลี่ยน CSS scrollbar ไม่มีการเปลี่ยน runtime idle หลังจากนั้น
+
+เป็นตัวอย่างสั้นเครื่องเดียว ไม่สรุปว่าประสิทธิภาพเกมดีขึ้น ไม่ได้วัด GPU/disk-only/p99/latency/OBS missed frames/เสียงจริงหรือ Wi-Fi/LAN ผู้ใช้ยืนยันว่ามีเครื่องเกมและไมค์สองตัวพร้อมตรวจ แต่ยังไม่มีการทดสอบสองเครื่องจริง
+
+### ไฟล์และการคืนค่า
+
+เปลี่ยน `pulselink-studio/src/{config,server,audio,camera,main}.rs`, `pulselink-dsp/src/lib.rs`, `ui/{index.html,glass.css}`, Cargo.toml ของ Sender/OBS และ Cargo.lock; เพิ่ม `scripts/test-phase-04.py`, `scripts/measure-idle.py`; ปรับ `scripts/{test-obs.py,package-source.py,package-notices.py,build.ps1}` และเอกสาร README/HANDOFF/phase index/PROGRESS พร้อม [คู่มือชุดพัฒนา](testing-0.4.md) และ [ADR](adr/0005-profile-mix-and-microphone-permissions.md)
+
+สำรองก่อนแก้ใน `dist/backups/phase-0.4-start/` การคืนค่าต้องปิดโปรแกรม เก็บ settings ปัจจุบันไว้ก่อนคืน settings.pre-0.4.json และไบนารี/DLL เดิม ชุด dev ไม่ติดตั้งทับผู้ใช้ ไม่สร้าง installer หรือประกาศเฟสผ่าน
+
+**ถัดไป:** สร้างการทดสอบเสียงสังเคราะห์รวมโปรเซสลูกเพื่อแก้ขอบเขต capture/สิทธิ์ก่อนทำ headphone mix สองฝั่งเต็ม จากนั้นตรวจไมค์จริงและวัดเครื่องเกมแยก OBS ตาม [คู่มือ](testing-0.4.md) ยังไม่เริ่ม 0.5 และยังไม่ถามข้ามเฟสจน 0.4 ผ่าน
+
+## 2026-12-23 · 0.4 · ตรวจลิงก์และความตรงของ artifact
+- พบลิงก์สัมพัทธ์ 3 จุดใน PROGRESS ที่คัดหัวข้อจากเฟสมาแล้วฐานพาธต่างกัน แก้เป็น testing-0.4.md และ adr/0005-profile-mix-and-microphone-permissions.md ก่อนแพ็กซอร์สใหม่
+- ตรวจ hash ของ release target กับ Sender/OBS ใน dist/dev-0.4 ตรงกัน บันทึก source file hashes 50 ไฟล์ใน build-manifest.json ต้องแพ็ก source ZIP ซ้ำหลังบันทึกจุดนี้แล้วตรวจทุกไฟล์ใน ZIP เทียบ workspace
+- ยังไม่ released; source/ไบนารีชุด dev แยกจากตัวติดตั้ง 0.3.1 เดิม ไม่มีการติดตั้งทับผู้ใช้ ขั้นถัดไปตาม testing-0.4.md และงานค้าง 0.4
+
+## 2026-12-23 · 0.4 · ตรวจส่งต่อชุดพัฒนา · tested ในเครื่อง
+- ตรวจ source ZIP เทียบ workspace ครบ 348 ไฟล์ และ hash ซอร์สใน manifest 50 ไฟล์ตรง ตรวจ Markdown links 115 จุดผ่าน ตรวจ Sender/OBS เทียบ release target ตรง และ Setup 0.3.1 ยังตรง SHA256 เดิม
+- หลักฐาน `dist/04-artifact-verification.log`; `dist/dev-0.4/SHA256SUMS.txt` กำกับไบนารี ใบอนุญาต manifest และ source ZIP แพ็กซอร์สซ้ำหลังบันทึกเอกสารจุดนี้และตรวจอีกครั้งก่อนส่งต่อ
+- scrollbar ใหม่ผ่านภาพและการเลื่อนจริงในแผง 20/100 แอป UI 36 กรณีผ่านบน viewport จริง 390/1180 ไม่มีการใช้ผล window-size ที่คลาดเคลื่อนเป็นหลักฐาน
+- ยังไม่ released และไม่ผ่านเฟส 0.4: หูฟังสองฝั่ง/โปรเซสลูก/เสียงจริง/ไมค์จริง/English เต็ม/วัดเครื่องเกมจริงยังค้าง งานถัดไปตาม testing-0.4.md ไม่เริ่ม 0.5
+
+## 2026-12-23 · 0.4 เสียงรอบต่อ · planned ตามคำสั่งล่าสุด
+- ผู้ใช้ให้ทำส่วนเสียงให้เสร็จ ใช้แบบจำลองได้ และอนุญาตตัดไมค์สำรอง เนื่องจากเครื่องสตรีมไม่มีไมค์ ไม่ถือข้อมูลเดิมที่ว่าไมค์สองตัวพร้อมตรวจเป็นข้อเท็จจริงล่าสุด
+- ปรับ 0.4-3 เป็นไมค์หลักที่อนุญาตตัวเดียว เมื่อหาย/ไม่เลือกต้องเงียบ ไม่เลือก default หรืออุปกรณ์อื่น ไม่ปลด Mute จำลองการหาย/กลับมาและ legacy migration แทนถอดเสียบจริง โดยแยกผลจำลองจากฮาร์ดแวร์
+- ทำมิกซ์รายแอป: OBS 0–200%, หูฟังผ่าน Windows session volume 0–100% ตามขอบเขต API, link ระดับในช่วงที่ทั้งคู่รองรับ, Mute แยกฝั่งและ reset โดยรักษา Mute ค่า Windows เปลี่ยนตามคำสั่งผู้ใช้และค่าที่ผู้ใช้อนุญาตให้จำ
+- เก็บระดับหูฟัง/link/Mute เป็นค่ากลางเหนือโปรไฟล์ แยกการส่ง OBS เดิม ไม่เพิ่มงานวาดหรือจับเสียงเพื่อแสดงปุ่ม ทำ sample test ด้วยเสียงสังเคราะห์และตรวจการแพ็ก/ถอดแพ็กผ่านโปรโตคอลจริง
+- ต้องพิสูจน์ความเป็นส่วนตัว process tree แยกจากแบบจำลอง DSP: API native รวมลูก ไม่อ้างว่า mock พิสูจน์เสียงลูกจริงได้ จะบันทึกข้อจำกัดและปิดเส้นทางที่ยืนยันสิทธิ์ไม่ได้
+- สำรองก่อนเปลี่ยน schema/แพ็กเกจใน dist/backups/phase-0.4-audio-start; migration ต้องสำรอง schema 1 เป็น settings.pre-0.4-audio.json และคงต้นฉบับ legacy ไว้ ห้ามเขียนทับสำเนา
+- ก่อนแก้ทวนไบนารี dev.1 ด้วย python scripts/test-phase-04.py ผ่าน API ไม่มีการจับเสียงจริง ขอบเขตรอบนี้ยังไม่ใช่ผลสองเครื่องและยังไม่ข้าม 0.5
+- เกณฑ์ตรวจ: unit samples สองแอป/สองฝั่ง, link/unlink, mute/reset, ducking แยกช่อง, private/Panic, schema backup/legacy mic สำรอง; API/UI/migration/restart; ทวน Rust และ libobs; วัดภาระ local เทียบฐานพร้อมข้อจำกัด
+
+## 2026-12-23 · 0.4 audio · compile checkpoint
+- เพิ่ม mixer.rs, API /api/app_mix, gain OBS เคารพ mute กลาง, Windows session volume แบบ transaction และ schema 2; ตัด mic_backup_device_id จาก runtime
+- cargo test --workspace --locked --offline รอบแรกหยุด E0500 เพราะ closure ที่ save cfg ยืม headphone control จาก cfg อยู่ แก้โดย clone control ของคำสั่งก่อนสร้าง closure ยังไม่มีผลผ่านใหม่ในจุดนี้
+- ขั้นต่อไปทวน compile แล้วเพิ่ม sample/packet simulation และ UI สองฝั่ง สำรองคืนได้ที่ dist/backups/phase-0.4-audio-start
+
+## 2026-12-23 · 0.4 audio · แบบจำลองผ่าน / ขอบเขต native แยกชัด
+- Rust 36 รายการผ่าน (5 DSP + 6 OBS + 4 proto + 21 Sender) รวม Discord 30% หูฟัง 100% และอีกแอปผ่าน PCM/UDP loopback, link/unlink/reset รักษา mute, unknown/private/Panic จาก sample แรกของ input ที่แยกแล้ว, ไมค์ตัวเดียวหาย/กลับ, schema 1 backup เก็บ mic_backup เดิมแต่ไม่เลือกใช้อีก
+- เพิ่มระดับหูฟังและ OBS แยกกับ Mute กลาง, ใช้ Windows session volume เฉพาะค่าที่ผู้ใช้สั่งหรือจำไว้สำหรับ session ใหม่ ไม่ปรับ master endpoint ไม่ enumerate COM ใน audio hot path และไม่ปลด Windows Mute เมื่อปรับแค่ระดับ
+- พบขอบเขต native ไม่สามารถแก้ด้วยการจำลอง: process-tree capture รวมลูกก่อนเข้ามิกเซอร์ และไม่รับรองแหล่งก่อน session-volume เพื่อไม่ปล่อยข้อมูลส่วนตัว เปลี่ยน native app capture เป็น hold เมื่อ private_new_apps หรือรายการส่วนตัวมีผล (ค่าเริ่มต้น hold) ไมค์ยังแยกได้ UI/API บอก capability false และเหตุผล ไม่อ้างว่าโมเดลคือแหล่งจริง
+- นี่เป็น safety gate ไม่ใช่การทำ native capture ให้รองรับครบ: ถ้าไม่ใช้ privacy filter native ยังส่งได้ตามเดิม แต่ไม่อนุญาตลด/ปิดหูฟังที่ทำให้ OBS เปลี่ยนโดยไม่ตั้งใจ ต้องมี isolated input/virtual audio route ที่ทดสอบแล้วก่อนใช้งานแยกจริง การชดเชย gain ไม่กู้เสียงที่ Windows mute ไปแล้ว
+- ตัด mic backup ตามผู้ใช้ ไม่สร้างผลถอดเสียบจริง ไม่มีผลสองเครื่อง ตัวเลข performance เดิมไม่ใช้กับรอบเสียงใหม่นี้ ขั้นถัดไป build dev.2, ทวน API/UI และแพ็กพร้อมข้อจำกัด
+
+## 2026-12-23 · 0.4 audio · API ผ่าน / UI พบและแก้ regression
+- ไบนารี dev.2 ตรง hash ของ release target; API ผ่าน dual controls/link/mutes/reset, single mic, profile/undo/private/Panic และ schema 2 backup รวมการบันทึกล้มเหลว
+- UI case แรก 1180/100%/1 แอป/ไทย ล้มเหลว cross-page search หลังตัด label ไมค์สำรอง เพราะ label ไมค์หลักเดิมชื่อเพียง อุปกรณ์ จึงค้นคำว่า ไมค์ ไม่เจอ แก้เป็น ไมค์เครื่องเกม ซึ่งอธิบายบทบาทถูกต้องด้วย
+- ต้อง rebuild Sender ก่อนทวน UI รอบใหม่ ไม่ใช้ผล API ก่อนหน้านี้แทนการตรวจ UI หลังแก้ ขั้นถัดไปรอ Rust จบ แล้ว build และคัดลอกเมื่อ hash ตรง
+
+## 2026-12-23 · 0.4 audio · แบบจำลองให้ผู้ใช้ลองในแอป · planned
+- เพิ่มหน้าต่างทดลองมิกเซอร์แบบเงียบ เรียก /api/audio/simulate ใช้ AppControls และ app_obs_gain ตัวเดียวกับ core แสดงสัญญาณสมมติแยกหูฟัง/OBS ทดลองแอปใหม่/Panic/link/Mute/reset ได้โดยไม่ใช้ไมค์ ไม่ส่งออกเสียง ไม่เปิดอุปกรณ์ และไม่เขียน settings จริง
+- โมเดลรับ 1–8 input ที่แยกแล้ว ชี้ชัดว่าไม่ใช่แหล่ง Windows native ไม่ลดระดับความเป็นส่วนตัวหรือเปิด capture จริงเพื่อให้ demo ดูทำงาน
+- เกณฑ์: API ทดลองไม่เปลี่ยน config บนดิสก์/หน่วยความจำ, unknown app/Panic OBS peak=0 แต่หูฟังคงเดิม, link/invalid range ถูกต้อง, UI เปิด/ปิดได้ทั้ง 390/1180 และ focus ไม่หลุดหน้าต่าง
+
+## 2026-12-23 · 0.4 audio · จุดตรวจ API/UI และ lock
+- API simulator ไม่แก้ settings, dual controls/link/mutes/reset, single mic/migration/Panic และ UI 36 กรณีผ่าน รวมเปิด/ปิดแบบจำลองบน viewport จริง 390/1180; libobs 33.0.3 โหลด dev.2 ผ่าน; Rust รอบก่อน 37 ผ่าน
+- เพิ่ม guard ไม่เปิด modal แบบจำลองขณะแหล่งจริงทำงาน และปิด modal เมื่อมีการเริ่มแชร์จากอีกทาง เพื่อไม่ขวางปุ่มฉุกเฉิน ปุ่มปิด dialog ตรึงไว้ขณะเลื่อน
+- ตรวจโค้ดพบ native volume enumeration อยู่ใต้ config lock จึงย้าย native I/O ออก ใช้ version ตรวจ proposal ก่อน commit หาก profile/Panic แทรกให้ rollback Windows volume ไม่เขียนทับสถานะใหม่ กำลังทวน Rust ก่อน build ใหม่
+- idle 20.14 วินาที dev.2 รอบก่อน CSS/modal guard: CPU 0.0242% ของเครื่อง, peak WS 14.48 MiB/private 3.73 MiB, process write bytes 0 บนเครื่องสตรีม i5-12500H/16 logical/RAM ~8GB/Intel UHD/Windows 26200 ไม่ใช่เกมหรือผลสองเครื่อง และไม่สรุปว่าดีขึ้นจากตัวอย่างสั้น
+
+## 2026-12-23 · 0.4 audio · transaction simulation ผ่าน
+- ย้าย Windows I/O ออก config lock แล้วตรวจ config_version อีกครั้งตอน commit; การเปลี่ยน profile/Panic ที่แทรกทำให้ proposal ถูกปฏิเสธและ native transaction ย้อนค่า
+- ใช้ VolumeSession adapter เดียวกันสำหรับ Windows และ fake device เพื่อทดสอบอุปกรณ์หายกลางคำสั่ง/บันทึกล้มเหลว/rollback ไม่ครบ การย้อนคืนแตะเฉพาะ field ที่คำสั่งเปลี่ยน จึงไม่ปลด Mute ที่เกิดขึ้นระหว่างปรับระดับ
+- Rust ล่าสุดผ่าน 41 รายการ (5 DSP + 6 OBS + 4 proto + 26 Sender) ไม่มี warning ใหม่ ผล dist/04-audio-rust-final.log กำลัง build สุดท้ายแล้วทวน API/UI หลัง modal live-source guard
+- นี่ยังไม่ใช่ผลเสียงจริงจาก Windows ไม่อ้างว่าโมเดลแก้ข้อจำกัด process-tree input แล้ว ยังไม่ติดตั้งหรือเผยแพร่
+
+## 2026-12-23 · 0.4 audio · ตรวจรับรอบซอร์สสุดท้าย · tested เฉพาะขอบเขตที่ระบุ
+
+- เปลี่ยน/เพิ่ม `pulselink-studio/src/{mixer.rs,audio_simulation.rs,audio.rs,config.rs,server.rs,main.rs}`, UI index.html/glass.css, Cargo.toml ของ Sender/OBS และ Cargo.lock; ปรับ `scripts/test-phase-04.py`; อัปเดต README/HANDOFF/GLOSSARY/audio-and-capture/testing-0.4/phases/PROGRESS และ ADR 0005/0006
+- Rust 41 ผ่าน (5 DSP + 6 OBS + 4 proto + 26 Sender): PCM/UDP สองมิกซ์, private/Panic บน input แยก, single-mic model, migration schema 2, native app packet gate, transaction partial-device/failed-save/rollback-failure และรักษา Mute
+- API/UI รอบสุดท้ายผ่าน `python scripts/test-phase-04.py --ui`: simulator ไม่เปลี่ยน settings, link/mute/reset/invalid index/range, config/migration/Panic และ UI 36 กรณีจริง 390/1180, Chromium scale 100/125/150%, 1/20/100 แอป รวม modal ที่ปิดเมื่อแหล่งจริงเริ่มทำงาน; เป็น fixture th/en ไม่ใช่คำแปลอังกฤษเต็มหรือ Windows DPI จริง
+- หลักฐาน dist/04-audio-rust-final.log, dist/04-audio-api-ui-final.log, dist/04-audio-build-final.log, dist/04-audio-obs-final.log; libobs 33.0.3 โหลด v0.4.0-dev.2 สำเร็จทั้งสาม Source และ Audio Return ไม่เปลี่ยน scene/DLL ที่ติดตั้ง
+- ทวน hash สำเนา Sender/OBS ใน dist/dev-0.4-audio ตรง release target และ Setup 0.3.1 ยังตรง .sha256 เดิม ใบอนุญาต 72 dependency notices เก็บต้นฉบับไว้ ไม่มีการแก้โครงการภายนอก
+- ยังไม่มีผลสองเครื่อง เกม frame time/GPU/latency/เสียงจริง โปรแกรมไม่อ้างว่า native แยกครบ: เมื่อ privacy มีผลพัก app capture และ app packets ค่าเริ่มต้นจึงเงียบเฉพาะเสียงแอป ไมค์ที่อนุญาตเป็นอีกช่อง ไม่ bundle/install driver ไม่สร้าง installer และยังไม่ปิดเฟส 0.4
+- คำขอใช้แบบจำลองและตัดไมค์สำรองทำแล้ว แต่สิ่งที่ค้างก่อนปิดเฟสคือ isolated native input ที่พิสูจน์ได้, English/keyboard/Windows DPI/tray sync จริง และวัดสองเครื่อง ต้องไม่ทำเครื่องหมายผ่านจากผลจำลอง
+- คืนค่าโดยปิด Sender/OBS เก็บค่าปัจจุบันก่อนคืนจาก settings.pre-0.4-audio.json พร้อมไบนารี dev.1 ใน dist/backups/phase-0.4-audio-start/ หรือชุด 0.3.1 ที่เก็บไว้ ไม่ลบสำเนาหรือแก้ settings ผู้ใช้อัตโนมัติ
+- ขั้นต่อไป: ออกแบบ/พิสูจน์แหล่ง isolated app input โดยไม่เพิ่มภาระเกมเกินเกณฑ์ แล้วเชื่อม core ที่ผ่าน model กับแหล่งนั้น ส่วน UI ที่ยังไม่ผ่านให้ตรวจตาม 0.4-4/5 ยังไม่เริ่ม 0.5
+
+## 2026-12-23 · 0.4-4/5 · ทำงานอิสระต่อจาก audio model · planned
+- เสียงแบบจำลองผ่าน แต่ native input ยัง blocked จึงทำภาษาอังกฤษและ native tray command path ต่อก่อนแพ็ก ไม่หยุดเพียงเพราะส่วน capture ติดข้อจำกัด
+- สำรอง UI/server/test/HANDOFF/phase ก่อนเปลี่ยนที่ dist/backups/phase-0.4-l10n-start การแปลต้องจำ lang ใน settings ไม่แปลชื่อแอป/โปรไฟล์ส่วนตัว/อุปกรณ์หรือข้อมูลผู้ใช้
+- ใช้ dictionary แบบ event-driven เฉพาะ locale en ไม่เพิ่ม polling/animation ปิด observer ในภาษาไทย เปลี่ยนค่าการส่ง/สิทธิ์ไม่ได้จากการเปลี่ยนภาษา
+- เกณฑ์: ทั้ง 5 หน้าและ dialog ทุกอันไม่มี Thai copy ที่เป็นของ UI ใน en; ทั้ง 390/1180 สเกล 100/125/150%, 1/20/100 แอป; lang restart/API invalid locale; ทวน WM_COMMAND ผ่านหน้าต่าง native ของ Sender ชั่วคราวเพื่อยืนยัน idempotent Mute/profile/Panic โดยไม่แก้ session ผู้ใช้
+- สคริปต์สกัดข้อความบันทึก JSON สำเร็จ แต่ stdout cp874 แสดง middle dot ไม่ได้ จึงอ่าน JSON UTF-8 ด้วย PowerShell แทน ยังไม่ใช่ test failure ของโปรแกรม
+
+## 2026-12-23 · 0.4-4/5 · native path ผ่าน / a11y locale พบและแก้
+- คำสั่ง WM_COMMAND ผ่าน HWND ที่ตรวจ PID ของ Sender ชั่วคราวผ่าน Mute ซ้ำ/profile/Panic และปฏิเสธ unmute/start ขณะ Panic ปิด cues ในโปรไฟล์ทดสอบก่อนคำสั่งแรกและปิดโปรแกรมแบบ graceful ไม่เปลี่ยน session ผู้ใช้
+- English UI แบบ single case ผ่านข้อความก่อนหน้า แต่เมื่อขยายตรวจ aria-label พบ Audio level: ชื่อช่องไทย แก้ให้แปลเฉพาะชื่อช่องของโปรแกรม ไม่แปลชื่อแอปผู้ใช้
+- ปรับ stdout/stderr สคริปต์เป็น UTF-8 เพื่ออ่านผล Thai copy ถูกต้อง เพิ่ม --ui-source สำหรับทวนข้อความจากซอร์สระหว่างพัฒนา ต้องแยกจากผล UI ที่ฝังในไบนารีและยังต้อง rebuild/full matrix ก่อนส่งต่อ
+
+## 2026-12-23 · 0.4-5 · พบและแก้ state sync ระหว่าง UI/tray · planned
+- ตรวจซอร์สพบ syncAudioPanel อัปเดต Mute เฉพาะไมค์ แม้ API รายงานเกม/แชต/เพลงเปลี่ยนแล้ว จึงขยายให้ทุกช่องอ่าน state จริงและอัปเดต gain เมื่อผู้ใช้ไม่ได้ลากอยู่
+- จำ signature ของรายการไมค์และ locale เพื่ออัปเดตอุปกรณ์หาย/กลับโดยไม่สร้าง options ซ้ำทุก poll ไม่เพิ่มอัตรา poll
+- เพิ่มตรวจ focus ได้ทุก control ที่แสดง เปิด advanced sections เพื่อตรวจด้วย และทวน WM_COMMAND เกม/แชต/เพลง/Mic ข้าม profile โดยเปิดเฉพาะโปรไฟล์ทดสอบ/cues ปิด ไม่อ้างว่าเท่ากับการคลิก tray ด้วยมือหรือ Windows DPI จริง
+- English source preview ล่าสุดผ่าน own copy/aria/dynamic states และชื่อผู้ใช้ไม่เปลี่ยน ยังต้อง build/full matrix บนไบนารี
+
+## 2026-12-23 · 0.4-3/5 · ทวนกรณี Mic Receiver อย่างเดียว · planned
+- ระหว่างตรวจ tray/ไมค์พบ scanner ใช้สถานะ OBS จากช่องเสียงแอปเท่านั้น หากเปิดเฉพาะ Mic Receiver และไม่เปิด UI รายการไมค์เริ่มต้นอาจไม่ถูกสแกน จึงเพิ่มสถานะ peer ไมค์แยก โดยคง scanner ทุก 4 วินาทีเดิม ไม่เพิ่ม COM ใน hot path หรือภาระตอน idle
+- เกณฑ์จำลอง: UI ปิด ไม่มี app receiver แต่ Mic Receiver เชื่อมอยู่และผู้ใช้เริ่มส่ง → ต้องขอรายการไมค์; หยุดส่ง/ไม่มี receiver/standby ต้องไม่สแกนต่อ และยังเลือกเฉพาะ mic_device_id
+- แก้เฉพาะ flag/gate ภายใน Sender ไม่เปลี่ยนโปรโตคอล ไม่อ้างผลจับไมค์จริงจาก model และไม่คืนระบบไมค์สำรองที่ผู้ใช้ตัดออก
+
+## 2026-12-23 · 0.4 · ตรวจ viewport สั้นติดที่ setup API
+- เริ่ม source preview 390x500 เพื่อทวนพื้นที่สั้น แต่ setup /api/app_route ได้ 500 ก่อนถึง UI ยังไม่ทราบสาเหตุ จึงไม่ถือว่า viewport ไม่ผ่าน
+- เพิ่ม error detail เฉพาะ error ของ API ทดสอบและแทน workspace path ด้วย <workspace> แล้วทวน API เดี่ยวก่อนแก้โค้ด ไม่เพิ่ม timeout หรือทำเครื่องหมายผ่านจากรอบก่อน
+
+## 2026-12-23 · 0.4-4 · viewport สั้นพบปัญหาจริง
+- API เดี่ยวและรอบซ้ำผ่าน ไม่เกิด /api/app_route 500 ซ้ำ ยังไม่ระบุสาเหตุรอบแรกว่าเป็นโค้ดหรือ environment เก็บเป็น intermittent setup failure ไม่อ้างว่าแก้แล้ว
+- source UI 390x500 ถึง layout แล้วล้ม FAIL panel mixer: พื้นที่คงที่ของคำเตือน/คำอธิบายทำให้แผงเตี้ยเกินเกณฑ์ จึงย่อเฉพาะบรรทัดช่วย/พื้นที่เตือนในจอสั้น คงคำเตือนทั้งหมดให้เลื่อนและ focus อ่านได้
+- รักษาปุ่ม Panic ตลอดเวลา จอสั้นซ่อนเฉพาะ Unmute ที่ถูก disable อยู่เมื่อ Panic เพื่อไม่ดัน footer เป็นหลายแถว เพิ่ม focus outline ให้ scroll region ที่รับ keyboard
+
+## 2026-12-23 · 0.4 · Mute fail-closed และ capture cost · planned
+- ทวนพบ helper Mic Mute แบบ proposal/save ก่อน commit อาจคงเสียงเปิดเมื่อการบันทึกล้มเหลว จึงให้ Mute มีผล runtime/packet gate ก่อน I/O ส่วน Unmute ยังคงบันทึกสำเร็จก่อนปลด ไม่อ้าง persistence หลัง restart เมื่อดิสก์เขียนไม่ได้
+- App Mute ของลูกมีข้อจำกัด process-tree เดียวกับรายการส่วนตัว จึงรวมไว้ในเงื่อนไขพัก native app capture แทนปล่อยเสียงออกผ่าน parent
+- ไม่บังคับ per-app workers เพียงเพราะเคยมี controls map หากไม่ต้องแยก OBS gain/mute เพื่อลดภาระเกม และไม่ fallback ไป desktop capture ที่รวมเสียง Sender เมื่อ process-exclusion ไม่รองรับ
+- เกณฑ์: Mic packet ถูกระงับเมื่อ mute แม้ cache เดิม, failed-save Mute ยังมีผลในเซสชันและไม่เขียนทับไฟล์เสีย, failed Unmute ไม่ปลดเอง, schema/โปรไฟล์/private/Panic ยังผ่าน ต้องทวน Rust/API ก่อนแพ็ก
+
+
+## 2026-12-23 · พักตามคำสั่งผู้ใช้และส่งต่อ AI
+
+- ผู้ใช้สั่งหยุด จึงไม่มีการพัฒนาหรือ build/test เพิ่มหลังคำสั่งนี้ เฟส 0.4 ยังไม่ผ่านและยังไม่เริ่ม 0.5
+- จัดทำ [บันทึกรับช่วง](RESUME-0.4.md) พร้อม paths, ผลทดสอบจริง, environment, hash, ข้อจำกัด, วิธีคืนค่า และคำสั่งถัดไป; อัปเดต HANDOFF.md และสารบัญเฟส โดยรักษาประวัติ
+- Rust ล่าสุดผ่าน 42 tests; source UI 390×500 ผ่านหลังแก้ แต่ full embedded matrix ของซอร์สล่าสุดยังไม่รัน Sender target/staged มี hash ต่างกันและ UI compact แก้หลัง build ยังไม่มี source ZIP/manifest/SHA256 ชุดสุดท้ายที่ตรงซอร์ส
+- งาน Mute fail-closed/capture cost ด้านบนเป็น planned เท่านั้น ยังไม่ได้แก้ ไม่มีผลทดสอบไมค์ฮาร์ดแวร์หรือสองเครื่อง และ native isolated app capture ยังไม่ครบ
+- ขั้นถัดไปเมื่อกลับมาพัฒนา: ตรวจดิสก์และบันทึกรับช่วง แก้ Mute fail-closed แล้วทดสอบ/build/stage ให้ตรงกันก่อนแพ็ก ห้ามปิด privacy guard เพื่ออ้างว่าเสียงจริงผ่าน
+
+
+## 2026-12-24 · 0.4 ปิดรอบโค้ดในเครื่อง · เริ่ม 0.5 ต่อตามคำสั่งผู้ใช้
+- ความขัดแย้งที่บันทึก: เอกสารเดิมให้ถามก่อนเข้า 0.5 แต่คำสั่งล่าสุด (2026-12-24) อนุมัติให้ดำเนินการ 0.4 → 1.0 ต่อเนื่องโดยไม่ต้องถามซ้ำสำหรับงานในแผน โดยห้ามอ้างผลสองเครื่องหรือข้ามการตรวจจริง
+- แก้ 5 ข้อใน `config.rs`, `audio.rs`, `server.rs` (Mute fail-closed, `mic_muted_atomic` packet gate, `obs_muted` isolated capture gate, `has_custom_obs_mix`, ถอด fallback `activate_default_render`) สำรองไว้ `dist/backups/phase-0.4-finish/`
+- ผลจริง: Rust **46/46 ผ่าน**, `test-phase-04.py --ui` **36/36 ผ่าน** บนไบนารีจริง, `390×500` **ผ่าน** บนไบนารีจริง, libobs 33.0.3 **ผ่าน**, idle 15.1s CPU **0.0194%** / WS **14.42 MiB** / write **0**
+- Binary hashes `dist/dev-0.4-audio/`: Sender `455ee030e3d603ff50ffb1bb247f9ad9d7a0d35a948aa7a6d383865e4f1328ab`, OBS `7848fe9e72f576571551f3403d245ad765971c1e2b20c10c6a0ddfaac9a364f6`
+- ข้อจำกัดที่ค้าง (ยังไม่ผ่านฮาร์ดแวร์): isolated native app capture เมื่อ privacy/`obs_muted` มีผล, ไมค์จริง, สองเครื่องจริง, Windows DPI จริง
+- ถัดไป: เริ่มเฟส 0.5 (`เลือกภาพและป้องกันภาพหลุด`)
+
+## 2026-12-24 · 0.5 เลือกภาพและป้องกันภาพหลุด · implemented / tested unit (50/50)
+- ปรับ `pulselink-proto/src/lib.rs`, `pulselink-studio/src/{config,screen,server}.rs`, `pulselink-obs/src/lib.rs`, `ui/{index.html,l10n.js}`; รุ่น dev `0.5.0-dev.1`, `SETTINGS_SCHEMA = 3` (backup `.pre-0.5.json`)
+- สำรองไว้ `dist/backups/phase-0.5-start/`
+- ผลตรวจ: `node --check` OK, `cargo test --workspace --locked --offline` **50/50 ผ่าน**
+- ข้อจำกัด: ยังไม่ทดสอบถอดจอ/DPI จริง และสองเครื่องจริง; จะ build & verify ไบนารีรวมในรอบ 0.6/1.0-rc.1
+
+## 2026-12-24 · 0.6 เข้ารหัส GPU และ Wi-Fi · implemented / tested unit (54/54)
+- เพิ่ม `pulselink-studio/src/encoder.rs` (DXGI + Media Foundation hardware MFT probe, `0xFE` preflight network test, `BoundedFrameQueue`, `QosController`, `PerfMode`, `GameIntent`), เชื่อม `main.rs`, `config.rs`, `server.rs`
+- ผลตรวจ: `cargo test --workspace --locked --offline` **54/54 ผ่าน**, 0 warnings
+- ข้อจำกัด: active wire transport ยังเป็น CPU JPEG, ยังไม่มี benchmark Wi-Fi/LAN และ GPU สองเครื่องจริง
+
+## 2026-12-24 · 0.7 PulseLune Deck · implemented / tested unit (57/57)
+- เพิ่ม `pulselink-studio/src/deck.rs` และ `components/pulselink/ui/deck.html` เชื่อม `main.rs`, `config.rs`, `server.rs` (zero UR-DECK)
+- ผลตรวจ: `node --check` deck.html OK, `cargo test --workspace --locked --offline` **57/57 ผ่าน**
+- ข้อจำกัด: ยังไม่ทดสอบ TLS trust บน iOS/Android จริง และ OBS control bridge ข้ามสองเครื่องจริง
+
+## 2026-12-24 · 0.8 & 0.9 & 1.0-rc.1 · implemented / tested unit (64/64)
+- เพิ่ม `pulselink-obs/src/replay.rs` (ReplayBuffer, OutputFlags, BackpressureState, PreflightCheck, macro abort on Panic) และ `pulselink-obs/src/recovery.rs` (classify_recovery, EventTimeline + secret redaction)
+- เพิ่ม selective reset ใน `config.rs` / `POST /api/reset_category` (รักษา `private_audio_apps`, `private_video_apps`, `panic_active`), และ `updater::can_apply_update` ใน `pulselink-obs/src/updater.rs` (กันอัปเดตขณะเล่น/ไลฟ์/บันทึก/ไฟล์เสีย/เวอร์ชันไม่เข้าคู่/ลูปซ้ำ)
+- ปรับรุ่นเป็น **`1.0.0-rc.1`** (อย่างตรงไปตรงมา ยังไม่อ้าง 1.0.0 เพราะรอทดสอบสองเครื่องจริง ไมค์จริง มือถือ TLS และใบรับรองลงนาม)
+- ผลตรวจ: `cargo test --workspace --locked --offline` ผ่าน **64/64** (5 DSP + 12 OBS + 5 proto + 42 Sender)
+
+## 2026-12-24 · สรุปส่งมอบ `1.0.0-rc.1` · verified ในเครื่องเดียว
+- สร้างแพ็กเกจครบ: `dist/PulseLune-Studio-1.0.0-rc.1-Setup.exe` (`b582d85e973d2f1a110cc9852b938dd999b25d85812a2eedd29aadb7cedeb6d0`), `source.zip`, `THIRD-PARTY-NOTICES.txt` (72 notices), `dist/stage/SHA256SUMS.txt`
+- ตรวจจริง: Rust **64/64**, `test-obs.py` libobs 33.0.3 (`v1.0.0-rc.1`), `test-100-e2e.py` exit 0, `390×500` exit 0, `1180/1.5/100 th & en` PASS, idle 15.08s CPU **0.0065%** / WS **18.09 MiB** / write **0**
+- พบสาเหตุ error 500 ชั่วคราวใน `test-phase-04.py`: `os error 5` (OneDrive/Defender lock ระหว่าง rename ใน `dist/`)
+- อัปเดต [release-1.0.0-rc.1.md](release-1.0.0-rc.1.md), [two-pc-checklist.md](two-pc-checklist.md), [HANDOFF.md](../HANDOFF.md), [README.md](../README.md), และไฟล์เฟส `0.4`–`1.0`
+- ยังไม่อ้าง `1.0.0` Final หรือสองเครื่องผ่าน จนกว่าจะผ่านรายการใน [two-pc-checklist.md](two-pc-checklist.md)
+
+## 2026-12-24 · สร้าง private GitHub repo + อัปเดตในตัว `puripong1st/PulseLune-Studio`
+- สร้างคลังส่วนตัว: `https://github.com/puripong1st/PulseLune-Studio` (`private: true`)
+- ต่อระบบอัปเดตจริงใน `pulselink-studio/src/updater.rs`, `pulselink-obs/src/updater.rs`, `server.rs` (`/api/check_update`, `/api/install_update`, `/api/update_token`), `ui/index.html`, `ui/l10n.js` รองรับทั้ง public/private repo พร้อมตรวจ `SHA256SUMS.txt` อย่างเข้มงวด
+- ทวน `cargo test --workspace --locked --offline`: **66/66 ผ่าน**; build & Inno Setup `1.0.0-rc.1` ใหม่ (`b40b41c3757ad25e5a2d0b94d25d2ac3d062120c7a2bafa302a858ff2089b6e2`)

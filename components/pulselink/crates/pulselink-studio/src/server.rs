@@ -1,0 +1,1661 @@
+//! Local PulseLune controls and IP-restricted LAN video streams.
+use crate::camera::{self, CamViewerGuard};
+use crate::config::{AppRoute, AudioCueConfig, CameraConfig, ScreenConfig, SharedState, APP_VERSION};
+use crate::screen;
+use pulselink_dsp::{AutoDuckConfig, CueKind, MicDspConfig};
+use pulselink_proto::{CamFrameHeader, CAM_FLAG_MIRROR, CAM_FLAG_PRIVACY_MUTED};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::net::{IpAddr, TcpListener, TcpStream};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const UI_HTML: &[u8] = include_bytes!("../../../ui/index.html");
+const DECK_HTML: &[u8] = include_bytes!("../../../ui/deck.html");
+const L10N_JS: &[u8] = include_bytes!("../../../ui/l10n.js");
+const I18N_TH: &[u8] = include_bytes!("../../../ui/i18n/th.json");
+const I18N_EN: &[u8] = include_bytes!("../../../ui/i18n/en.json");
+const FONT_CSS: &[u8] = include_bytes!("../../../ui/fonts/sarabun.css");
+
+const F_400_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-400-thai.woff2");
+const F_400_LA: &[u8] = include_bytes!("../../../ui/fonts/sarabun-400-latin.woff2");
+const F_400_LE: &[u8] = include_bytes!("../../../ui/fonts/sarabun-400-latin-ext.woff2");
+const F_500_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-500-thai.woff2");
+const F_500_LA: &[u8] = include_bytes!("../../../ui/fonts/sarabun-500-latin.woff2");
+const F_500_LE: &[u8] = include_bytes!("../../../ui/fonts/sarabun-500-latin-ext.woff2");
+const F_600_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-600-thai.woff2");
+const F_600_LA: &[u8] = include_bytes!("../../../ui/fonts/sarabun-600-latin.woff2");
+const F_600_LE: &[u8] = include_bytes!("../../../ui/fonts/sarabun-600-latin-ext.woff2");
+const F_700_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-700-thai.woff2");
+const F_700_LA: &[u8] = include_bytes!("../../../ui/fonts/sarabun-700-latin.woff2");
+const F_700_LE: &[u8] = include_bytes!("../../../ui/fonts/sarabun-700-latin-ext.woff2");
+
+#[derive(Serialize)]
+struct StateResponse {
+    version: String,
+    audio_capabilities: serde_json::Value,
+    streaming: bool,
+    mic_test: bool,
+    mic_gate_open: bool,
+    capture_mode: String,
+    obs_peer: String,
+    obs_peer_is_wifi: bool,
+    effective_target_ip: String,
+    effective_fec: bool,
+    auto_profile_game: String,
+    last_error: String,
+    game_packets: u64,
+    chat_packets: u64,
+    music_packets: u64,
+    mic_packets: u64,
+    return_packets: u64,
+    return_active: bool,
+    cam_dropped_frames: u64,
+    game_peak: f32,
+    chat_peak: f32,
+    music_peak: f32,
+    mic_peak: f32,
+    return_peak: f32,
+    mic_input_db: f32,
+    mic_comp_gr_db: f32,
+    duck_gain: f32,
+    companion: crate::config::CompanionStatus,
+    update_info: crate::config::UpdateInfo,
+    has_update_token: bool,
+    config: crate::config::StudioConfig,
+    apps: Vec<crate::config::AudioAppInfo>,
+    running_exes: Vec<String>,
+    mics: Vec<crate::config::MicDeviceInfo>,
+    cameras: Vec<crate::config::CameraDeviceInfo>,
+    camera_status: crate::config::CameraStatus,
+    screen: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct StreamReq {
+    streaming: bool,
+}
+
+#[derive(Deserialize)]
+struct MicTestReq {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct PanicReq {
+    active: bool,
+    confirmed: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RouteReq {
+    exe_name: String,
+    route: AppRoute,
+    global_private: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct AppVolReq {
+    exe_name: String,
+    volume_pct: f32,
+}
+
+#[derive(Deserialize)]
+struct AppMixReq {
+    exe_name: String,
+    #[serde(flatten)]
+    change: crate::mixer::MixChange,
+}
+
+#[derive(Deserialize)]
+struct ProfileReq {
+    id: String,
+    expected_version: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CreateProfileReq {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RenameProfileReq {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GameRuleAddReq {
+    exe_name: String,
+    profile_id: String,
+}
+
+#[derive(Deserialize)]
+struct GameRuleRemoveReq {
+    exe_name: String,
+}
+
+#[derive(Deserialize)]
+struct VoicePresetReq {
+    preset: String,
+}
+
+#[derive(Deserialize)]
+struct ConfigPatch {
+    lang: Option<String>,
+    volume_unit: Option<String>,
+    advanced_mode: Option<bool>,
+    target_ip: Option<String>,
+    game_port: Option<u16>,
+    chat_port: Option<u16>,
+    music_port: Option<u16>,
+    mic_port: Option<u16>,
+    return_port: Option<u16>,
+    fec_enabled: Option<bool>,
+    network_mode: Option<String>,
+    frame_ms: Option<u32>,
+    obs_auto_standby: Option<bool>,
+    private_new_apps: Option<bool>,
+    dtx_silence_skip: Option<bool>,
+    auto_start: Option<bool>,
+    game_muted: Option<bool>,
+    chat_muted: Option<bool>,
+    music_muted: Option<bool>,
+    mic_muted: Option<bool>,
+    return_enabled: Option<bool>,
+    return_muted: Option<bool>,
+    game_volume_pct: Option<f32>,
+    chat_volume_pct: Option<f32>,
+    music_volume_pct: Option<f32>,
+    mic_volume_pct: Option<f32>,
+    return_volume_pct: Option<f32>,
+    mic_device_id: Option<String>,
+    mic_mute_hotkey_vk: Option<u32>,
+    mic_mute_hotkey_label: Option<String>,
+    mic_dsp: Option<MicDspConfig>,
+    ducking: Option<AutoDuckConfig>,
+    default_profile_id: Option<String>,
+    cues: Option<AudioCueConfig>,
+    camera: Option<CameraConfig>,
+}
+
+#[derive(Deserialize)]
+struct ScreenRequest {
+    target_ip: String,
+    #[serde(flatten)]
+    screen: ScreenConfig,
+}
+
+#[derive(Deserialize)]
+struct StartRequest {
+    target_ip: String,
+    display: String,
+}
+
+fn valid_target(ip: &str) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().is_ok_and(|v| (1..224).contains(&v.octets()[0]))
+}
+
+pub fn start_server(state: Arc<SharedState>) -> std::io::Result<()> {
+    let port = state.config.lock().unwrap().web_port;
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
+    thread::spawn(move || {
+        let mut workers = Vec::<thread::JoinHandle<()>>::new();
+        for stream in listener.incoming().flatten() {
+            workers.retain(|h| !h.is_finished());
+            if workers.len() >= 32 { continue; }
+            let st = state.clone();
+            workers.push(thread::spawn(move || handle_client(stream, st)));
+        }
+    });
+    Ok(())
+}
+
+fn valid_local_authority(host: &str, port: u16) -> bool {
+    host.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
+        || host.eq_ignore_ascii_case(&format!("localhost:{port}"))
+}
+
+fn valid_local_origin(origin: &str, port: u16) -> bool {
+    origin.strip_prefix("http://").is_some_and(|host| valid_local_authority(host, port))
+}
+
+#[cfg(test)]
+mod authority_tests {
+    use super::*;
+
+    #[test]
+    fn receiver_must_be_one_explicit_host() {
+        assert!(valid_target("192.168.1.20"));
+        for ip in ["auto","0.0.0.0","192.168.1.300","224.0.0.1","255.255.255.255",""] {
+            assert!(!valid_target(ip));
+        }
+    }
+    #[test]
+    fn only_local_browser_origins_are_accepted() {
+        assert!(valid_local_origin("http://127.0.0.1:48280", 48280));
+        assert!(valid_local_origin("http://localhost:48280", 48280));
+        assert!(!valid_local_origin("http://localhost.evil.example:48280", 48280));
+        assert!(!valid_local_origin("http://127.0.0.1:1234", 48280));
+        assert!(!valid_local_origin("null", 48280));
+    }
+
+    #[test]
+    fn malformed_url_encoding_does_not_panic() {
+        assert_eq!(url_decode_simple("%E0%B8%81"), "ก");
+        assert_eq!(url_decode_simple("%ก"), "%ก");
+    }
+}
+
+/// Read one HTTP/1.1 request from a persistent keep-alive buffer.
+/// Returns `(method, raw_path, body, keep_alive)`.
+fn read_http_request_with_auth(
+    stream: &mut TcpStream,
+    buf: &mut Vec<u8>,
+) -> Option<(String, String, String, bool, Option<String>)> {
+    let mut chunk = [0u8; 4096];
+    let mut header_end = None;
+    let mut content_len = 0usize;
+    let mut keep_alive = true;
+    let mut bearer: Option<String> = None;
+
+    loop {
+        if header_end.is_none() {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                header_end = Some(pos + 4);
+                let hdr_str = String::from_utf8_lossy(&buf[..pos]);
+                let local_port = stream.peer_addr().ok()
+                    .filter(|a| a.ip().is_loopback())
+                    .and_then(|_| stream.local_addr().ok()).map(|a| a.port());
+                let mut valid_host = local_port.is_none();
+                for line in hdr_str.lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let kl = k.trim();
+                        if let Some(port) = local_port {
+                            if kl.eq_ignore_ascii_case("host") {
+                                valid_host = valid_local_authority(v.trim(), port);
+                            } else if kl.eq_ignore_ascii_case("origin") && !valid_local_origin(v.trim(), port) {
+                                return None;
+                            }
+                        }
+                        if kl.eq_ignore_ascii_case("authorization") {
+                            if let Some(tok) = v.trim().strip_prefix("Bearer ").or_else(|| v.trim().strip_prefix("bearer ")) {
+                                bearer = Some(tok.trim().to_string());
+                            }
+                        } else if kl.eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse().ok()?;
+                            if content_len > 262_144 { return None; }
+                        } else if kl.eq_ignore_ascii_case("connection") {
+                            if v.to_ascii_lowercase().contains("close") {
+                                keep_alive = false;
+                            }
+                        }
+                    }
+                }
+                if !valid_host { return None; }
+            }
+        }
+        if let Some(hend) = header_end {
+            if buf.len() >= hend + content_len {
+                break;
+            }
+        }
+        if buf.len() > 262_144 {
+            return None;
+        }
+        let n = match stream.read(&mut chunk) {
+            Ok(0) => return None,
+            Ok(n) => n,
+            Err(_) => return None,
+        };
+        buf.extend_from_slice(&chunk[..n]);
+    }
+
+    let hend = header_end?;
+    let total = hend + content_len;
+    let hdr_str = String::from_utf8_lossy(&buf[..hend]);
+    let first = hdr_str.lines().next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    if let Some(ver) = parts.next() {
+        if ver.eq_ignore_ascii_case("HTTP/1.0") {
+            keep_alive = false;
+        }
+    }
+    let body = String::from_utf8_lossy(&buf[hend..total]).into_owned();
+    buf.drain(..total);
+    Some((method, path, body, keep_alive, bearer))
+}
+
+fn url_decode_simple(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3]) {
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+                }
+            }
+        } else if b[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
+    let _ = stream.set_nodelay(true);
+    // Tighter write timeout (1.2s) + latest-frame drop prevents TCP bufferbloat lag on Wi-Fi 6!
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+
+    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselink-cam\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+
+    // RAII guard increments OBS viewer count; dropping it on disconnect turns webcam LED OFF!
+    let _guard = CamViewerGuard::acquire(true);
+    let hub = camera::hub();
+    let mut last_seq = 0u64;
+    let mut last_keepalive = Instant::now();
+
+    loop {
+        let peer = stream.peer_addr().ok().map(|a| a.ip());
+        let allowed = state.config.lock().unwrap().target_ip.parse::<IpAddr>().ok();
+        if !peer.is_some_and(|ip| ip.is_loopback() || Some(ip)==allowed) { break; }
+        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(500)) {
+            // Wi-Fi Congestion Latest-Frame Drop: if a newer frame is already published, skip stale one!
+            if hub.latest_seq() > frame.seq && !frame.privacy_muted {
+                last_seq = frame.seq;
+                state.cam_dropped_frames.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            last_seq = frame.seq;
+            let mut flags = 0u8;
+            if frame.privacy_muted || state.config.lock().unwrap().panic_active {
+                flags |= CAM_FLAG_PRIVACY_MUTED;
+            }
+            if frame.mirror {
+                flags |= CAM_FLAG_MIRROR;
+            }
+            let payload_len = if frame.privacy_muted || state.config.lock().unwrap().panic_active {
+                0
+            } else {
+                frame.jpeg.len() as u32
+            };
+            let pkt_hdr = CamFrameHeader {
+                flags,
+                width: frame.width,
+                height: frame.height,
+                fps: frame.fps,
+                sync_offset_ms: frame.lip_sync_ms,
+                payload_len,
+            };
+            if stream.write_all(&pkt_hdr.encode()).is_err() {
+                break;
+            }
+            if payload_len > 0 && stream.write_all(&frame.jpeg).is_err() {
+                break;
+            }
+            last_keepalive = Instant::now();
+        } else if last_keepalive.elapsed() >= Duration::from_secs(1) {
+            // Periodic privacy/keepalive heartbeat detects closed OBS TCP socket promptly
+            let cfg = state.config.lock().unwrap().effective_camera();
+            let mut flags = 0u8;
+            if cfg.privacy_muted || !cfg.enabled {
+                flags |= CAM_FLAG_PRIVACY_MUTED;
+            }
+            if cfg.mirror {
+                flags |= CAM_FLAG_MIRROR;
+            }
+            let hb = CamFrameHeader {
+                flags,
+                width: cfg.width.min(3840) as u16,
+                height: cfg.height.min(2160) as u16,
+                fps: cfg.fps.min(120) as u16,
+                sync_offset_ms: cfg.lip_sync_ms.clamp(-500, 500) as i16,
+                payload_len: 0,
+            };
+            if stream.write_all(&hb.encode()).is_err() {
+                break;
+            }
+            last_keepalive = Instant::now();
+        }
+    }
+}
+
+fn is_tcp_peer_closed(stream: &TcpStream) -> bool {
+    let mut b = [0u8; 1];
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
+    match stream.peek(&mut b) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+
+    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=pulselinkframe\r\nCache-Control: no-store, no-cache\r\nConnection: close\r\n\r\n";
+    if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+
+    let _guard = CamViewerGuard::acquire(false);
+    let hub = camera::hub();
+    let mut last_seq = 0u64;
+    let mut last_sent = Instant::now() - Duration::from_millis(100);
+
+    loop {
+        if is_tcp_peer_closed(&stream) {
+            break;
+        }
+        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(400)) {
+            last_seq = frame.seq;
+            if state.config.lock().unwrap().panic_active || frame.privacy_muted || frame.jpeg.is_empty() {
+                continue;
+            }
+            // Gently cap browser preview at ~20 fps so UI stays silky with negligible CPU
+            if last_sent.elapsed() < Duration::from_millis(48) {
+                continue;
+            }
+            last_sent = Instant::now();
+            let part = format!(
+                "--pulselinkframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+                frame.jpeg.len()
+            );
+            if stream.write_all(part.as_bytes()).is_err()
+                || stream.write_all(&frame.jpeg).is_err()
+                || stream.write_all(b"\r\n").is_err()
+            {
+                break;
+            }
+        }
+    }
+}
+
+fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
+    let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    let mut rx_buf = Vec::with_capacity(4096);
+
+    loop {
+        let Some((method, raw_path, body, keep_alive, bearer)) =
+            read_http_request_with_auth(&mut stream, &mut rx_buf)
+        else {
+            return;
+        };
+        let (path, query) = raw_path.split_once('?').unwrap_or((&raw_path, ""));
+
+        // Never expose the full Sender settings UI on LAN.
+        // Only the paired/scoped PulseLune Deck endpoints and allowed OBS streams are reachable.
+        if !peer_ip.is_some_and(|ip| ip.is_loopback()) {
+            if method == "GET" && path == "/deck" {
+                send(&mut stream, "200 OK", "text/html; charset=utf-8", DECK_HTML, false, false);
+                return;
+            }
+            if method == "POST" && path == "/api/deck/pair" {
+                handle_deck_pair(&mut stream, &state, &body, false);
+                return;
+            }
+            if method == "GET" && path == "/api/deck/state" {
+                handle_deck_state(&mut stream, &state, bearer.as_deref(), false);
+                return;
+            }
+            if method == "POST" && path == "/api/deck/command" {
+                handle_deck_command(&mut stream, &state, bearer.as_deref(), &body, false);
+                return;
+            }
+            let allowed_ip = state.config.lock().unwrap().target_ip.trim().parse::<IpAddr>().ok();
+            let authorized = peer_ip.is_some() && peer_ip == allowed_ip;
+            if authorized && method == "GET" && path == "/stream/cam" {
+                serve_obs_cam_stream(stream, state);
+                return;
+            }
+            if authorized && method == "GET" && path == "/stream/screen" {
+                let src = pulselink_proto::extract_query_param(query, "source").unwrap_or("primary");
+                screen::serve_slot(stream, state, src);
+                return;
+            }
+            if authorized && method == "GET" && path == "/api/state" {
+                let cfg = state.config.lock().unwrap();
+                let summary = serde_json::json!({
+                    "version": APP_VERSION,
+                    "streaming": state.streaming.load(Ordering::Relaxed),
+                    "config": { "network_mode": cfg.network_mode, "frame_ms": cfg.frame_ms }
+                });
+                drop(cfg);
+                let bytes = serde_json::to_vec(&summary).unwrap_or_default();
+                send(&mut stream, "200 OK", "application/json", &bytes, false, false);
+            } else {
+                send(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", false, false);
+            }
+            return;
+        }
+
+        let ok = match (method.as_str(), path) {
+            ("GET", "/stream/cam") => {
+                serve_obs_cam_stream(stream, state);
+                return;
+            }
+            ("GET", "/stream/screen") => {
+                let src = pulselink_proto::extract_query_param(query, "source").unwrap_or("primary");
+                screen::serve_slot(stream, state, src);
+                return;
+            }
+            ("GET", "/api/hardware/encoders") => {
+                let report = crate::encoder::probe_hardware_encoders();
+                let bytes = serde_json::to_vec(&report).unwrap_or_default();
+                send(&mut stream, "200 OK", "application/json", &bytes, false, keep_alive)
+            }
+            ("POST", "/api/preflight/network") => {
+                if state.streaming.load(Ordering::Acquire) || screen::is_active() {
+                    send_save_result(&mut stream, Err("Stop active audio/screen sharing before running preflight test".into()), keep_alive);
+                    continue;
+                }
+                let (ip, port, link) = {
+                    let c = state.config.lock().unwrap();
+                    let eff = state.effective_target_ip();
+                    let link = state.companion.lock().unwrap().detected_link_type.clone();
+                    (eff, c.game_port, link)
+                };
+                match crate::encoder::run_preflight_network_test(&ip, port, &link, 5) {
+                    Ok(rep) => send(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&rep).unwrap_or_default(), false, keep_alive),
+                    Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
+                }
+            }
+            ("POST", "/api/perf/config") => {
+                #[derive(Deserialize)]
+                struct PerfReq {
+                    perf_mode: Option<crate::encoder::PerfMode>,
+                    game_intent: Option<crate::encoder::GameIntent>,
+                    max_queue_mb: Option<u32>,
+                }
+                let result = serde_json::from_str::<PerfReq>(&body)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        let mut cur = state.config.lock().unwrap();
+                        let mut next = cur.clone();
+                        if let Some(m) = r.perf_mode { next.perf_mode = m; }
+                        if let Some(g) = r.game_intent { next.game_intent = g; }
+                        if let Some(mb) = r.max_queue_mb { next.max_queue_mb = mb.clamp(4, 128); }
+                        next.save()?;
+                        *cur = next;
+                        state.bump_config_version();
+                        Ok(())
+                    });
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("GET", "/api/screen/displays") => {
+                let value = match screen::display_list() {
+                    Ok(displays) => serde_json::json!({"displays": displays}),
+                    Err(error) => serde_json::json!({"displays": [], "error": error}),
+                };
+                send(&mut stream, "200 OK", "application/json", value.to_string().as_bytes(), false, keep_alive)
+            }
+            ("GET", "/api/screen/sources") => {
+                let cfg = state.config.lock().unwrap().clone();
+                let value = screen::list_sources(&cfg);
+                send(&mut stream, "200 OK", "application/json", value.to_string().as_bytes(), false, keep_alive)
+            }
+            ("POST", "/api/screen/preview") => {
+                let cfg = state.config.lock().unwrap().clone();
+                let proposed = if body.trim().is_empty() || body.trim() == "{}" {
+                    cfg.screen.clone()
+                } else {
+                    match serde_json::from_str::<ScreenConfig>(&body) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            send_save_result(&mut stream, Err(e.to_string()), keep_alive);
+                            continue;
+                        }
+                    }
+                };
+                match screen::capture_preview_jpeg(&cfg, &proposed) {
+                    Ok(jpeg) => send(&mut stream, "200 OK", "image/jpeg", &jpeg, false, keep_alive),
+                    Err(error) => send_save_result(&mut stream, Err(error), keep_alive),
+                }
+            }
+            ("POST", "/api/screen/privacy") => {
+                #[derive(Deserialize)]
+                struct VideoPrivacyReq { exe_name: String, private: bool }
+                let result = serde_json::from_str::<VideoPrivacyReq>(&body)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        let key = r.exe_name.trim().to_lowercase();
+                        if key.is_empty() || key.len() > 260 { return Err("Invalid executable name".into()); }
+                        let mut current = state.config.lock().unwrap();
+                        let mut next = current.clone();
+                        if r.private { next.private_video_apps.insert(key); } else { next.private_video_apps.remove(&key); }
+                        next.save()?;
+                        *current = next;
+                        state.sync_hot_atomics_from_cfg(&current);
+                        Ok(())
+                    });
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/screen/stage") => {
+                #[derive(Deserialize)]
+                struct StageReq {
+                    screen: ScreenConfig,
+                    linked_audio_exe: Option<String>,
+                    linked_audio_route: Option<AppRoute>,
+                }
+                let result = serde_json::from_str::<StageReq>(&body)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        let cfg = state.config.lock().unwrap();
+                        let link = match (r.linked_audio_exe, r.linked_audio_route) {
+                            (Some(exe), Some(route)) if !exe.trim().is_empty() => Some((exe.trim().to_lowercase(), route)),
+                            _ => None,
+                        };
+                        screen::stage_transition(&cfg, r.screen, link)
+                    });
+                match result {
+                    Ok(diff) => send(&mut stream, "200 OK", "application/json", diff.to_string().as_bytes(), false, keep_alive),
+                    Err(error) => send_save_result(&mut stream, Err(error), keep_alive),
+                }
+            }
+            ("POST", "/api/screen/commit") => {
+                #[derive(Deserialize)]
+                struct CommitReq { transition_id: u64 }
+                let result = serde_json::from_str::<CommitReq>(&body)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        let staged = screen::take_staged_transition(r.transition_id)?;
+                        let mut current = state.config.lock().unwrap();
+                        let mut next = current.clone();
+                        if staged.proposed_screen.source_kind == crate::config::CaptureSourceKind::Window
+                            && next.is_video_private(&staged.proposed_screen.target_exe)
+                        {
+                            screen::set_active(false);
+                            return Err("Target window became private; switched to placeholder".into());
+                        }
+                        next.screen = staged.proposed_screen;
+                        if let Some((exe, route)) = staged.linked_audio_route {
+                            next.app_routes.insert(exe, route);
+                        }
+                        if state.streaming.load(Ordering::Acquire) {
+                            next.validate_native_mix()?;
+                        }
+                        next.save_into_active_profile()?;
+                        *current = next;
+                        state.sync_hot_atomics_from_cfg(&current);
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                        Ok(())
+                    });
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/screen/cancel") => {
+                #[derive(Deserialize)]
+                struct CancelReq { transition_id: Option<u64> }
+                let tid = serde_json::from_str::<CancelReq>(&body).ok().and_then(|r| r.transition_id);
+                let ok = screen::cancel_transition(tid);
+                let msg = serde_json::json!({"ok": true, "cancelled": ok}).to_string();
+                send(&mut stream, "200 OK", "application/json", msg.as_bytes(), false, keep_alive)
+            }
+            ("GET", "/glass.css") => send(&mut stream, "200 OK","text/css; charset=utf-8",include_bytes!("../../../ui/glass.css"),false,keep_alive),
+            ("GET", "/l10n.js") => send(&mut stream, "200 OK","text/javascript; charset=utf-8",L10N_JS,false,keep_alive),
+            ("GET", "/lune.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/lune.svg"),false,keep_alive),
+            ("GET", "/mark.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/mark.svg"),false,keep_alive),
+            ("POST", "/api/screen/config") => {
+                let result = match serde_json::from_str::<ScreenRequest>(&body) {
+                    Ok(req) if req.screen.valid() && !req.screen.display.is_empty()
+                        && (req.target_ip == "auto" || valid_target(&req.target_ip)) => {
+                        let mut cfg = state.config.lock().unwrap();
+                        if req.screen.multi_source_enabled && !cfg.advanced_mode {
+                            Err("Enable Advanced Mode to use multiple screen sources".into())
+                        } else if req.screen.source_kind == crate::config::CaptureSourceKind::Window
+                            && cfg.is_video_private(&req.screen.target_exe)
+                        {
+                            Err("Selected window belongs to the global private video list".into())
+                        } else {
+                            let changed_target = cfg.target_ip != req.target_ip;
+                            if !changed_target && cfg.screen == req.screen {
+                                Ok(())
+                            } else {
+                                let mut next = cfg.clone();
+                                next.target_ip = req.target_ip;
+                                next.screen = req.screen;
+                                next.save().map(|_| {
+                                    if changed_target || next.screen.display != cfg.screen.display {
+                                        screen::set_active(false);
+                                    }
+                                    *cfg = next;
+                                    if changed_target {
+                                        state.bump_config_version();
+                                        state.config_dirty.store(true, Ordering::Relaxed);
+                                    }
+                                })
+                            }
+                        }
+                    }
+                    _ => Err("Invalid display or OBS address".into()),
+                };
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/screen/start") => {
+                let valid = serde_json::from_str::<StartRequest>(&body).is_ok_and(|r| {
+                    if !valid_target(&r.target_ip) || r.display.is_empty() ||
+                       !screen::display_list().is_ok_and(|ds| ds.iter().any(|d| d["id"] == r.display)) {return false;}
+                    let cfg = state.config.lock().unwrap();
+                    if cfg.panic_active || cfg.target_ip != r.target_ip || cfg.screen.display != r.display || !cfg.screen.valid() {return false;}
+                    screen::set_active(true);
+                    true
+                });
+                let msg=if valid {r#"{"ok":true}"#} else {r#"{"ok":false,"error":"กรุณาตรวจสอบจอและ IP เครื่อง OBS อีกครั้ง"}"#};
+                send(&mut stream, if valid { "200 OK" } else { "400 Bad Request" }, "application/json", msg.as_bytes(), false, keep_alive)
+            }
+            ("POST", "/api/screen/stop") => {
+                screen::set_active(false);
+                send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+            }
+            ("GET", "/api/cam/preview") => {
+                serve_mjpeg_preview(stream, &state);
+                return;
+            }
+            ("GET", "/deck") => send(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                DECK_HTML,
+                false,
+                keep_alive,
+            ),
+            ("POST", "/api/deck/pair") => handle_deck_pair(&mut stream, &state, &body, keep_alive),
+            ("GET", "/api/deck/state") => handle_deck_state(&mut stream, &state, bearer.as_deref(), keep_alive),
+            ("POST", "/api/deck/command") => handle_deck_command(&mut stream, &state, bearer.as_deref(), &body, keep_alive),
+            ("POST", "/api/deck/challenge") => {
+                let perms = serde_json::from_str::<crate::deck::DeckPermissions>(&body).unwrap_or_default();
+                let res = state.deck.lock().unwrap().start_pairing(perms, crate::deck::now_unix_ms());
+                match res {
+                    Ok(ch) => {
+                        let out = serde_json::json!({
+                            "ok": true,
+                            "pin": ch.pin,
+                            "expires_at_ms": ch.expires_at_ms,
+                            "permissions": ch.granted_permissions,
+                            "tls_required_for_lan_phones": true,
+                            "ios_android_trust_verified": false,
+                            "qr_payload": format!("pulselune-deck://pair?pin={}&nonce={}", ch.pin, ch.nonce)
+                        });
+                        send(&mut stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+                    }
+                    Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
+                }
+            }
+            ("GET", "/api/deck/devices") => {
+                let list = state.deck.lock().unwrap().list_public_devices();
+                let out = serde_json::json!({"ok": true, "devices": list, "tls_required_for_lan_phones": true, "ios_android_trust_verified": false});
+                send(&mut stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+            }
+            ("POST", "/api/deck/revoke") => {
+                #[derive(Deserialize)]
+                struct RevokeReq { device_id: String }
+                let revoked = serde_json::from_str::<RevokeReq>(&body)
+                    .map(|r| state.deck.lock().unwrap().revoke_device(&r.device_id))
+                    .unwrap_or(false);
+                let out = serde_json::json!({"ok": revoked, "revoked": revoked});
+                send(&mut stream, if revoked { "200 OK" } else { "404 Not Found" }, "application/json", out.to_string().as_bytes(), false, keep_alive)
+            }
+            ("GET", "/api/deck/layout/export") => {
+                let res = crate::deck::export_layout_sanitized(&state.deck.lock().unwrap().layout);
+                match res {
+                    Ok(json) => send(&mut stream, "200 OK", "application/json", json.as_bytes(), false, keep_alive),
+                    Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
+                }
+            }
+            ("GET", "/") | ("GET", "/index.html") => {
+                state.mark_ui_active();
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    UI_HTML,
+                    false,
+                    keep_alive,
+                )
+            }
+            ("GET", "/i18n/th.json") => send(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                I18N_TH,
+                false,
+                keep_alive,
+            ),
+            ("GET", "/i18n/en.json") => send(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                I18N_EN,
+                false,
+                keep_alive,
+            ),
+            ("GET", "/fonts/sarabun.css") => send(
+                &mut stream,
+                "200 OK",
+                "text/css",
+                FONT_CSS,
+                true,
+                keep_alive,
+            ),
+            ("GET", p) if p.starts_with("/fonts/") => {
+                let bytes: Option<&[u8]> = match p {
+                    "/fonts/sarabun-400-thai.woff2" => Some(F_400_TH),
+                    "/fonts/sarabun-400-latin.woff2" => Some(F_400_LA),
+                    "/fonts/sarabun-400-latin-ext.woff2" => Some(F_400_LE),
+                    "/fonts/sarabun-500-thai.woff2" => Some(F_500_TH),
+                    "/fonts/sarabun-500-latin.woff2" => Some(F_500_LA),
+                    "/fonts/sarabun-500-latin-ext.woff2" => Some(F_500_LE),
+                    "/fonts/sarabun-600-thai.woff2" => Some(F_600_TH),
+                    "/fonts/sarabun-600-latin.woff2" => Some(F_600_LA),
+                    "/fonts/sarabun-600-latin-ext.woff2" => Some(F_600_LE),
+                    "/fonts/sarabun-700-thai.woff2" => Some(F_700_TH),
+                    "/fonts/sarabun-700-latin.woff2" => Some(F_700_LA),
+                    "/fonts/sarabun-700-latin-ext.woff2" => Some(F_700_LE),
+                    _ => None,
+                };
+                if let Some(b) = bytes {
+                    send(&mut stream, "200 OK", "font/woff2", b, true, keep_alive)
+                } else {
+                    send(
+                        &mut stream,
+                        "404 Not Found",
+                        "text/plain",
+                        b"Not Found",
+                        false,
+                        keep_alive,
+                    )
+                }
+            }
+            ("GET", "/api/icon") => {
+                let exe = query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("exe="))
+                    .map(url_decode_simple)
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let png = state.icon_cache.lock().unwrap().get(&exe).cloned();
+                if let Some(bytes) = png {
+                    send(&mut stream, "200 OK", "image/png", &bytes, true, keep_alive)
+                } else {
+                    send(
+                        &mut stream,
+                        "404 Not Found",
+                        "text/plain",
+                        b"No Icon",
+                        false,
+                        keep_alive,
+                    )
+                }
+            }
+            ("GET", "/api/state") => {
+                state.mark_ui_active();
+                let eff_ip = state.effective_target_ip();
+                let comp = state.companion.lock().unwrap().clone();
+                let mut cfg_clone = state.config.lock().unwrap().clone();
+                let has_update_token = !cfg_clone.update_token.is_empty()
+                    || std::env::var("PULSELUNE_GITHUB_TOKEN").is_ok_and(|v| !v.trim().is_empty());
+                cfg_clone.update_token.clear(); // Never expose GitHub token over HTTP.
+                let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
+                let eff_fec = cfg_clone.effective_fec(&comp.detected_link_type, obs_wifi);
+                let resp = StateResponse {
+                    version: APP_VERSION.to_string(),
+                    audio_capabilities: serde_json::json!({
+                        "isolated_app_capture": false,
+                        "independent_headphone_capture": false,
+                        "app_audio_held_for_privacy": cfg_clone.requires_isolated_app_capture(),
+                        "headphone_max_pct": 100,
+                        "obs_max_pct": 200,
+                        "microphone_backup": false
+                    }),
+                    streaming: state.streaming.load(Ordering::Relaxed),
+                    mic_test: state.mic_test_enabled.load(Ordering::Relaxed),
+                    mic_gate_open: state.mic_gate_open.load(Ordering::Relaxed),
+                    capture_mode: state.capture_mode_text.lock().unwrap().clone(),
+                    obs_peer: state.obs_peer_text.lock().unwrap().clone(),
+                    obs_peer_is_wifi: obs_wifi,
+                    effective_target_ip: eff_ip,
+                    effective_fec: eff_fec,
+                    auto_profile_game: state.auto_profile_game.lock().unwrap().clone(),
+                    last_error: state.last_error.lock().unwrap().clone(),
+                    game_packets: state.game_packets_sent.load(Ordering::Relaxed),
+                    chat_packets: state.chat_packets_sent.load(Ordering::Relaxed),
+                    music_packets: state.music_packets_sent.load(Ordering::Relaxed),
+                    mic_packets: state.mic_packets_sent.load(Ordering::Relaxed),
+                    return_packets: state.return_packets_recv.load(Ordering::Relaxed),
+                    return_active: state.return_active.load(Ordering::Relaxed),
+                    cam_dropped_frames: state.cam_dropped_frames.load(Ordering::Relaxed),
+                    game_peak: SharedState::get_f32(&state.game_peak_bits),
+                    chat_peak: SharedState::get_f32(&state.chat_peak_bits),
+                    music_peak: SharedState::get_f32(&state.music_peak_bits),
+                    mic_peak: SharedState::get_f32(&state.mic_peak_bits),
+                    return_peak: SharedState::get_f32(&state.return_peak_bits),
+                    mic_input_db: SharedState::get_f32(&state.mic_input_db_bits),
+                    mic_comp_gr_db: SharedState::get_f32(&state.mic_comp_gr_bits),
+                    duck_gain: SharedState::get_f32(&state.duck_gain_bits),
+                    companion: comp,
+                    update_info: state.update_info.lock().unwrap().clone(),
+                    has_update_token,
+                    config: cfg_clone,
+                    apps: state.apps.lock().unwrap().clone(),
+                    running_exes: state.running_exes.lock().unwrap().clone(),
+                    mics: state.mics.lock().unwrap().clone(),
+                    cameras: state.cameras.lock().unwrap().clone(),
+                    camera_status: state.camera_status.lock().unwrap().clone(),
+                    screen: screen::status(),
+                };
+                let json = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    &json,
+                    false,
+                    keep_alive,
+                )
+            }
+            ("POST", "/api/stream") => {
+                let result = serde_json::from_str::<StreamReq>(&body).map_err(|e| e.to_string())
+                    .and_then(|r| state.set_audio_streaming(r.streaming));
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/panic") => {
+                let result = serde_json::from_str::<PanicReq>(&body).map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        if !r.active && r.confirmed != Some(true) { return Err("Confirm exiting Panic Mode".into()); }
+                        state.set_panic(r.active)
+                    });
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/mic_test") => {
+                if let Ok(r) = serde_json::from_str::<MicTestReq>(&body) {
+                    let cfg = state.config.lock().unwrap();
+                    if cfg.panic_active && r.enabled {
+                        drop(cfg);
+                        send_save_result(&mut stream, Err("Exit Panic Mode before testing".into()), keep_alive);
+                        continue;
+                    }
+                    state.mic_test_enabled.store(r.enabled, Ordering::Relaxed);
+                }
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
+            }
+            ("POST", "/api/voice_preset") => {
+                let mut save_result = Err("Invalid voice preset request".to_string());
+                if let Ok(r) = serde_json::from_str::<VoicePresetReq>(&body) {
+                    let mut current = state.config.lock().unwrap();
+                    let mut cfg = current.clone();
+                    cfg.mic_dsp.apply_voice_preset(&r.preset);
+                    save_result = cfg.save_into_active_profile();
+                    if save_result.is_ok() {
+                        *current = cfg;
+                        state.sync_hot_atomics_from_cfg(&current);
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                    }
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/cue_test") => {
+                state.trigger_cue(CueKind::MicUnmuted);
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
+            }
+            ("POST", "/api/camera/open_settings") => {
+                camera::open_windows_camera_settings();
+                send(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    b"{\"ok\":true}",
+                    false,
+                    keep_alive,
+                )
+            }
+            ("POST", "/api/config") => {
+                let mut save_result = Err("Invalid config request".to_string());
+                if let Ok(p) = serde_json::from_str::<ConfigPatch>(&body) {
+                    if p.lang.as_ref().is_some_and(|lang| !matches!(lang.as_str(), "th" | "en")) {
+                        send_save_result(&mut stream, Err("Choose Thai or English".into()), false);
+                        return;
+                    }
+                    if p.target_ip.as_ref().is_some_and(|ip| ip != "auto" && !valid_target(ip)) {
+                        send_save_result(&mut stream,Err("Invalid IPv4".into()),false);
+                        return;
+                    }
+                    let mut cue_to_play: Option<CueKind> = None;
+                    let mut wake_cam = false;
+                    {
+                        let mut current = state.config.lock().unwrap();
+                        let mut cfg = current.clone();
+                        if let Some(v) = p.lang {
+                            cfg.lang = v;
+                        }
+                        if let Some(v) = p.volume_unit {
+                            cfg.volume_unit = v;
+                        }
+                        if let Some(v) = p.advanced_mode {
+                            cfg.advanced_mode = v;
+                        }
+                        if let Some(v) = p.target_ip {
+                            cfg.target_ip = v;
+                        }
+                        if let Some(v) = p.game_port {
+                            cfg.game_port = v;
+                        }
+                        if let Some(v) = p.chat_port {
+                            cfg.chat_port = v;
+                        }
+                        if let Some(v) = p.music_port {
+                            cfg.music_port = v;
+                        }
+                        if let Some(v) = p.mic_port {
+                            cfg.mic_port = v;
+                        }
+                        if let Some(v) = p.return_port {
+                            cfg.return_port = v;
+                        }
+                        if let Some(v) = p.fec_enabled {
+                            cfg.fec_enabled = v;
+                        }
+                        if let Some(v) = p.network_mode {
+                            cfg.network_mode = v;
+                        }
+                        if let Some(v) = p.frame_ms {
+                            cfg.frame_ms = v;
+                        }
+                        if let Some(v) = p.obs_auto_standby {
+                            cfg.obs_auto_standby = v;
+                        }
+                        if let Some(v) = p.private_new_apps {
+                            cfg.private_new_apps = v;
+                        }
+                        if let Some(v) = p.dtx_silence_skip {
+                            cfg.dtx_silence_skip = v;
+                        }
+                        if let Some(v) = p.auto_start {
+                            cfg.auto_start = v;
+                        }
+                        if let Some(v) = p.game_muted {
+                            cfg.game_muted = v;
+                        }
+                        if let Some(v) = p.chat_muted {
+                            cfg.chat_muted = v;
+                        }
+                        if let Some(v) = p.music_muted {
+                            cfg.music_muted = v;
+                        }
+                        if let Some(v) = p.return_enabled {
+                            cfg.return_enabled = v;
+                        }
+                        if let Some(v) = p.return_muted {
+                            cfg.return_muted = v;
+                        }
+                        if let Some(v) = p.mic_muted {
+                            if cfg.panic_active && !v {
+                                drop(current);
+                                send_save_result(&mut stream, Err("Exit Panic Mode before unmuting".into()), false);
+                                return;
+                            }
+                            if v != cfg.mic_muted {
+                                cue_to_play = Some(if v {
+                                    CueKind::MicMuted
+                                } else {
+                                    CueKind::MicUnmuted
+                                });
+                            }
+                            cfg.mic_muted = v;
+                        }
+                        if let Some(v) = p.game_volume_pct {
+                            cfg.game_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.chat_volume_pct {
+                            cfg.chat_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.music_volume_pct {
+                            cfg.music_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.mic_volume_pct {
+                            cfg.mic_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.return_volume_pct {
+                            cfg.return_volume_pct = v.clamp(0.0, 200.0);
+                        }
+                        if let Some(v) = p.mic_device_id {
+                            cfg.mic_device_id = v;
+                        }
+                        if let Some(v) = p.mic_mute_hotkey_vk {
+                            cfg.mic_mute_hotkey_vk = v;
+                        }
+                        if let Some(v) = p.mic_mute_hotkey_label {
+                            cfg.mic_mute_hotkey_label = v;
+                        }
+                        if let Some(v) = p.mic_dsp {
+                            cfg.mic_dsp = v;
+                        }
+                        if let Some(v) = p.ducking {
+                            cfg.ducking = v;
+                        }
+                        if let Some(v) = p.default_profile_id {
+                            cfg.default_profile_id = v;
+                        }
+                        if let Some(v) = p.cues {
+                            cfg.cues = v;
+                        }
+                        if let Some(v) = p.camera {
+                            if cfg.panic_active && (v.enabled || !v.privacy_muted) {
+                                drop(current);
+                                send_save_result(&mut stream, Err("Exit Panic Mode before enabling camera".into()), false);
+                                return;
+                            }
+                            if v.privacy_muted != cfg.camera.privacy_muted {
+                                cue_to_play = Some(if v.privacy_muted {
+                                    CueKind::CamMuted
+                                } else {
+                                    CueKind::CamUnmuted
+                                });
+                            }
+                            cfg.camera = v;
+                            wake_cam = true;
+                        }
+                        if state.streaming.load(Ordering::Acquire) {
+                            if let Err(error) = cfg.validate_native_mix() {
+                                drop(current);
+                                send_save_result(&mut stream, Err(error), false);
+                                return;
+                            }
+                        }
+                        save_result = cfg.save_into_active_profile();
+                        if let Err(e) = save_result {
+                            // Fail-closed: if the user requested mic mute and saving failed,
+                            // still enforce mute in runtime so the mic never stays live.
+                            if cfg.mic_muted && !current.mic_muted {
+                                current.mic_muted = true;
+                                state.sync_hot_atomics_from_cfg(&current);
+                            }
+                            drop(current);
+                            send_save_result(&mut stream, Err(e),false);
+                            return;
+                        }
+                        if current.target_ip != cfg.target_ip { screen::set_active(false); }
+                        *current=cfg;
+                        state.sync_hot_atomics_from_cfg(&current);
+                    }
+                    state.config_dirty.store(true, Ordering::Relaxed);
+                    if wake_cam {
+                        state.camera_dirty.store(true, Ordering::Relaxed);
+                        camera::notify_camera_config_changed();
+                    }
+                    if let Some(kind) = cue_to_play {
+                        state.trigger_cue(kind);
+                    }
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/app_route") => {
+                let mut save_result = Err("Invalid app route request".to_string());
+                if let Ok(r) = serde_json::from_str::<RouteReq>(&body) {
+                    let key = r.exe_name.trim().to_lowercase();
+                    if !key.is_empty() {
+                        let mut current = state.config.lock().unwrap();
+                        let mut cfg = current.clone();
+                        match r.global_private {
+                            Some(true) => { cfg.private_audio_apps.insert(key); }
+                            Some(false) => { cfg.private_audio_apps.remove(&key); }
+                            None => { cfg.app_routes.insert(key, r.route); }
+                        }
+                        if state.streaming.load(Ordering::Acquire) {
+                            if let Err(error) = cfg.validate_native_mix() {
+                                drop(current);
+                                send_save_result(&mut stream, Err(error), false);
+                                return;
+                            }
+                        }
+                        save_result = cfg.save_into_active_profile();
+                        if save_result.is_ok() {
+                            *current = cfg;
+                            state.sync_hot_atomics_from_cfg(&current);
+                        }
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                    }
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/audio/simulate") => {
+                let result = serde_json::from_str::<crate::mixer::ModelRequest>(&body).map_err(|e| e.to_string())
+                    .and_then(crate::mixer::simulate);
+                match result {
+                    Ok(value) => send(&mut stream, "200 OK", "application/json", serde_json::to_vec(&value).unwrap().as_slice(), false, keep_alive),
+                    Err(error) => send_save_result(&mut stream, Err(error), keep_alive),
+                }
+            }
+            ("POST", "/api/app_vol") => {
+                let result = serde_json::from_str::<AppVolReq>(&body).map_err(|e| e.to_string())
+                    .and_then(|r| apply_app_change(&state, &r.exe_name, &crate::mixer::MixChange::ObsLevel(r.volume_pct)));
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/app_mix") => {
+                let result = serde_json::from_str::<AppMixReq>(&body).map_err(|e| e.to_string())
+                    .and_then(|r| apply_app_change(&state, &r.exe_name, &r.change));
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/profile/preview") => {
+                let result = serde_json::from_str::<ProfileReq>(&body).map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        let cfg = state.config.lock().unwrap();
+                        let next = cfg.preview_profile(&r.id)?.ok_or("Profile not found")?;
+                        let before = serde_json::to_value(cfg.mix_snapshot()).map_err(|e| e.to_string())?;
+                        let after = serde_json::to_value(next.mix_snapshot()).map_err(|e| e.to_string())?;
+                        let changes: serde_json::Map<String, serde_json::Value> = after.as_object().unwrap()
+                            .iter().filter(|(key, value)| before.get(*key) != Some(*value))
+                            .map(|(key, value)| (key.clone(), serde_json::json!({"before": before[key], "after": value}))).collect();
+                        Ok(serde_json::json!({"ok": true, "version": state.config_version.load(Ordering::Acquire), "changes": changes}))
+                    });
+                match result {
+                    Ok(value) => send(&mut stream, "200 OK", "application/json", value.to_string().as_bytes(), false, keep_alive),
+                    Err(error) => send_save_result(&mut stream, Err(error), keep_alive),
+                }
+            }
+            ("POST", "/api/profile/undo") => {
+                let mut cfg = state.config.lock().unwrap();
+                let mut previous = state.previous_mix.lock().unwrap();
+                let result = if let Some(mix) = previous.as_ref() {
+                    let current = cfg.mix_snapshot();
+                    cfg.restore_mix(mix).map(|_| { *previous = Some(current); })
+                } else { Err("No profile change to undo".into()) };
+                if result.is_ok() { state.sync_hot_atomics_from_cfg(&cfg); state.config_dirty.store(true, Ordering::Relaxed); }
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/profile") => {
+                let mut save_result = Err("Invalid profile request".to_string());
+                if let Ok(r) = serde_json::from_str::<ProfileReq>(&body) {
+                    let mut cfg = state.config.lock().unwrap();
+                    if r.expected_version.is_some_and(|v| v != state.config_version.load(Ordering::Acquire)) {
+                        drop(cfg);
+                        send_save_result(&mut stream, Err("Settings changed; preview the profile again".into()), keep_alive);
+                        continue;
+                    }
+                    let before = cfg.mix_snapshot();
+                    save_result = cfg.apply_profile(&r.id).and_then(|applied| {
+                        if applied {
+                            Ok(())
+                        } else {
+                            Err("Profile not found".to_string())
+                        }
+                    });
+                    if save_result.is_ok() {
+                        *state.previous_mix.lock().unwrap() = Some(before);
+                        state.sync_hot_atomics_from_cfg(&cfg);
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                    }
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/profile/create") => {
+                let mut save_result = Err("Invalid profile request".to_string());
+                if let Ok(r) = serde_json::from_str::<CreateProfileReq>(&body) {
+                    let mut cfg = state.config.lock().unwrap();
+                    save_result = cfg.create_profile(&r.name).map(|_| ());
+                    state.sync_hot_atomics_from_cfg(&cfg);
+                    state.config_dirty.store(true, Ordering::Relaxed);
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/profile/rename") => {
+                let mut save_result = Err("Invalid profile request".to_string());
+                if let Ok(r) = serde_json::from_str::<RenameProfileReq>(&body) {
+                    let mut cfg = state.config.lock().unwrap();
+                    save_result = cfg.rename_profile(&r.id, &r.name).and_then(|renamed| {
+                        if renamed {
+                            Ok(())
+                        } else {
+                            Err("Profile not found or name is empty".to_string())
+                        }
+                    });
+                    state.bump_config_version();
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/profile/delete") => {
+                let mut save_result = Err("Invalid profile request".to_string());
+                if let Ok(r) = serde_json::from_str::<ProfileReq>(&body) {
+                    let mut cfg = state.config.lock().unwrap();
+                    save_result = cfg.delete_profile(&r.id).and_then(|deleted| {
+                        if deleted {
+                            Ok(())
+                        } else {
+                            Err("Profile could not be deleted".to_string())
+                        }
+                    });
+                    state.sync_hot_atomics_from_cfg(&cfg);
+                    state.config_dirty.store(true, Ordering::Relaxed);
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/game_rule/add") => {
+                let mut save_result = Err("Invalid game rule request".to_string());
+                if let Ok(r) = serde_json::from_str::<GameRuleAddReq>(&body) {
+                    let mut cfg = state.config.lock().unwrap();
+                    save_result =
+                        cfg.upsert_game_rule(&r.exe_name, &r.profile_id)
+                            .and_then(|saved| {
+                                if saved {
+                                    Ok(())
+                                } else {
+                                    Err("Game rule or profile is invalid".to_string())
+                                }
+                            });
+                    state.sync_hot_atomics_from_cfg(&cfg);
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/game_rule/remove") => {
+                let mut save_result = Err("Invalid game rule request".to_string());
+                if let Ok(r) = serde_json::from_str::<GameRuleRemoveReq>(&body) {
+                    let mut cfg = state.config.lock().unwrap();
+                    save_result = cfg.remove_game_rule(&r.exe_name);
+                    state.sync_hot_atomics_from_cfg(&cfg);
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/reset_category") => {
+                #[derive(Deserialize)]
+                struct ResetReq { category: String }
+                let result = serde_json::from_str::<ResetReq>(&body)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        if r.category == "deck" {
+                            *state.deck.lock().unwrap() = crate::deck::DeckRuntime::default();
+                            return Ok(());
+                        }
+                        let mut c = state.config.lock().unwrap();
+                        c.reset_category(&r.category)?;
+                        state.sync_hot_atomics_from_cfg(&c);
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                        Ok(())
+                    });
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/update_token") => {
+                #[derive(Deserialize)]
+                struct TokenReq { token: String }
+                let result = serde_json::from_str::<TokenReq>(&body)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| {
+                        let mut c = state.config.lock().unwrap();
+                        let mut next = c.clone();
+                        next.update_token = r.token.trim().to_string();
+                        next.save()?;
+                        *c = next;
+                        Ok(())
+                    });
+                send_save_result(&mut stream, result, keep_alive)
+            }
+            ("POST", "/api/check_update") => {
+                crate::updater::check_for_updates_async(state.clone());
+                let info = state.update_info.lock().unwrap().clone();
+                let bytes = serde_json::to_vec(&serde_json::json!({"ok": true, "update_info": info})).unwrap_or_default();
+                send(&mut stream, "200 OK", "application/json", &bytes, false, keep_alive)
+            }
+            ("POST", "/api/install_update") => {
+                let res = crate::updater::download_and_install_update_async(state.clone());
+                send_save_result(&mut stream, res, keep_alive)
+            }
+            _ => send(
+                &mut stream,
+                "404 Not Found",
+                "text/plain",
+                b"Not Found",
+                false,
+                keep_alive,
+            ),
+        };
+
+        if !ok || !keep_alive {
+            return;
+        }
+    }
+}
+
+fn send(
+    stream: &mut TcpStream,
+    status: &str,
+    ct: &str,
+    body: &[u8],
+    cache: bool,
+    keep_alive: bool,
+) -> bool {
+    let cc = if cache {
+        "public, max-age=86400"
+    } else {
+        "no-store"
+    };
+    let conn = if keep_alive {
+        "keep-alive\r\nKeep-Alive: timeout=15"
+    } else {
+        "close"
+    };
+    let hdr = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: {cc}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\nConnection: {conn}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(hdr.as_bytes()).is_ok() && stream.write_all(body).is_ok()
+}
+
+fn send_save_result(stream: &mut TcpStream, result: Result<(), String>, keep_alive: bool) -> bool {
+    match result {
+        Ok(()) => send(
+            stream,
+            "200 OK",
+            "application/json",
+            b"{\"ok\":true,\"saved\":true}",
+            false,
+            keep_alive,
+        ),
+        Err(error) => {
+            let body =
+                serde_json::json!({ "ok": false, "saved": false, "error": error }).to_string();
+            send(
+                stream,
+                "500 Internal Server Error",
+                "application/json",
+                body.as_bytes(),
+                false,
+                keep_alive,
+            )
+        }
+    }
+}
+
+fn apply_app_change(state: &SharedState, exe: &str, change: &crate::mixer::MixChange) -> Result<(), String> {
+    let key = exe.trim().to_lowercase();
+    if key.is_empty() || key.len() > 260 || key.contains(['/', '\\', ':']) || !key.ends_with(".exe") {
+        return Err("Select an executable name without a path".into());
+    }
+    let (mut cfg, version) = {
+        let current = state.config.lock().unwrap();
+        if current.panic_active && matches!(change, crate::mixer::MixChange::ObsMuted(false)) {
+            return Err("Exit Panic Mode before unmuting OBS audio".into());
+        }
+        (current.clone(), state.config_version.load(Ordering::Acquire))
+    };
+    let level = cfg.app_volumes_pct.entry(key.clone()).or_insert(100.0);
+    let native = cfg.app_controls.entry(key.clone()).or_default().change(level, change)?;
+    if state.streaming.load(Ordering::Acquire) { cfg.validate_native_mix()?; }
+    let control = cfg.app_controls[&key].clone();
+    let commit = || {
+        let mut current = state.config.lock().unwrap();
+        if state.config_version.load(Ordering::Acquire) != version {
+            return Err("Settings changed during the volume command; read the current state and try again".into());
+        }
+        if state.streaming.load(Ordering::Acquire) { cfg.validate_native_mix()?; }
+        cfg.save_into_active_profile()?;
+        *current = cfg;
+        state.sync_hot_atomics_from_cfg(&current);
+        state.config_dirty.store(true, Ordering::Release);
+        Ok(())
+    };
+    // Device enumeration and Windows volume changes never hold the config lock.
+    // A concurrent profile/Panic command invalidates the proposal and triggers rollback.
+    if native { crate::audio::with_headphone_change(&control, &key, change, commit) }
+    else { commit() }
+}
+
+fn handle_deck_pair(stream: &mut TcpStream, state: &SharedState, body: &str, keep_alive: bool) -> bool {
+    #[derive(Deserialize)]
+    struct PairReq { pin: String, device_name: Option<String> }
+    let res = serde_json::from_str::<PairReq>(body)
+        .map_err(|e| e.to_string())
+        .and_then(|r| {
+            state.deck.lock().unwrap().complete_pairing(
+                &r.pin,
+                r.device_name.as_deref().unwrap_or("Mobile Deck"),
+                crate::deck::now_unix_ms(),
+            )
+        });
+    match res {
+        Ok(dev) => {
+            let out = serde_json::json!({
+                "ok": true,
+                "device_id": dev.device_id,
+                "name": dev.name,
+                "token": dev.token,
+                "permissions": dev.permissions,
+            });
+            send(stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+        }
+        Err(e) => {
+            let out = serde_json::json!({"ok": false, "error": e});
+            send(stream, "403 Forbidden", "application/json", out.to_string().as_bytes(), false, keep_alive)
+        }
+    }
+}
+
+fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option<&str>, keep_alive: bool) -> bool {
+    let Some(tok) = bearer else {
+        return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Missing bearer token"}"#, false, keep_alive);
+    };
+    let (perms, layout) = {
+        let mut deck = state.deck.lock().unwrap();
+        let Some(perms) = deck.authenticate(tok, crate::deck::now_unix_ms()) else {
+            return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Invalid or revoked device token"}"#, false, keep_alive);
+        };
+        (perms, deck.layout.clone())
+    };
+    let cfg = state.config.lock().unwrap();
+    let out = serde_json::json!({
+        "ok": true,
+        "panic_active": cfg.panic_active,
+        "mic_muted": cfg.mic_muted,
+        "active_profile": cfg.active_profile,
+        "obs_connected": state.obs_audio_active.load(Ordering::Relaxed) || state.obs_mic_active.load(Ordering::Relaxed),
+        "screen_active": screen::is_active(),
+        "permissions": perms,
+        "layout": layout,
+    });
+    send(stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+}
+
+fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Option<&str>, body: &str, keep_alive: bool) -> bool {
+    let Some(tok) = bearer else {
+        return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Missing bearer token"}"#, false, keep_alive);
+    };
+    let req: crate::deck::DeckCommandRequest = match serde_json::from_str(body) {
+        Ok(r) => r,
+        Err(e) => {
+            let out = serde_json::json!({"ok": false, "error": e.to_string()});
+            return send(stream, "400 Bad Request", "application/json", out.to_string().as_bytes(), false, keep_alive);
+        }
+    };
+    {
+        let mut deck = state.deck.lock().unwrap();
+        let now_ms = crate::deck::now_unix_ms();
+        let Some(perms) = deck.authenticate(tok, now_ms) else {
+            return send(stream, "401 Unauthorized", "application/json", br#"{"ok":false,"error":"Invalid or revoked device token"}"#, false, keep_alive);
+        };
+        if let Err(err) = deck.validate_command(&perms, &req, now_ms) {
+            let out = serde_json::json!({"ok": false, "error": err});
+            return send(stream, "403 Forbidden", "application/json", out.to_string().as_bytes(), false, keep_alive);
+        }
+    }
+    let (sender_res, obs_res) = match req.action.as_str() {
+        "panic_on" => {
+            let s = match state.set_panic(true) {
+                Ok(()) => crate::deck::TargetOutcome { ok: true, detail: "Panic engaged & saved".into() },
+                Err(e) => crate::deck::TargetOutcome { ok: true, detail: format!("Panic engaged (save failed: {e})") },
+            };
+            let o = crate::deck::TargetOutcome { ok: false, detail: "OBS direct sources require OBS bridge confirmation".into() };
+            (s, o)
+        }
+        "set_mic_muted:true" => match state.set_mic_muted(true) {
+            Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic muted".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+            Err(e) => (crate::deck::TargetOutcome { ok: true, detail: format!("Mic muted fail-closed (save error: {e})") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+        },
+        "set_mic_muted:false" => match state.set_mic_muted(false) {
+            Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic unmuted".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+            Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+        },
+        "stop_screen" => {
+            screen::set_active(false);
+            (crate::deck::TargetOutcome { ok: true, detail: "Screen sharing stopped".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() })
+        }
+        a if a.starts_with("profile:") => {
+            let pid = &a["profile:".len()..];
+            let mut c = state.config.lock().unwrap();
+            match c.apply_profile(pid) {
+                Ok(true) => {
+                    state.sync_hot_atomics_from_cfg(&c);
+                    state.config_dirty.store(true, Ordering::Relaxed);
+                    (crate::deck::TargetOutcome { ok: true, detail: format!("Profile {pid} applied") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() })
+                }
+                Ok(false) => (crate::deck::TargetOutcome { ok: false, detail: "Profile not found".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+            }
+        }
+        _ => (
+            crate::deck::TargetOutcome { ok: true, detail: "Queued".into() },
+            crate::deck::TargetOutcome { ok: false, detail: "OBS control bridge not linked on this session".into() },
+        ),
+    };
+    let result = crate::deck::DeckCommandResult {
+        ok: sender_res.ok,
+        request_id: req.request_id,
+        sender: sender_res,
+        obs: obs_res,
+    };
+    send(stream, "200 OK", "application/json", serde_json::to_vec(&result).unwrap_or_default().as_slice(), false, keep_alive)
+}
