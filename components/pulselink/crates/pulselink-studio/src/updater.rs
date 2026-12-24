@@ -327,6 +327,14 @@ pub fn check_for_updates_async(state: Arc<SharedState>) {
     });
 }
 
+/// Quietly check GitHub Public Releases once shortly after startup (non-blocking).
+pub fn check_for_updates_on_startup(state: Arc<SharedState>) {
+    thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_secs(3));
+        check_for_updates_async(state);
+    });
+}
+
 /// Download the latest PulseLune-Studio-*-Setup.exe into %TEMP%, verify SHA-256 strictly,
 /// and launch it only when idle (not streaming, screen-sharing, or in Panic Mode).
 pub fn download_and_install_update_async(state: Arc<SharedState>) -> Result<(), String> {
@@ -391,9 +399,50 @@ pub fn download_and_install_update_async(state: Arc<SharedState>) -> Result<(), 
             Ok(exe_path) => {
                 if let Ok(mut u) = state.update_info.lock() {
                     u.state = "installing".to_string();
-                    u.message = format!("SHA-256 verified! Launching {latest_ver} installer…");
+                    u.message = format!(
+                        "SHA-256 verified! Silently updating to {latest_ver} and restarting…"
+                    );
                 }
-                let _ = Command::new(&exe_path).spawn();
+                // Silent in-app update: Inno replaces binaries without wizard prompts,
+                // then detached PowerShell relaunches the updated Sender automatically.
+                let self_exe = std::env::current_exe()
+                    .ok()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let setup_str = exe_path.display().to_string().replace('\'', "''");
+                let self_str = self_exe.replace('\'', "''");
+                let ps_script = format!(
+                    "$p = Start-Process -FilePath '{setup_str}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS' -Wait -PassThru; \
+                     if ($p.ExitCode -eq 0 -and '{self_str}' -and (Test-Path '{self_str}')) {{ Start-Process -FilePath '{self_str}' }}"
+                );
+                let spawned = Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        &ps_script,
+                    ])
+                    .spawn();
+                if spawned.is_err() {
+                    // Fallback to direct silent installer launch if PowerShell unavailable.
+                    let _ = Command::new(&exe_path)
+                        .args([
+                            "/VERYSILENT",
+                            "/SUPPRESSMSGBOXES",
+                            "/NORESTART",
+                            "/CLOSEAPPLICATIONS",
+                            "/FORCECLOSEAPPLICATIONS",
+                        ])
+                        .spawn();
+                }
+                let st_quit = state.clone();
+                thread::spawn(move || {
+                    thread::sleep(std::time::Duration::from_millis(600));
+                    st_quit.streaming.store(false, std::sync::atomic::Ordering::Relaxed);
+                    crate::request_app_quit();
+                });
             }
             Err(err) => {
                 if let Ok(mut u) = state.update_info.lock() {

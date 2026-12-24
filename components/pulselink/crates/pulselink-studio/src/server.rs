@@ -1799,12 +1799,26 @@ fn handle_obs_pair(stream: &mut TcpStream, state: &SharedState, body: &str, keep
     if host != "127.0.0.1" && host != "localhost" && !valid_target(&host) {
         return send_save_result(stream, Err("Invalid OBS bridge IPv4 address".into()), keep_alive);
     }
+    let own_ip = state.companion.lock().unwrap().lan_ip.clone();
+    if !req.auto_local && !own_ip.is_empty() && host == own_ip {
+        return send_save_result(
+            stream,
+            Err(format!("IP {host} คือ IP ของเครื่องนี้เอง — กรอก IP ของเครื่องสตรีมที่เปิด OBS หรือกดปุ่ม 'จับคู่เครื่องเดียวกันทันที'")),
+            keep_alive,
+        );
+    }
     let sender_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PulseLune-Sender".into());
     let pair_res = if req.auto_local {
         crate::obs_bridge::auto_pair_local(port, &sender_name)
     } else {
         crate::obs_bridge::pair_with_pin(&host, port, &req.pin, &sender_name)
-    };
+    }.map_err(|e| {
+        if e.contains("10061") {
+            format!("ติดต่อ OBS Control Bridge ที่ {host}:{port} ไม่ได้ — ตรวจว่าเปิด OBS Studio รุ่น v2.3.2 บนเครื่องสตรีม ({host}) แล้ว และเปิด Firewall พอร์ต TCP {port} ({e})")
+        } else {
+            e
+        }
+    });
     match pair_res {
         Ok(val) => {
             let Some(token) = val["token"].as_str().filter(|t| t.len() >= 32) else {

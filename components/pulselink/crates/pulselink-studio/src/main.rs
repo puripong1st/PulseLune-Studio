@@ -436,8 +436,7 @@ fn main() {
     audio::start_audio_engine(state.clone());
     camera::start_camera_engine(state.clone());
     companion::start_companion_and_discovery(state.clone());
-
-    // PulseLune releases are managed by its installer. Never query the upstream updater on startup.
+    updater::check_for_updates_on_startup(state.clone());
 
     if !silent_tray {
 

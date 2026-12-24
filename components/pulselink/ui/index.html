@@ -39,6 +39,7 @@
  <button class="btn stop" id="quitAppBtn" style="padding:6px 10px;font-size:12px" title="ปิดโปรแกรมถาวร">ปิดโปรแกรม</button>
 </header>
 <div class="searchbar"><label for="settingsSearch">ค้นหาการตั้งค่าทุกหน้า</label><input id="settingsSearch" type="search" placeholder="เช่น ไมค์ กล้อง เครือข่าย" autocomplete="off"><div id="searchResults" hidden></div></div>
+<div id="updateBanner" class="card" hidden style="margin:10px 18px 0;padding:10px 14px;align-items:center;justify-content:space-between;gap:12px;border-color:rgba(56,189,248,.45)"><span id="updateBannerText" style="font-size:13px"></span><button class="btn primary" id="updateBannerBtn">อัปเดตทันที (ไม่ต้องติดตั้งใหม่)</button></div>
 <main><span hidden id="crumb"></span>
 <section class="page" id="page-screen">
  <div class="hero">
@@ -448,6 +449,15 @@ function renderStatus(s){
   const u=s.update_info;
   $("updateStatus").textContent=u.message||"พร้อมตรวจสอบรุ่นล่าสุด";
   $("installUpdateBtn").hidden=u.state!=="available";
+  if($("updateBanner")){
+   const show=u.state==="available"||u.state==="downloading"||u.state==="installing";
+   $("updateBanner").hidden=!show;
+   $("updateBanner").style.display=show?"flex":"none";
+   if(show){
+    $("updateBannerText").textContent=u.state==="available"?("พบเวอร์ชันใหม่ "+u.latest_version+" — อัปเดตผ่านแอพได้เลย ไม่ต้องกดติดตั้งใหม่"):u.message;
+    $("updateBannerBtn").hidden=u.state!=="available";
+   }
+  }
  }
  $("audioStream").textContent=s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง";
  $("micTest").textContent=s.mic_test?"หยุดทดสอบไมค์":"ทดสอบไมค์";
@@ -653,6 +663,7 @@ $("saveNetwork").onclick=()=>run(async()=>{const ip=$("netTarget").value.trim();
 $("saveSystem").onclick=()=>run(async()=>{await api("/api/config",{auto_start:$("autoStart").checked,obs_auto_standby:$("standby").checked,return_enabled:$("returnAudio").checked});toast("บันทึกการตั้งค่าแล้ว")});
 $("checkUpdateBtn").onclick=()=>run(async()=>{await api("/api/check_update",{});setTimeout(()=>refresh(true),600);toast("กำลังตรวจอัปเดต…")});
 $("installUpdateBtn").onclick=()=>run(async()=>{await api("/api/install_update",{});toast("กำลังดาวน์โหลดและตรวจ SHA256…")});
+if($("updateBannerBtn"))$("updateBannerBtn").onclick=()=>$("installUpdateBtn").click();
 $("saveUpdateToken").onclick=()=>run(async()=>{await api("/api/update_token",{token:$("updateToken").value.trim()});$("updateToken").value="";toast("บันทึกแล้ว")});
 $("probeHwBtn").onclick=()=>run(async()=>{
  $("hwProbeSummary").textContent=t("กำลังตรวจสอบ");

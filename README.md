@@ -1,6 +1,16 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v2.3.1`** (Latest Release) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v2.3.2`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v2.3.2` (Public & Free + Silent In-App Auto-Update)
+- **เปิดซอร์สสาธารณะ ใช้ฟรี 100% (`MIT License`):** โค้ดทั้งหมดอยู่บน GitHub Public Repository ไม่ต้องใช้ Token เพื่อตรวจหรือดาวน์โหลดอัปเดตอีกต่อไป (คง `LICENSE-PulseLink.txt`, `LICENSE-Moonlight.txt`, `LICENSE-Sarabun.txt`, และ `THIRD-PARTY-NOTICES.txt` ครบ)
+- **Silent In-App Auto-Updater (ไม่ต้องกดติดตั้งใหม่):** เช็กอัปเดตอัตโนมัติหลังเปิดแอพ 3 วิ → แสดงแถบแจ้งเตือน `#updateBanner` → กดปุ่มเดียว **`อัปเดตทันที (ไม่ต้องติดตั้งใหม่)`** → ตรวจ SHA-256 → อัปเดตแบบ `/VERYSILENT` และเปิดแอพรุ่นใหม่กลับมาเองอัตโนมัติ
+- **Self-IP Guard & Clear `10061` Error:** เตือนทันทีถ้ากรอก IP เครื่องเกมตัวเองใน OBS Bridge และชี้ชัดให้ใช้ IP เครื่องสตรีมที่เปิด OBS อยู่
+- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, อัปเดต DLL `v2.3.2` ลงเครื่องสตรีม `192.168.1.41` แล้ว
+
+---
+
+## ประวัติเดิม · **`v2.3.1`**
 
 ## สิ่งใหม่ใน `v2.3.1` (2.2B UDP+FEC+PLI · 2.2C Audio ASRC · Zero-Collision Plug & Play)
 - **Phase 2.2B — UDP Video + XOR-FEC + PLI Keyframe Recovery:** ส่งภาพแบบ MTU-safe `PLKV` shard + adaptive XOR-FEC (`k=4` Wi-Fi / `k=8` LAN) + `PLKR/PLI` ขอ keyframe ทันทีเมื่อแพ็กเก็ตหาย 2+ ชิ้น (**Zero TCP Head-of-Line blocking**), fallback TCP อัตโนมัติหาก Firewall บล็อก

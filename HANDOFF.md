@@ -1,6 +1,21 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v2.3.1`** (Phases 2.2B + 2.2C + Real-World Port/Discovery/Exit Fixes)
+## สถานะล่าสุด · 2026-12-24 · **`v2.3.2`** (Public & Free + Silent In-App Auto-Updater + Self-IP Guard)
+
+**PulseLune Studio `v2.3.2`** เปิดเป็น **Public & Free (MIT)** แล้วที่ https://github.com/puripong1st/PulseLune-Studio (**0 warnings, 86/86 tests passed, OBS DLL deployed on `192.168.1.41`**):
+- **Public Repository + MIT `LICENSE`:** เปลี่ยน visibility เป็น `PUBLIC` (ตรวจ secret scan สะอาด 0 leaked tokens, verified `/releases/latest` แบบไม่ต้องใช้ token)
+- **Silent In-App Auto-Updater (`updater.rs`, `main.rs`, `ui/index.html`):**
+  - เช็กอัปเดตเงียบ ๆ อัตโนมัติหลังเปิดโปรแกรม 3 วิ (`check_for_updates_on_startup`)
+  - เจอรุ่นใหม่ → แสดงแถบ `#updateBanner` พร้อมปุ่ม **`อัปเดตทันที (ไม่ต้องติดตั้งใหม่)`**
+  - ดาวน์โหลดจาก Public GitHub Releases + ตรวจ **`SHA256SUMS.txt`** ผ่าน BCrypt → รัน Inno Setup แบบ **`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS`** และ detached relaunch เปิด `PulseLune-Sender.exe` รุ่นใหม่กลับมาเองอัตโนมัติ!
+- **Self-IP Mistake Guard & Clear `10061` Message (`server.rs`):** ป้องกันการกรอก IP เครื่องเกมตัวเองใน OBS Bridge และแจ้งสาเหตุชัดเจนเมื่อเจอ `os error 10061`
+- **ตรวจ IP จริง 2 เครื่อง:** เครื่องสตรีม (`LAPTOP-CHSJKHPJ`) = **`192.168.1.41`**, เครื่องเกม (`WIN-D5UO78ARI8E`) = **`192.168.1.39`** (IP **ไม่ได้ซ้ำกัน**! ที่ขึ้น `192.168.1.39:48286 refused` เพราะฝั่งเครื่องเกมเชื่อมต่อไปที่ IP ตัวเองแทนที่จะเป็น `192.168.1.41`!)
+- **OBS Plugin Deploy:** อัปเดต `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` เป็น `v2.3.2` สำเร็จ (`sha256: 2a918ca811426bdfd2c92e200033e42c14fdb3bd19625757610b33a406bcd70d`)
+- **SHA-256 (`v2.3.2`):** Setup `a47a1b4ebe060865bea1971556cd4d047e8500dd25e64dcfda3eea4fe1bd2da1`, source.zip `ca810353087a726fe3810c1f643b2a86edb0e76664a3150822e0f6eae2818857`, Sender `4f9f2d8244d61603ec82819b458b501c7993934cce05a3cf1ef7a3ddedf5fc1f`, OBS DLL `2a918ca811426bdfd2c92e200033e42c14fdb3bd19625757610b33a406bcd70d`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+
+---
+
+## ประวัติเดิม · **`v2.3.1`** (Phases 2.2B + 2.2C + Real-World Port/Discovery/Exit Fixes)
 
 **PulseLune Studio `v2.3.1`** เสร็จสมบูรณ์ (**0 compiler warnings, 0 Inno Setup warnings, 86/86 tests passed, Full Live E2E PASS**):
 - **Phase 2.2B — UDP Video + XOR-FEC + PLI Keyframe Recovery (`pulselink-proto`, `screen.rs`, `server.rs`, `pulselink-obs`):** โปรโตคอล `PLKV` (MTU-safe 1200 B, header 24 B รองรับเฟรมใหญ่ถึง 78 MB) + adaptive XOR-FEC (`k=4` Wi-Fi / `k=8` LAN) + `PLKR/HELLO/PLI/BYE` — **Live E2E: `video_transport_active: "udp-fec"`, `udp_video_packets: 289`, `pli_requests: 1`, `video_codec: "h264-gpu-0copy"`, `gpu_zero_copy: true`**, พร้อม TCP fallback อัตโนมัติหาก Firewall บล็อก UDP
