@@ -1,6 +1,17 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v2.0.0`** (Major Production Release) · ดูรายงานส่งมอบฉบับเต็มที่ [release-2.0.0.md](docs/release-2.0.0.md) และรายการตรวจสองเครื่องจริงที่ [two-pc-checklist.md](docs/two-pc-checklist.md)
+รุ่นปัจจุบัน: **`v2.1.0`** (Latest Release) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v2.1.0`
+- **PulseLune Deck Pro (มือถือ):** Touch Faders (Game/Chat/Music/Mic 0–200%), VU Meters สด, **Wake Lock กันจอดับ**, Haptic feedback, แถบสถานะ `Codec`/`FPS`/`Mbps`/`Mic Gate`/`Shield`, ไฟเรืองแสงปุ่มที่ทำงานอยู่, Smart Adaptive Polling 500ms (หยุดทันทีเมื่อพับจอ)
+- **Visual Screen Control:** ลากเมาส์วาด **Privacy Mask** / **Crop Region** ลงบนภาพตัวอย่างโดยตรง + กราฟ **Inline SVG Sparkline** (FPS/Mbps สด) + ปุ่ม **ตรวจพร้อมไลฟ์ในคลิกเดียว** (`/api/preflight/live`)
+- **Pro Audio Desk:** ไอคอนโปรแกรมจริง (`/api/icon`), ตัวเลข **dBFS**, **Peak-Hold**, เตือน **CLIP**, สถานะสด **Gate OPEN/CLOSED · Comp GR · Duck**
+- **Deck Button Customizer:** แก้ชื่อ/สี/ลบ/เพิ่มปุ่มเองผ่าน `POST /api/deck/layout` (จำค่าลง `settings.json`)
+- **ผลตรวจจริง:** `cargo test` **82/82 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E **PASS**
+
+---
+
+## ประวัติเดิม · **`v2.0.0`**
 
 ## สิ่งใหม่ใน `v2.0.0`
 - **Zero-Copy D3D11 + HW H.264/HEVC Encode/Decode:** ผูก `IMFDXGIDeviceManager` + `MF_LOW_LATENCY` + IDR keyframe request (Intel QSV ปล่อย Annex-B H.264 NAL จริงใน **`1.2 ms`**) พร้อม Smart Auto-Fallback เป็น CPU JPEG

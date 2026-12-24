@@ -416,6 +416,8 @@ pub struct StudioConfig {
     pub camera: CameraConfig,
     #[serde(default)]
     pub screen: ScreenConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_layout_json: Option<String>,
 }
 
 fn default_profiles() -> Vec<QuickProfile> {
@@ -537,6 +539,7 @@ impl Default for StudioConfig {
             cues: AudioCueConfig::default(),
             camera: CameraConfig::default(),
             screen: ScreenConfig::default(),
+            deck_layout_json: None,
         }
     }
 }
@@ -1127,9 +1130,20 @@ impl SharedState {
         let mic_vk = cfg.mic_mute_hotkey_vk;
         let cam_vk = cfg.camera.privacy_hotkey_vk;
         let has_rules = !cfg.game_profile_rules.is_empty();
+        let saved_deck = cfg.deck_layout_json.clone();
         Arc::new(Self {
             config: Mutex::new(cfg),
-            deck: Mutex::new(crate::deck::DeckRuntime::default()),
+            deck: {
+                let mut d = crate::deck::DeckRuntime::default();
+                if let Some(ref raw) = saved_deck {
+                    if let Ok(saved) = serde_json::from_str::<crate::deck::DeckLayout>(raw) {
+                        if !saved.pages.is_empty() {
+                            d.layout = saved;
+                        }
+                    }
+                }
+                Mutex::new(d)
+            },
             previous_mix: Mutex::new(None),
             apps: Mutex::new(Vec::new()),
             running_exes: Mutex::new(Vec::new()),

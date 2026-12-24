@@ -871,6 +871,66 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
                 }
             }
+            ("POST", "/api/deck/layout") => {
+                let res = serde_json::from_str::<crate::deck::DeckLayout>(&body)
+                    .map_err(|e| format!("Invalid layout JSON: {e}"))
+                    .and_then(|layout| {
+                        if layout.pages.is_empty() || layout.pages.len() > 8 {
+                            return Err("Layout must contain 1-8 pages".into());
+                        }
+                        if layout.pages.iter().any(|p| p.buttons.len() > 24) {
+                            return Err("Maximum 24 buttons per page".into());
+                        }
+                        let serialized = serde_json::to_string(&layout).map_err(|e| e.to_string())?;
+                        {
+                            let mut c = state.config.lock().unwrap();
+                            let mut next = c.clone();
+                            next.deck_layout_json = Some(serialized);
+                            next.save()?;
+                            *c = next;
+                        }
+                        state.deck.lock().unwrap().layout = layout;
+                        Ok(())
+                    });
+                send_save_result(&mut stream, res, keep_alive)
+            }
+            ("GET", "/api/preflight/live") => {
+                let cfg = state.config.lock().unwrap().clone();
+                let mics = state.mics.lock().unwrap().clone();
+                let mic_selected = !cfg.mic_device_id.is_empty();
+                let mic_present = mic_selected && mics.iter().any(|m| m.id == cfg.mic_device_id);
+                let mic_peak = SharedState::get_f32(&state.mic_peak_bits);
+                let clipping = mic_peak >= 0.96;
+                let shield_cfg = crate::privacy_shield::PrivacyShieldConfig::default();
+                let sensitive_wins: Vec<String> = screen::list_sources(&cfg)["windows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| {
+                        let exe = w["exe_name"].as_str()?;
+                        let title = w["title"].as_str().unwrap_or("");
+                        let is_min = w["is_minimized"].as_bool().unwrap_or(false);
+                        if is_min { return None; }
+                        let matched = w["is_private"].as_bool().unwrap_or(false)
+                            || crate::privacy_shield::match_sensitive_window(&shield_cfg, exe, title).is_some();
+                        matched.then(|| format!("{exe}"))
+                    })
+                    .collect();
+                let sc = screen::status();
+                let out = serde_json::json!({
+                    "ok": true,
+                    "panic_clear": !cfg.panic_active,
+                    "mic_selected": mic_selected,
+                    "mic_present": mic_present,
+                    "mic_muted": cfg.mic_muted,
+                    "mic_clipping": clipping,
+                    "obs_bridge_paired": !cfg.obs_bridge_token.is_empty(),
+                    "video_codec": sc["video_codec"],
+                    "sensitive_windows": sensitive_wins,
+                    "privacy_shield_hits": sc["privacy_shield_hits"],
+                });
+                send(&mut stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+            }
             ("GET", "/") | ("GET", "/index.html") => {
                 state.mark_ui_active();
                 send(
@@ -1852,14 +1912,30 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         || state.obs_audio_active.load(Ordering::Relaxed)
         || state.obs_mic_active.load(Ordering::Relaxed);
     let cfg = state.config.lock().unwrap();
+    let sc = screen::status();
     let out = serde_json::json!({
         "ok": true,
         "panic_active": cfg.panic_active,
         "mic_muted": cfg.mic_muted,
+        "mic_gate_open": state.mic_gate_open.load(Ordering::Relaxed),
+        "mic_input_db": SharedState::get_f32(&state.mic_input_db_bits),
         "active_profile": cfg.active_profile,
         "obs_connected": obs_connected,
         "obs_bridge": obs_bridge_status,
         "screen_active": screen::is_active(),
+        "screen": {
+            "active": sc["active"],
+            "fps": sc["fps"],
+            "kbps": sc["kbps"],
+            "video_codec": sc["video_codec"],
+            "privacy_shield_hits": sc["privacy_shield_hits"],
+        },
+        "mixer": {
+            "game": { "volume_pct": cfg.game_volume_pct, "muted": cfg.game_muted, "peak": SharedState::get_f32(&state.game_peak_bits) },
+            "chat": { "volume_pct": cfg.chat_volume_pct, "muted": cfg.chat_muted, "peak": SharedState::get_f32(&state.chat_peak_bits) },
+            "music": { "volume_pct": cfg.music_volume_pct, "muted": cfg.music_muted, "peak": SharedState::get_f32(&state.music_peak_bits) },
+            "mic": { "volume_pct": cfg.mic_volume_pct, "muted": cfg.mic_muted, "peak": SharedState::get_f32(&state.mic_peak_bits) },
+        },
         "permissions": perms,
         "layout": layout,
     });
@@ -1914,6 +1990,48 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
             Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic unmuted".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
             Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
         },
+        a if a.starts_with("set_bus_muted:") => {
+            let mut parts = a["set_bus_muted:".len()..].splitn(2, ':');
+            let bus = parts.next().unwrap_or("");
+            let muted = parts.next() == Some("true");
+            if bus == "mic" {
+                match state.set_mic_muted(muted) {
+                    Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: format!("mic muted={muted}") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                    Err(e) => (crate::deck::TargetOutcome { ok: muted, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                }
+            } else {
+                let mut c = state.config.lock().unwrap();
+                let mut next = c.clone();
+                match bus {
+                    "game" => next.game_muted = muted,
+                    "chat" => next.chat_muted = muted,
+                    "music" => next.music_muted = muted,
+                    _ => return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Unknown bus"}"#, false, keep_alive),
+                }
+                match next.save() {
+                    Ok(()) => { *c = next; state.sync_hot_atomics_from_cfg(&c); state.config_dirty.store(true, Ordering::Relaxed); (crate::deck::TargetOutcome { ok: true, detail: format!("{bus} muted={muted}") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }) }
+                    Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                }
+            }
+        }
+        a if a.starts_with("set_bus_vol:") => {
+            let mut parts = a["set_bus_vol:".len()..].splitn(2, ':');
+            let bus = parts.next().unwrap_or("");
+            let vol = parts.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).clamp(0.0, 200.0);
+            let mut c = state.config.lock().unwrap();
+            let mut next = c.clone();
+            match bus {
+                "game" => next.game_volume_pct = vol,
+                "chat" => next.chat_volume_pct = vol,
+                "music" => next.music_volume_pct = vol,
+                "mic" => next.mic_volume_pct = vol,
+                _ => return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Unknown bus"}"#, false, keep_alive),
+            }
+            match next.save_into_active_profile() {
+                Ok(()) => { *c = next; state.sync_hot_atomics_from_cfg(&c); state.config_dirty.store(true, Ordering::Relaxed); (crate::deck::TargetOutcome { ok: true, detail: format!("{bus}={vol:.0}%") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }) }
+                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+            }
+        }
         "stop_screen" => {
             screen::set_active(false);
             (crate::deck::TargetOutcome { ok: true, detail: "Screen sharing stopped".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() })

@@ -4,28 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>PulseLune Deck</title>
-<meta name="theme-color" content="#0b102b">
+<meta name="theme-color" content="#070b12">
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="icon" type="image/png" href="/icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/fonts/sarabun.css">
 <link rel="stylesheet" href="/glass.css">
 <style>
-  html,body{height:100%;margin:0;overflow:hidden}
-  .deck-shell{display:grid;grid-template-rows:auto auto 1fr auto;height:100dvh;padding:12px;gap:10px;box-sizing:border-box}
-  .deck-top{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-radius:16px;background:rgba(13,20,32,.78);border:1px solid rgba(148,163,184,.18)}
-  .deck-status{display:flex;gap:8px;flex-wrap:wrap;font-size:.82rem}
-  .deck-badge{padding:3px 8px;border-radius:99px;background:rgba(56,189,248,.14);color:#e2e8f0}
-  .deck-badge.bad{background:rgba(239,68,68,.24);color:#fecaca}
-  .deck-badge.ok{background:rgba(34,197,94,.22);color:#bbf7d0}
+  html,body{height:100%;margin:0;overflow:hidden;background:#070b12}
+  .deck-shell{display:grid;grid-template-rows:auto auto auto 1fr auto;height:100dvh;padding:10px;gap:8px;box-sizing:border-box}
+  .deck-top{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 12px;border-radius:14px;background:rgba(13,20,32,.84);border:1px solid rgba(148,163,184,.18)}
+  .deck-status{display:flex;gap:5px;flex-wrap:wrap;font-size:.76rem;align-items:center}
+  .deck-badge{padding:2px 8px;border-radius:99px;background:rgba(56,189,248,.14);color:#e2e8f0;font-variant-numeric:tabular-nums}
+  .deck-badge.bad{background:rgba(239,68,68,.28);color:#fecaca}
+  .deck-badge.ok{background:rgba(34,197,94,.24);color:#bbf7d0}
+  .deck-health{display:flex;gap:8px;font-size:.75rem;color:#94a3b8;padding:0 4px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
   .deck-tabs{display:flex;gap:6px;overflow-x:auto}
-  .deck-tabs button{flex:1;white-space:nowrap}
-  .deck-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;overflow-y:auto;padding:2px;align-content:start}
-  .deck-btn{min-height:84px;border-radius:18px;border:1px solid rgba(255,255,255,.16);background:rgba(13,20,32,.72);color:#f8fafc;font:600 .98rem/1.25 Sarabun,sans-serif;cursor:pointer;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;padding:10px}
+  .deck-tabs button{flex:1;white-space:nowrap;padding:8px 10px;border-radius:12px}
+  .deck-tabs button[aria-pressed="true"]{background:rgba(56,189,248,.22);border-color:#38bdf8;color:#fff}
+  .deck-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:9px;overflow-y:auto;padding:2px;align-content:start}
+  .deck-btn{min-height:80px;border-radius:16px;border:1.5px solid rgba(255,255,255,.16);background:rgba(13,20,32,.78);color:#f8fafc;font:600 .95rem/1.2 Sarabun,sans-serif;cursor:pointer;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:10px;touch-action:manipulation;transition:transform .08s,box-shadow .12s}
+  .deck-btn:active{transform:scale(.96)}
+  .deck-btn.active-glow{box-shadow:0 0 14px rgba(34,197,94,.42);border-color:#22c55e!important;background:rgba(34,197,94,.16)}
   .deck-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
-  .deck-pair{max-width:420px;margin:auto;padding:18px;border-radius:18px;background:rgba(13,20,32,.86);border:1px solid rgba(148,163,184,.2);display:grid;gap:10px}
-  .deck-foot{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:16px;background:rgba(13,20,32,.85);border:1px solid rgba(148,163,184,.18)}
-  .deck-panic{background:#dc2626;color:#fff;border:none;border-radius:12px;padding:12px 18px;font:700 .95rem Sarabun,sans-serif;cursor:pointer}
+  .deck-mixer{display:grid;gap:10px;width:100%;overflow-y:auto;align-content:start;padding:2px}
+  .fader-card{background:rgba(13,20,32,.84);border:1px solid rgba(148,163,184,.18);border-radius:14px;padding:10px 12px;display:grid;gap:6px}
+  .fader-head{display:flex;justify-content:space-between;align-items:center;font-size:.9rem}
+  .fader-row{display:flex;align-items:center;gap:10px}
+  .fader-row input[type=range]{flex:1;height:28px;accent-color:#38bdf8}
+  .vu-bar{height:7px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+  .vu-bar>i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#22c55e,#38bdf8 78%,#ef4444);transition:width .09s linear}
+  .deck-pair{max-width:420px;margin:auto;padding:18px;border-radius:18px;background:rgba(13,20,32,.88);border:1px solid rgba(148,163,184,.2);display:grid;gap:10px}
+  .deck-foot{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:14px;background:rgba(13,20,32,.86);border:1px solid rgba(148,163,184,.18)}
+  .deck-panic{background:#dc2626;color:#fff;border:none;border-radius:12px;padding:11px 16px;font:700 .92rem Sarabun,sans-serif;cursor:pointer;touch-action:manipulation}
 </style>
 </head>
 <body>
@@ -33,34 +44,44 @@
   <header class="deck-top">
     <strong>PulseLune Deck</strong>
     <div class="deck-status">
+      <button id="wakeBtn" class="deck-badge" style="border:none;cursor:pointer" title="กันจอมือถือดับ">จอไม่ดับ: —</button>
       <span id="senderBadge" class="deck-badge">Sender: —</span>
       <span id="obsBadge" class="deck-badge">OBS: —</span>
-      <span id="recBadge" class="deck-badge" hidden>REC</span>
+      <span id="recBadge" class="deck-badge ok" hidden>REC</span>
       <span id="liveBadge" class="deck-badge bad" hidden>LIVE</span>
     </div>
   </header>
+  <div id="healthBar" class="deck-health" hidden>
+    <span id="hbCodec">Codec: —</span>
+    <span id="hbFps">FPS: —</span>
+    <span id="hbRate">Bitrate: —</span>
+    <span id="hbMic">Mic: —</span>
+    <span id="hbShield">Shield: 0</span>
+  </div>
   <nav id="deckTabs" class="deck-tabs" hidden></nav>
   <main id="deckMain" style="display:flex;min-height:0;overflow:hidden">
     <section id="pairView" class="deck-pair">
       <h2 style="margin:0">จับคู่อุปกรณ์</h2>
-      <p style="margin:0;color:#94a3b8;font-size:.9rem">กรอกรหัส PIN 6 หลักจาก PulseLune Studio (ใช้ได้ครั้งเดียว)</p>
+      <p style="margin:0;color:#94a3b8;font-size:.9rem">กรอกรหัส PIN 6 หลักจาก PulseLune Studio (หรือสแกน QR เพื่อเติมอัตโนมัติ)</p>
       <input id="pinInput" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="PIN 6 หลัก">
       <input id="devName" maxlength="48" placeholder="ชื่ออุปกรณ์ เช่น มือถือสตรีม" aria-label="ชื่ออุปกรณ์">
       <button id="pairBtn" class="btn primary">ยืนยันการจับคู่</button>
       <p id="pairMsg" role="status" style="margin:0;font-size:.86rem;color:#fca5a5"></p>
     </section>
     <section id="gridView" class="deck-grid" style="width:100%" hidden></section>
+    <section id="mixerView" class="deck-mixer" hidden></section>
   </main>
   <footer class="deck-foot">
-    <span id="deckNotice" role="status" style="font-size:.84rem;color:#cbd5e1">ยังไม่จับคู่</span>
-    <button id="panicBtn" class="deck-panic">ฉุกเฉิน</button>
+    <span id="deckNotice" role="status" style="font-size:.82rem;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">ยังไม่จับคู่</span>
+    <button id="panicBtn" class="deck-panic">ฉุกเฉิน BRB</button>
   </footer>
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let token=localStorage.getItem("pl_deck_token")||"", layout=null, obsBridge=null, activePage=0, reqSeq=1;
+let token=localStorage.getItem("pl_deck_token")||"", layout=null, obsBridge=null, lastState=null, activeTab="__mixer__", reqSeq=1, wakeLock=null, draggingBus=null, pollTimer=null;
 const urlPin=new URLSearchParams(location.search).get("pin");
 if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){$("pinInput").value=urlPin;$("pairMsg").textContent="สแกน QR สำเร็จ กดยืนยันเพื่อเชื่อมต่อ"}
+function buzz(){try{navigator.vibrate?.(18)}catch(_){}}
 function headers(){return {"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})}}
 function reqId(){return Date.now()+"-"+(reqSeq++)+"-"+Math.random().toString(16).slice(2,8)}
 async function call(path,body){
@@ -69,78 +90,144 @@ async function call(path,body){
   if(!r.ok||d.ok===false)throw Error(d.error||"Failed");
   return d;
 }
+async function toggleWake(){
+  try{
+    if(wakeLock){await wakeLock.release();wakeLock=null;$("wakeBtn").textContent="จอไม่ดับ: ปิด";return}
+    if(navigator.wakeLock){wakeLock=await navigator.wakeLock.request("screen");$("wakeBtn").textContent="จอไม่ดับ: เปิด";wakeLock.addEventListener("release",()=>{wakeLock=null;$("wakeBtn").textContent="จอไม่ดับ: ปิด"})}
+    else{$("wakeBtn").textContent="ไม่รองรับ"}
+  }catch(_){$("wakeBtn").textContent="จอไม่ดับ: ปิด"}
+}
+$("wakeBtn").onclick=()=>{buzz();toggleWake()};
+async function sendCmd(action,confirmed=false,label=""){
+  buzz();
+  try{
+    const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action,confirmed});
+    $("deckNotice").textContent=(label?label+" · ":"")+`Sender: ${res.sender.ok?"OK":res.sender.detail} · OBS: ${res.obs.ok?"OK":res.obs.detail}`;
+  }catch(e){$("deckNotice").textContent=e.message}
+}
 function renderTabs(){
   const nav=$("deckTabs");nav.replaceChildren();
-  (layout?.pages||[]).forEach((p,i)=>{
-    const b=document.createElement("button");b.className="btn";b.textContent=p.title_th;
-    b.setAttribute("aria-pressed",String(i===activePage));
-    b.onclick=()=>{activePage=i;renderTabs();renderButtons()};
+  const tabs=[{id:"__mixer__",title:"มิกเซอร์"},...(layout?.pages||[]).map(p=>({id:p.id,title:p.title_th}))];
+  tabs.forEach(t=>{
+    const b=document.createElement("button");b.className="btn";b.textContent=t.title;
+    b.setAttribute("aria-pressed",String(activeTab===t.id));
+    b.onclick=()=>{buzz();activeTab=t.id;renderTabs();renderView()};
     nav.append(b);
   });
 }
+const BUSES=[["game","เกม"],["chat","แชต"],["music","เพลง"],["mic","ไมโครโฟน"]];
+function ensureMixerDom(){
+  const box=$("mixerView");
+  if(box.dataset.ready==="1")return;
+  box.dataset.ready="1";
+  for(const [k,label] of BUSES){
+    const card=document.createElement("div");card.className="fader-card";card.dataset.bus=k;
+    card.innerHTML=`<div class="fader-head"><b>${label}</b><span class="vol-txt" style="font-variant-numeric:tabular-nums">100%</span></div><div class="fader-row"><input type="range" min="0" max="200" step="1" aria-label="ระดับเสียง ${label}"><button class="btn mute-btn" style="min-width:74px;padding:7px 10px">เปิด</button></div><div class="vu-bar"><i class="vu-fill"></i></div>`;
+    const slider=card.querySelector("input[type=range]");
+    const muteBtn=card.querySelector(".mute-btn");
+    const volTxt=card.querySelector(".vol-txt");
+    slider.onpointerdown=()=>{draggingBus=k};
+    slider.onpointerup=()=>{draggingBus=null};
+    slider.oninput=()=>{volTxt.textContent=slider.value+"%"};
+    slider.onchange=async()=>{draggingBus=null;await sendCmd(`set_bus_vol:${k}:${slider.value}`,false,label)};
+    muteBtn.onclick=async()=>{
+      const cur=!!lastState?.mixer?.[k]?.muted;
+      await sendCmd(`set_bus_muted:${k}:${!cur}`,false,label);
+      await sync();
+    };
+    box.append(card);
+  }
+}
+function updateMixer(s){
+  ensureMixerDom();
+  for(const [k] of BUSES){
+    const card=$("mixerView").querySelector(`[data-bus="${k}"]`);
+    if(!card||!s.mixer?.[k])continue;
+    const m=s.mixer[k];
+    const slider=card.querySelector("input[type=range]");
+    const volTxt=card.querySelector(".vol-txt");
+    const muteBtn=card.querySelector(".mute-btn");
+    const fill=card.querySelector(".vu-fill");
+    if(draggingBus!==k){slider.value=Math.round(m.volume_pct);volTxt.textContent=Math.round(m.volume_pct)+"%"}
+    muteBtn.textContent=m.muted?"ปิดเสียง":"เปิด";
+    muteBtn.style.background=m.muted?"rgba(239,68,68,.35)":"";
+    fill.style.width=Math.min(100,Math.max(0,(m.peak||0)*100))+"%";
+  }
+}
 function renderButtons(){
   const grid=$("gridView");grid.replaceChildren();
-  const page=layout?.pages?.[activePage];if(!page)return;
-  const runCmd=async(btn)=>{
-    let confirmed=false;
-    if(btn.confirm_required){confirmed=confirm("ยืนยันคำสั่ง: "+btn.label_th+" ?");if(!confirmed)return}
-    try{
-      const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action:btn.action,confirmed});
-      $("deckNotice").textContent=`Sender: ${res.sender.ok?"OK":res.sender.detail} · OBS: ${res.obs.ok?"OK":res.obs.detail}`;
-      await sync();
-    }catch(e){$("deckNotice").textContent=e.message}
-  };
+  const page=(layout?.pages||[]).find(p=>p.id===activeTab);
+  if(!page)return;
   for(const btn of page.buttons){
     const el=document.createElement("button");el.className="deck-btn";
     el.style.borderColor=btn.color;el.textContent=btn.label_th;
-    el.onclick=()=>runCmd(btn);
+    if(btn.action==="set_mic_muted:true"&&lastState?.mic_muted)el.classList.add("active-glow");
+    if(btn.action==="set_mic_muted:false"&&!lastState?.mic_muted)el.classList.add("active-glow");
+    if(btn.action==="profile:"+lastState?.active_profile)el.classList.add("active-glow");
+    el.onclick=async()=>{
+      let confirmed=false;
+      if(btn.confirm_required){if(!confirm("ยืนยันคำสั่ง: "+btn.label_th+" ?"))return;confirmed=true}
+      await sendCmd(btn.action,confirmed,btn.label_th);await sync();
+    };
     grid.append(el);
   }
   if(page.id==="broadcast"&&Array.isArray(obsBridge?.scenes)&&obsBridge.scenes.length){
     for(const scName of obsBridge.scenes){
       const el=document.createElement("button");el.className="deck-btn";
       const isCur=obsBridge.current_scene===scName;
+      if(isCur)el.classList.add("active-glow");
       el.style.borderColor=isCur?"#22c55e":"#38bdf8";
       el.textContent=(isCur?"● ":"")+scName;
-      el.onclick=()=>runCmd({label_th:"สลับฉาก "+scName,action:"obs_scene:"+scName,confirm_required:false});
+      el.onclick=async()=>{await sendCmd("obs_scene:"+scName,false,scName);await sync()};
       grid.append(el);
     }
   }
 }
+function renderView(){
+  const isMixer=activeTab==="__mixer__";
+  $("mixerView").hidden=!isMixer;
+  $("gridView").hidden=isMixer;
+  if(!isMixer)renderButtons();
+}
 async function sync(){
-  if(!token){$("pairView").hidden=false;$("gridView").hidden=true;$("deckTabs").hidden=true;return}
+  if(!token){$("pairView").hidden=false;$("gridView").hidden=true;$("mixerView").hidden=true;$("deckTabs").hidden=true;$("healthBar").hidden=true;return}
   try{
     const s=await call("/api/deck/state");
-    layout=s.layout;obsBridge=s.obs_bridge||null;
-    $("pairView").hidden=true;$("gridView").hidden=false;$("deckTabs").hidden=false;
-    $("senderBadge").textContent=s.panic_active?"Sender: PANIC":s.mic_muted?"Sender: ไมค์ปิด":"Sender: ปกติ";
+    lastState=s;layout=s.layout;obsBridge=s.obs_bridge||null;
+    $("pairView").hidden=true;$("deckTabs").hidden=false;$("healthBar").hidden=false;
+    $("senderBadge").textContent=s.panic_active?"PANIC":s.mic_muted?"ไมค์ปิด":"ปกติ";
     $("senderBadge").className="deck-badge "+(s.panic_active?"bad":s.mic_muted?"":"ok");
-    $("obsBadge").textContent=obsBridge?.current_scene?"OBS: "+obsBridge.current_scene:(s.obs_connected?"OBS: เชื่อมต่อ":"OBS: รอเชื่อมต่อ");
+    $("obsBadge").textContent=obsBridge?.current_scene?"OBS: "+obsBridge.current_scene:(s.obs_connected?"OBS OK":"OBS รอ");
     $("obsBadge").className="deck-badge "+(s.obs_connected?"ok":"");
     $("recBadge").hidden=!obsBridge?.recording;
-    $("recBadge").className="deck-badge ok";
     $("liveBadge").hidden=!obsBridge?.streaming;
-    $("deckNotice").textContent=s.panic_active?"โหมดฉุกเฉินทำงาน · ออกได้ที่เครื่องหลักเท่านั้น":"พร้อมใช้งาน";
-    renderTabs();renderButtons();
+    const sc=s.screen||{};
+    $("hbCodec").textContent="Codec: "+(sc.video_codec==="h264-hw"?"HW H.264":"JPEG");
+    $("hbFps").textContent="FPS: "+(sc.active?(sc.fps||0).toFixed(0):"—");
+    $("hbRate").textContent="Rate: "+(sc.active?((sc.kbps||0)/1000).toFixed(1)+" Mbps":"—");
+    $("hbMic").textContent="Mic: "+(s.mic_gate_open?"OPEN":"CLOSED")+" "+Math.round(s.mic_input_db||-60)+"dB";
+    $("hbShield").textContent="Shield: "+(sc.privacy_shield_hits||0);
+    renderTabs();updateMixer(s);renderView();
   }catch(e){
     token="";localStorage.removeItem("pl_deck_token");
-    $("pairView").hidden=false;$("gridView").hidden=true;$("deckTabs").hidden=true;
+    $("pairView").hidden=false;$("gridView").hidden=true;$("mixerView").hidden=true;$("deckTabs").hidden=true;$("healthBar").hidden=true;
     $("deckNotice").textContent="สิทธิ์ถูกยกเลิกหรือขาดการเชื่อมต่อ";
   }
 }
+function startPolling(){
+  clearInterval(pollTimer);
+  pollTimer=setInterval(()=>{if(!document.hidden&&token)sync()},500);
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&token){sync();startPolling()}else clearInterval(pollTimer)});
 $("pairBtn").onclick=async()=>{
+  buzz();
   try{
     const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),device_name:$("devName").value.trim()});
-    token=r.token;localStorage.setItem("pl_deck_token",token);$("pairMsg").textContent="";await sync();
+    token=r.token;localStorage.setItem("pl_deck_token",token);$("pairMsg").textContent="";activeTab="__mixer__";await sync();toggleWake();startPolling();
   }catch(e){$("pairMsg").textContent=e.message}
 };
-$("panicBtn").onclick=async()=>{
-  try{
-    await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action:"panic_on",confirmed:true});
-    $("deckNotice").textContent="สั่งโหมดฉุกเฉินแล้ว";await sync();
-  }catch(e){$("deckNotice").textContent=e.message}
-};
-sync();setInterval(()=>{if(!document.hidden&&token)sync()},3000);
+$("panicBtn").onclick=async()=>{await sendCmd("panic_on",true,"Panic BRB");await sync()};
+sync();startPolling();
 </script>
 </body>
 </html>

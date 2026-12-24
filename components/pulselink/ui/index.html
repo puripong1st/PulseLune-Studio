@@ -58,8 +58,17 @@
    <div class="field"><div class="split"><label for="display">หน้าจอที่จะแชร์</label><span id="displayHint" class="hint"></span></div><select id="display" disabled></select></div>
    <div class="field"><label for="captureKind">ชนิดแหล่งภาพ</label><select id="captureKind"><option value="display">ทั้งจอ</option><option value="window">หน้าต่าง/เกมเฉพาะ</option><option value="region">พื้นที่บนจอ</option></select></div>
    <div class="field" id="windowPickWrap" hidden><label for="targetWindow">หน้าต่างที่ล็อกไว้</label><select id="targetWindow" data-no-i18n></select></div>
-   <div class="actions" style="margin:6px 0"><button class="btn" id="screenPreviewBtn">ดูตัวอย่างภาพตามสั่ง</button><button class="btn" id="toggleVideoPrivate" hidden>กันภาพแอปนี้ทุกโปรไฟล์</button></div>
-   <img class="preview" id="screenPreviewImg" alt="ตัวอย่างภาพแหล่งที่จะแชร์" hidden>
+   <div class="actions" style="margin:6px 0;flex-wrap:wrap"><button class="btn" id="screenPreviewBtn">ดูตัวอย่างภาพตามสั่ง</button><button class="btn" id="toggleVideoPrivate" hidden>กันภาพแอปนี้ทุกโปรไฟล์</button><button class="btn" id="quickLiveCheckBtn">ตรวจพร้อมไลฟ์ในคลิกเดียว</button></div>
+   <div id="liveCheckBox" class="note" style="display:block;font-size:.86rem" hidden></div>
+   <div id="previewDrawWrap" style="position:relative;display:inline-block;width:100%" hidden>
+    <img class="preview" id="screenPreviewImg" alt="ตัวอย่างภาพแหล่งที่จะแชร์" style="width:100%;display:block" hidden>
+    <canvas id="screenDrawCanvas" style="position:absolute;inset:0;width:100%;height:100%;cursor:crosshair"></canvas>
+   </div>
+   <div id="drawTools" class="actions" style="margin:4px 0;flex-wrap:wrap" hidden>
+    <select id="drawMode" aria-label="โหมดวาดกรอบ"><option value="mask">วาดกรอบปิดบัง (Privacy Mask)</option><option value="crop">วาดกรอบเลือกพื้นที่ (Crop)</option></select>
+    <button class="btn" id="clearMasksBtn">ล้างกรอบปิดบัง</button>
+    <span class="hint" id="maskCountTag">0 กรอบ</span>
+   </div>
    <div class="field"><div class="split"><span class="label">คุณภาพการส่ง</span><span id="saveMark" class="hint" role="status"></span></div>
     <div class="presetbar" role="group" aria-label="เลือกคุณภาพ">
      <button data-preset="eco"><b>ประหยัด</b><small>720p · 30 fps</small></button>
@@ -86,7 +95,9 @@
  </div>
  <div class="card stats" id="screenStats" hidden>
   <div><span class="hint">ภาพที่ส่ง</span><b id="actualSize"></b></div><div><span class="hint">เฟรมต่อวินาที</span><b id="actualFps"></b></div>
-  <div><span class="hint">อัตราส่งข้อมูล</span><b id="actualRate"></b></div><div><span class="hint">คุณภาพ JPEG ที่ใช้</span><b id="actualQuality"></b></div>
+  <div><span class="hint">อัตราส่งข้อมูล</span><b id="actualRate"></b></div><div><span class="hint">ตัวเข้ารหัส / คุณภาพ</span><b id="actualQuality"></b></div>
+  <div><span class="hint">Privacy Shield</span><b id="shieldCount">0</b></div>
+  <div style="grid-column:1/-1"><span class="hint">กราฟ FPS / Mbps สด</span><svg id="screenSparkline" viewBox="0 0 240 42" style="width:100%;height:42px;display:block;margin-top:4px;background:rgba(7,11,18,.55);border-radius:8px"><polyline id="sparkFps" fill="none" stroke="#38bdf8" stroke-width="2" points=""/><polyline id="sparkMbps" fill="none" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="3,2" points=""/></svg></div>
  </div>
 </section>
 <dialog id="guide" aria-labelledby="guideTitle">
@@ -179,6 +190,14 @@
    <div class="actions"><button class="btn primary" id="genDeckPin">สร้างรหัสจับคู่ PIN</button><span id="deckPinOut" class="tag" style="font-size:16px;font-variant-numeric:tabular-nums" hidden></span></div>
    <div id="deckQrBox" style="margin-top:12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap" hidden><div id="deckQrSvg"></div><p class="hint" id="deckQrHint" style="max-width:240px">สแกนด้วยกล้องมือถือเพื่อเปิดและกรอก PIN อัตโนมัติ (ใช้ได้ครั้งเดียว 120 วินาที)</p></div>
    <div id="deckDeviceList" style="margin-top:10px"></div>
+   <details style="margin-top:10px"><summary>ปรับแต่งปุ่ม PulseLune Deck</summary>
+    <div id="deckEditorList" style="display:grid;gap:6px;margin-top:8px"></div>
+    <div class="pair" style="margin-top:8px">
+     <input id="newDeckBtnLabel" placeholder="ชื่อปุ่มใหม่ เช่น ฉากพัก" data-no-i18n>
+     <input id="newDeckBtnAction" placeholder="obs_scene:PulseLune BRB หรือ obs_replay_save" data-no-i18n>
+    </div>
+    <div class="actions" style="margin-top:6px"><button class="btn" id="loadDeckEditorBtn">โหลดผังปุ่ม</button><button class="btn" id="addDeckCustomBtn">เพิ่มปุ่ม</button><button class="btn primary" id="saveDeckLayoutBtn">บันทึกผัง Deck</button></div>
+   </details>
   </div>
  </section>
  <section class="page" id="page-system" hidden>
@@ -308,8 +327,8 @@ $("targetWindow").onchange=()=>{
  changed();
 };
 $("screenPreviewBtn").onclick=()=>run(async()=>{
- const img=$("screenPreviewImg");
- if(!img.hidden){if(img.dataset.blobUrl){URL.revokeObjectURL(img.dataset.blobUrl);delete img.dataset.blobUrl}img.hidden=true;img.removeAttribute("src");$("screenPreviewBtn").textContent=t("ดูตัวอย่างภาพตามสั่ง");return}
+ const img=$("screenPreviewImg"),wrap=$("previewDrawWrap"),tools=$("drawTools");
+ if(!img.hidden){if(img.dataset.blobUrl){URL.revokeObjectURL(img.dataset.blobUrl);delete img.dataset.blobUrl}img.hidden=true;wrap.hidden=true;tools.hidden=true;img.removeAttribute("src");$("screenPreviewBtn").textContent=t("ดูตัวอย่างภาพตามสั่ง");return}
  const body={...state.config.screen,display:$("display").value||state.config.screen.display,source_kind:$("captureKind").value};
  if(body.source_kind==="window"){
   const opt=$("targetWindow").selectedOptions[0];
@@ -319,7 +338,62 @@ $("screenPreviewBtn").onclick=()=>run(async()=>{
  if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||"ดูตัวอย่างไม่ได้")}
  const blob=await r.blob();
  if(img.dataset.blobUrl)URL.revokeObjectURL(img.dataset.blobUrl);
- const u=URL.createObjectURL(blob);img.dataset.blobUrl=u;img.src=u;img.hidden=false;$("screenPreviewBtn").textContent=t("ปิดตัวอย่าง");
+ const u=URL.createObjectURL(blob);img.dataset.blobUrl=u;img.src=u;img.hidden=false;wrap.hidden=false;tools.hidden=false;
+ $("maskCountTag").textContent=(state?.config?.screen?.privacy_masks?.length||0)+" กรอบ";
+ $("screenPreviewBtn").textContent=t("ปิดตัวอย่าง");
+});
+// Visual Crop / Privacy Mask drawer on preview canvas
+(()=>{
+ const cv=$("screenDrawCanvas"),img=$("screenPreviewImg");
+ let drag=null;
+ const rel=e=>{const r=cv.getBoundingClientRect();return{x:Math.max(0,Math.min(1,(e.clientX-r.left)/Math.max(1,r.width))),y:Math.max(0,Math.min(1,(e.clientY-r.top)/Math.max(1,r.height)))}};
+ const drawBox=(x1,y1,x2,y2)=>{
+  const w=cv.width=cv.clientWidth||320,h=cv.height=cv.clientHeight||180,ctx=cv.getContext("2d");
+  ctx.clearRect(0,0,w,h);
+  const bx=Math.min(x1,x2)*w,by=Math.min(y1,y2)*h,bw=Math.abs(x2-x1)*w,bh=Math.abs(y2-y1)*h;
+  const isMask=$("drawMode").value==="mask";
+  ctx.fillStyle=isMask?"rgba(7,11,18,0.72)":"rgba(56,189,248,0.22)";
+  ctx.strokeStyle=isMask?"#ef4444":"#38bdf8";ctx.lineWidth=2;
+  ctx.fillRect(bx,by,bw,bh);ctx.strokeRect(bx,by,bw,bh);
+ };
+ cv.onpointerdown=e=>{drag=rel(e);cv.setPointerCapture(e.pointerId)};
+ cv.onpointermove=e=>{if(!drag)return;const p=rel(e);drawBox(drag.x,drag.y,p.x,p.y)};
+ cv.onpointerup=e=>{
+  if(!drag)return;const p=rel(e);const s=drag;drag=null;
+  const x=Math.min(s.x,p.x),y=Math.min(s.y,p.y),w=Math.abs(p.x-s.x),h=Math.abs(p.y-s.y);
+  if(w<0.02||h<0.02)return;
+  const natW=img.naturalWidth||1920,natH=img.naturalHeight||1080;
+  const rx=Math.round(x*natW),ry=Math.round(y*natH),rw=Math.max(16,Math.round(w*natW)),rh=Math.max(16,Math.round(h*natH));
+  run(async()=>{
+   const next=structuredClone(state.config.screen);
+   if($("drawMode").value==="mask"){
+    next.privacy_masks=[...(next.privacy_masks||[]).slice(-15),{x:rx,y:ry,w:rw,h:rh}];
+   }else{
+    next.source_kind="region";next.region={x:rx,y:ry,w:rw,h:rh};$("captureKind").value="region";
+   }
+   await api("/api/screen/config",{target_ip:state.config.target_ip,...next});
+   await refresh(true);
+   $("maskCountTag").textContent=(next.privacy_masks?.length||0)+" กรอบ";
+   toast($("drawMode").value==="mask"?"เพิ่มกรอบปิดบังแล้ว":"ตั้งกรอบ Crop พื้นที่แล้ว");
+  });
+ };
+ $("clearMasksBtn").onclick=()=>run(async()=>{
+  const next=structuredClone(state.config.screen);next.privacy_masks=[];
+  await api("/api/screen/config",{target_ip:state.config.target_ip,...next});
+  const ctx=cv.getContext("2d");ctx.clearRect(0,0,cv.width,cv.height);
+  $("maskCountTag").textContent="0 กรอบ";await refresh(true);toast("ล้างกรอบปิดบังแล้ว");
+ });
+})();
+$("quickLiveCheckBtn").onclick=()=>run(async()=>{
+ const r=await api("/api/preflight/live");
+ const items=[
+  (r.panic_clear?"[OK] ":"[WARN] ")+"Panic Mode: "+(r.panic_clear?"ปิดอยู่ พร้อมส่ง":"กำลังทำงาน"),
+  (r.mic_present?"[OK] ":"[WARN] ")+"ไมค์เครื่องเกม: "+(r.mic_present?(r.mic_muted?"พร้อม (Mute อยู่)":r.mic_clipping?"เสียงแตก (Clip)!":"พร้อมใช้งาน"):"ยังไม่เลือก/ไม่พบอุปกรณ์"),
+  (r.obs_bridge_paired?"[OK] ":"[INFO] ")+"OBS Control Bridge: "+(r.obs_bridge_paired?"จับคู่แล้ว":"ยังไม่จับคู่"),
+  "[OK] Video Codec: "+(r.video_codec==="h264-hw"?"HW H.264":"CPU JPEG fallback"),
+  (r.sensitive_windows?.length?"[WARN] ":"[OK] ")+"หน้าต่างอ่อนไหว: "+(r.sensitive_windows?.length?r.sensitive_windows.join(", "):"ไม่พบ")
+ ];
+ const box=$("liveCheckBox");box.textContent=items.join(" · ");box.hidden=false;
 });
 $("toggleVideoPrivate").onclick=()=>run(async()=>{
  const opt=$("targetWindow").selectedOptions[0];if(!opt?.dataset.exe)return;
@@ -375,9 +449,27 @@ function renderStatus(s){
   $("actualSize").textContent=sc.width+" × "+sc.height;
   $("actualFps").textContent=sc.fps+" fps";
   $("actualRate").textContent=(sc.kbps/1000).toFixed(1)+" Mbps";
-  $("actualQuality").textContent=sc.effective_quality||s.config.screen.quality;
+  const codecTag=sc.video_codec==="h264-hw"?"HW H.264":"JPEG";
+  $("actualQuality").textContent=codecTag+" · Q"+(sc.effective_quality||s.config.screen.quality);
+  if($("shieldCount"))$("shieldCount").textContent=String(sc.privacy_shield_hits||0);
+  if(!window.__plSpark)window.__plSpark=[];
+  window.__plSpark.push({fps:Number(sc.fps)||0,mbps:(Number(sc.kbps)||0)/1000});
+  if(window.__plSpark.length>40)window.__plSpark.shift();
+  const pts=(arr,fn,max)=>arr.map((v,i)=>`${(i/Math.max(1,arr.length-1)*240).toFixed(1)},${(40-Math.min(1,fn(v)/max)*36).toFixed(1)}`).join(" ");
+  if($("sparkFps"))$("sparkFps").setAttribute("points",pts(window.__plSpark,x=>x.fps,60));
+  if($("sparkMbps"))$("sparkMbps").setAttribute("points",pts(window.__plSpark,x=>x.mbps,20));
  }
- for(const row of document.querySelectorAll("[data-meter]")){const value=Math.max(0,Math.min(1,Number(s[row.dataset.meter])||0));row.style.width=(value*100)+"%"}}
+ if(!window.__plPeakHold)window.__plPeakHold={};
+ for(const row of document.querySelectorAll("[data-meter]")){
+  const k=row.dataset.meter,value=Math.max(0,Math.min(1,Number(s[k])||0));
+  row.style.width=(value*100)+"%";
+  const prev=window.__plPeakHold[k]||0;
+  window.__plPeakHold[k]=value>=prev?value:Math.max(0,prev-0.02);
+  const clip=row.parentElement?.parentElement?.querySelector(".clip-badge");
+  if(clip)clip.hidden=window.__plPeakHold[k]<0.96;
+  const dbEl=row.parentElement?.parentElement?.querySelector(".db-readout");
+  if(dbEl){const db=value>0.0005?(20*Math.log10(value)).toFixed(1)+" dB":"-∞ dB";dbEl.textContent=k==="mic_peak"?`${db} · Gate ${s.mic_gate_open?"OPEN":"CLOSED"} · GR ${(Number(s.mic_comp_gr_db)||0).toFixed(1)} · Duck ${(Number(s.duck_gain)||1).toFixed(2)}`:db}
+ }}
 function initForm(s){const c=s.config;PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||30);$("quality").value=sc.quality||85;$("qualityValue").textContent=$("quality").value;$("target").value=c.target_ip==="auto"?"":c.target_ip;$("netTarget").value=$("target").value;if($("captureKind")){$("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";}
  const profiles=(c.profiles||[]).map(p=>({value:p.id,label:c.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)}));options($("profile"),profiles,c.active_profile);options($("gameProfile"),profiles,c.active_profile);
  renderMicDevices(s);
@@ -389,7 +481,7 @@ function renderMicDevices(s){const signature=JSON.stringify([s.config.lang,s.con
 function initMic(c){const m=c.mic_dsp,d=c.ducking;$("voicePreset").value=m.voice_preset;$("micMode").value=m.input_mode;const keys=Array.from({length:26},(_,i)=>({value:String(65+i),label:String.fromCharCode(65+i)}));if(!keys.some(k=>k.value===String(m.ptt_vk)))keys.push({value:String(m.ptt_vk),label:m.ptt_key_label||String(m.ptt_vk)});options($("pttKey"),keys,String(m.ptt_vk));$("micThreshold").value=m.threshold_db;$("noiseReduction").checked=m.rnnoise_enabled;$("highPass").checked=m.hpf_enabled;$("eqEnabled").checked=m.eq_enabled;$("eqLow").value=m.eq_low_db;$("eqMid").value=m.eq_mid_db;$("eqHigh").value=m.eq_high_db;$("compressor").checked=m.comp_enabled;$("limiter").checked=m.limiter_enabled;$("duckEnabled").checked=d.enabled;$("duckAmount").value=d.amount_db;$("duckTarget").value=d.target}
 function renderRules(c){const box=$("gameRules");box.replaceChildren();for(const r of c.game_profile_rules||[]){const row=document.createElement("div");row.className="app-row";const name=document.createElement("span");name.textContent=r.exe_name+" · "+r.profile_id;const del=document.createElement("button");del.className="btn";del.textContent="ลบ";del.onclick=()=>run(async()=>{await api("/api/game_rule/remove",{exe_name:r.exe_name});await refresh(true);toast("ลบรายการแล้ว")});row.append(name,del);box.append(row)}}
 const channels=[["game","เกม"],["chat","แชต"],["music","เพลง"],["mic","ไมโครโฟน"]];
-function renderAudio(s){const box=$("audioRows");box.replaceChildren();for(const [key,label] of channels){const row=document.createElement("div");row.className="audio-row";row.dataset.channel=key;row.innerHTML='<div class="audio-title"><b>'+label+'</b><label class="switch" style="margin:0"><input type="checkbox" class="mute"> ปิดเสียง</label></div><div class="range-line"><input class="gain" type="range" min="0" max="200"><output></output></div><div class="meter"><i data-meter="'+key+'_peak"></i></div>';const gain=row.querySelector(".gain"),mute=row.querySelector(".mute"),out=row.querySelector("output");gain.value=s.config[key+"_volume_pct"];out.textContent=gain.value+"%";mute.checked=s.config[key+"_muted"];gain.setAttribute("aria-label","ระดับเสียง "+label);gain.oninput=()=>out.textContent=gain.value+"%";gain.onchange=()=>run(async()=>{await api("/api/config",{[key+"_volume_pct"]:Number(gain.value)});toast("บันทึกระดับเสียงแล้ว")});mute.onchange=()=>run(async()=>{await api("/api/config",{[key+"_muted"]:mute.checked});toast("บันทึกแล้ว")});box.append(row)}}
+function renderAudio(s){const box=$("audioRows");box.replaceChildren();for(const [key,label] of channels){const row=document.createElement("div");row.className="audio-row";row.dataset.channel=key;row.innerHTML='<div class="audio-title"><b>'+label+'</b><span style="display:flex;gap:6px;align-items:center"><span class="hint db-readout" style="font-variant-numeric:tabular-nums">-∞ dB</span><span class="tag clip-badge" style="background:rgba(239,68,68,.35);color:#fecaca;font-size:11px" hidden>CLIP</span><label class="switch" style="margin:0"><input type="checkbox" class="mute"> ปิดเสียง</label></span></div><div class="range-line"><input class="gain" type="range" min="0" max="200"><output></output></div><div class="meter"><i data-meter="'+key+'_peak"></i></div>';const gain=row.querySelector(".gain"),mute=row.querySelector(".mute"),out=row.querySelector("output");gain.value=s.config[key+"_volume_pct"];out.textContent=gain.value+"%";mute.checked=s.config[key+"_muted"];gain.setAttribute("aria-label","ระดับเสียง "+label);gain.oninput=()=>out.textContent=gain.value+"%";gain.onchange=()=>run(async()=>{await api("/api/config",{[key+"_volume_pct"]:Number(gain.value)});toast("บันทึกระดับเสียงแล้ว")});mute.onchange=()=>run(async()=>{await api("/api/config",{[key+"_muted"]:mute.checked});toast("บันทึกแล้ว")});box.append(row)}}
 let appSignature="", savingApp=false;
 function saveApp(path,payload){
  return run(async()=>{
@@ -407,7 +499,8 @@ function renderApps(s){
  if(savingApp||signature===appSignature)return;appSignature=signature;$("privateNew").checked=c.private_new_apps!==false;box.replaceChildren();
  for(const key of keys){
   const app=apps.get(key),name=app?.exe_name||key,control=controls[key]||{},row=document.createElement("div");row.className="app-strip";
-  row.innerHTML='<div class="app-head"><b></b><select></select></div><div class="app-level obs-level"><span>OBS</span><input type="range" min="0" max="200" step="0.5"><input type="number" min="0" max="200" step="0.5"><label class="switch"><input type="checkbox">ปิดเสียง OBS</label></div><div class="app-level headphone-level"><span>หูฟัง</span><input type="range" min="0" max="100" step="0.5"><input type="number" min="0" max="100" step="0.5"><label class="switch"><input type="checkbox">ปิดเสียงหูฟัง</label></div><p class="hint headphone-status"></p><div class="app-actions"><label class="switch"><input class="link-levels" type="checkbox">เชื่อมระดับ 0–100%</label><button class="btn reset-levels">คืนระดับ 100%</button></div><label class="switch"><input class="private-lock" type="checkbox">กันเสียงทุกโปรไฟล์</label>';
+  row.innerHTML='<div class="app-head"><span style="display:flex;align-items:center;gap:8px"><img class="app-ico" width="18" height="18" alt="" style="border-radius:4px;flex:none" hidden><b></b></span><select></select></div><div class="app-level obs-level"><span>OBS</span><input type="range" min="0" max="200" step="0.5"><input type="number" min="0" max="200" step="0.5"><label class="switch"><input type="checkbox">ปิดเสียง OBS</label></div><div class="app-level headphone-level"><span>หูฟัง</span><input type="range" min="0" max="100" step="0.5"><input type="number" min="0" max="100" step="0.5"><label class="switch"><input type="checkbox">ปิดเสียงหูฟัง</label></div><p class="hint headphone-status"></p><div class="app-actions"><label class="switch"><input class="link-levels" type="checkbox">เชื่อมระดับ 0–100%</label><button class="btn reset-levels">คืนระดับ 100%</button></div><label class="switch"><input class="private-lock" type="checkbox">กันเสียงทุกโปรไฟล์</label>';
+  const ico=row.querySelector(".app-ico");if(ico&&app){ico.src="/api/icon?exe="+encodeURIComponent(key);ico.onload=()=>{ico.hidden=false};ico.onerror=()=>{ico.hidden=true}}
   row.querySelector("b").setAttribute("data-no-i18n","");row.querySelector("b").textContent=name+(app?"":t(" · ปิดอยู่"));
   const select=row.querySelector("select"),lock=row.querySelector(".private-lock"),link=row.querySelector(".link-levels");
   const route=routes[key]??(c.private_new_apps===false?"game":"private");lock.checked=select.disabled=blocked.has(key);
@@ -588,6 +681,27 @@ $("genDeckPin").onclick=()=>run(async()=>{
  await loadDeckDevices();toast("สร้างรหัส PIN ใช้ครั้งเดียวแล้ว");
 });
 $("openDeckLocal").onclick=()=>window.open("/deck","_blank","noopener");
+let editingDeckLayout=null;
+function renderDeckEditor(){
+ const box=$("deckEditorList");if(!box||!editingDeckLayout)return;box.replaceChildren();
+ const page=editingDeckLayout.pages?.[0];if(!page)return;
+ page.buttons.forEach((b,i)=>{
+  const r=document.createElement("div");r.className="app-row";r.style.gap="6px";
+  const lbl=document.createElement("input");lbl.value=b.label_th;lbl.style.flex="1";lbl.oninput=()=>{b.label_th=lbl.value;b.label_en=lbl.value};
+  const col=document.createElement("input");col.type="color";col.value=/^#[0-9a-f]{6}$/i.test(b.color)?b.color:"#38bdf8";col.oninput=()=>{b.color=col.value};
+  const del=document.createElement("button");del.className="btn";del.textContent="ลบ";del.onclick=()=>{page.buttons.splice(i,1);renderDeckEditor()};
+  r.append(lbl,col,del);box.append(r);
+ });
+}
+$("loadDeckEditorBtn").onclick=()=>run(async()=>{editingDeckLayout=await api("/api/deck/layout/export");renderDeckEditor();toast("โหลดผังปุ่ม Deck แล้ว")});
+$("addDeckCustomBtn").onclick=()=>{
+ if(!editingDeckLayout)return toast("กดโหลดผังปุ่มก่อน",true);
+ const label=$("newDeckBtnLabel").value.trim(),action=$("newDeckBtnAction").value.trim();
+ if(!label||!action)return toast("กรอกชื่อปุ่มและคำสั่งให้ครบ",true);
+ editingDeckLayout.pages[0].buttons.push({id:"custom-"+Date.now(),label_th:label,label_en:label,icon:"star",color:"#38bdf8",target:action.startsWith("obs_")?"obs":"sender",action,required_perm:action.startsWith("obs_scene:")?"scene":action.startsWith("obs_")?"obs_control":"audio",confirm_required:action==="obs_record_stop"||action.startsWith("live_")});
+ $("newDeckBtnLabel").value="";$("newDeckBtnAction").value="";renderDeckEditor();
+};
+$("saveDeckLayoutBtn").onclick=()=>run(async()=>{if(!editingDeckLayout)return toast("กดโหลดผังปุ่มก่อน",true);await api("/api/deck/layout",editingDeckLayout);toast("บันทึกผัง Deck แล้ว")});
 for(const [ids,button] of [[["cameraEnabled","cameraDevice","cameraSize","cameraFps","mirror","privacy"],"saveCamera"],[["netTarget","netMode","fec","frameMs"],"saveNetwork"],[["autoStart","standby","returnAudio"],"saveSystem"]])for(const id of ids)$(id).addEventListener("change",()=>{if(initialized)$(button).click()});
 let micSaveTimer;for(const id of ["micMode","pttKey","micThreshold","noiseReduction","highPass","eqEnabled","eqLow","eqMid","eqHigh","compressor","limiter","duckEnabled","duckTarget","duckAmount"])$(id).addEventListener("change",()=>{if(initialized){clearTimeout(micSaveTimer);micSaveTimer=setTimeout(()=>$("saveMic").click(),400)}});
 async function refresh(force=false){if(polling){pendingForce=true;return}polling=true;try{const s=await api("/api/state");state=s;if(!initialized||force){initForm(s);initialized=true}else syncAudioPanel(s);renderStatus(s);if(!displaysLoaded)await loadDisplays();document.querySelector("main").inert=false}catch(e){$("connectionText").textContent="ติดต่อ Sender ไม่ได้";$("connectionPill").classList.remove("live");$("start").disabled=true;$("screenStatus").textContent="ตรวจสอบ Sender ในถาดระบบก่อนแชร์";$("screenStats").hidden=true}finally{polling=false;if(pendingForce){pendingForce=false;refresh(true)}}}
@@ -610,7 +724,11 @@ function renderAudioModel(){const box=$("modelRows"),focus=document.activeElemen
  });if(focus)box.querySelector('[data-model-focus="'+focus+'"]')?.focus()}
 $("openAudioModel").onclick=()=>{if(!state||state.streaming||state.screen.active||state.config.camera.enabled||state.mic_test){toast("หยุดแหล่งจริงก่อนเปิดแบบจำลอง",true);return Promise.resolve()}modelGeneration++;audioModel={apps:[{obs_pct:30,route:'chat',control:{}},{obs_pct:100,route:'game',control:{}},{obs_pct:100,route:null,control:{}}]};$("modelPanic").checked=false;$("audioModelDialog").showModal();return modelRequest()};
 $("closeAudioModel").onclick=()=>{$("audioModelDialog").close();modelGeneration++};$("audioModelDialog").addEventListener('cancel',()=>modelGeneration++);$("modelPanic").onchange=()=>modelRequest();
-document.querySelector("main").inert=true;document.addEventListener("visibilitychange",()=>{if(document.hidden&&previewOn)togglePreview(false);if(!document.hidden)refresh(true)});refresh();setInterval(()=>{if(!document.hidden)refresh()},2500);
+let uiPollTimer=null;
+function startUiPoll(){clearInterval(uiPollTimer);uiPollTimer=setInterval(()=>{if(!document.hidden)refresh()},450)}
+document.querySelector("main").inert=true;
+document.addEventListener("visibilitychange",()=>{if(document.hidden){if(previewOn)togglePreview(false);clearInterval(uiPollTimer)}else{refresh(true);startUiPoll()}});
+refresh();startUiPoll();
 </script>
 </body>
 </html>

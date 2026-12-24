@@ -302,3 +302,11 @@
 - ผลตรวจ: `cargo test --workspace --offline` **81/81 (0 warnings)**, release build **0 warnings**, Inno Setup **0 warnings** (2.67s), `libobs 33.0.3` **PASS**, Full Live E2E (`48380`) **PASS**
 - SHA-256: Setup `c7e1f42cb36059f65f2b61701a5af2c278aed94650e8dc7d899108ddd718f9e3`, source.zip `b884d9442919f9c2fe2db4bd73d74be20827bac427cb805220d6eabcf8c221ff`, Sender `968dcb823f0b2f997902a520333a62db9ca5ce1e1020e463121573680f06700b`, OBS DLL `accbbe23c9712d4634ac1818264cdd191a71bc4b3c918407696e9f362d041980`
 - รายงานฉบับเต็ม: [release-2.0.0.md](release-2.0.0.md) · หมายเหตุ: Unsigned binary (แนบ SHA-256), แนบ Two-PC checklist สำหรับตรวจ 2 เครื่องจริง/ไมค์จริง/OBS GUI/มือถือ TLS
+
+## 2026-12-24 · **`v2.1.0`** · Deck Touch Mixer Pro + Visual Crop/Mask + Pro Audio + Customizer + Pre-Live Check
+- Backend: เพิ่ม `deck_layout_json` persistence ใน `config.rs`, `set_bus_vol:*` / `set_bus_muted:*` ใน `deck.rs` + `server.rs`, live `mixer` + `screen` + `mic_gate_open` ใน `/api/deck/state`, `POST /api/deck/layout`, `GET /api/preflight/live` (loopback-only)
+- Mobile Deck (`ui/deck.html`): Touch faders + VU meters, Wake Lock, Haptic, live health bar, active glow, Smart Adaptive Polling 500ms
+- Desktop UI (`ui/index.html` + `ui/l10n.js`): Visual canvas drawer (Privacy Mask / Crop), live Codec/Shield + Inline SVG Sparkline, real app icons (`/api/icon`), dBFS / Peak-Hold / CLIP / Gate / GR / Duck, Deck Button Customizer, Quick Pre-Live Check, Smart Adaptive Polling 450ms
+- ผลตรวจจริง: `node --check` ผ่านครบ 4 ไฟล์, `cargo test --workspace --offline` **82/82 (0 warnings)**, release build & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E (`48380`) **PASS**
+- SHA-256: Setup `00de73626d1499bd221d8f51d1eafbe60496fff70c30bc0d9f40caa5746e3660`, source.zip `fe20ebec6870cf49aa4b205500a34ab71e35edddcee5e64e51f68b48bdf5d290`, Sender `331b5d70ad7ca58116971d0711ffcfc446690873a54988988fdf198f0ae67d0c`, OBS DLL `fba9a49375b2ca2df785d8aeae7e38867c2c63561847f50f6be610040518aba9`
+- สำรองก่อนแก้ไว้ที่ `dist/backups/v2.1.0-start/`

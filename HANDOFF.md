@@ -1,6 +1,17 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v2.0.0`** (Major Production Release)
+## สถานะล่าสุด · 2026-12-24 · **`v2.1.0`** (Deck Touch Mixer + Visual Crop/Mask + Pro Audio Readouts)
+
+**PulseLune Studio `v2.1.0`** เสร็จสมบูรณ์ (**0 warnings, 82/82 tests passed, Live E2E PASS**):
+- **Mobile Deck Pro (`ui/deck.html`):** Touch Faders (Game/Chat/Music/Mic 0–200%), VU meters, Wake Lock กันจอดับ, Haptic feedback, live health bar (`Codec`/`FPS`/`Mbps`/`Mic Gate`/`Shield`), active glow, Smart Adaptive Polling 500ms
+- **Visual Screen Control (`ui/index.html`):** ลากวาดกรอบ **Privacy Mask** / **Crop Region** บนภาพตัวอย่างได้ตรง ๆ + ป้าย Codec (`HW H.264`/`JPEG`) + ตัวนับ Privacy Shield + กราฟ **Inline SVG Sparkline** (FPS/Mbps สด) + ปุ่ม **ตรวจพร้อมไลฟ์ในคลิกเดียว** (`/api/preflight/live`)
+- **Pro Audio Desk (`ui/index.html`):** แสดง **ไอคอนโปรแกรมจริง** (`/api/icon`), **dBFS**, **Peak-Hold**, ป้าย **CLIP**, และสถานะสด **Gate OPEN/CLOSED / GR / Duck**
+- **Deck Button Customizer:** แก้ชื่อ/สี/ลบ/เพิ่มปุ่มเองผ่าน `POST /api/deck/layout` (จำลง `settings.json` ข้าม restart)
+- **SHA-256:** Setup `00de73626d1499bd221d8f51d1eafbe60496fff70c30bc0d9f40caa5746e3660`, source.zip `fe20ebec6870cf49aa4b205500a34ab71e35edddcee5e64e51f68b48bdf5d290`, Sender `331b5d70ad7ca58116971d0711ffcfc446690873a54988988fdf198f0ae67d0c`, OBS DLL `fba9a49375b2ca2df785d8aeae7e38867c2c63561847f50f6be610040518aba9`
+
+---
+
+## ประวัติเดิม · **`v2.0.0`** (Major Production Release)
 
 **PulseLune Studio `v2.0.0`** พร้อมปล่อยใช้งานจริงแล้ว (**0 compiler warnings, 0 Inno Setup warnings, 81/81 tests passed**). ดูรายงานเต็มที่ [release-2.0.0.md](docs/release-2.0.0.md):
 - `PulseLune-Studio-2.0.0-Setup.exe`: `c7e1f42cb36059f65f2b61701a5af2c278aed94650e8dc7d899108ddd718f9e3`

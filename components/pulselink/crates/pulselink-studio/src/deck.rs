@@ -385,6 +385,8 @@ impl DeckRuntime {
             "panic_on" => true, // One-tap emergency safety is always allowed.
             "panic_off" => false, // Exiting Panic requires a trusted local controller.
             "set_mic_muted:true" | "set_mic_muted:false" => perms.audio,
+            a if a.starts_with("set_bus_muted:") => perms.audio,
+            a if a.starts_with("set_bus_vol:") => perms.mixer,
             a if a.starts_with("profile:") => perms.mixer,
             "camera_on" | "camera_off" | "camera_privacy_toggle" => perms.camera,
             "scene_switch" => perms.scene,
@@ -561,5 +563,22 @@ mod tests {
         assert!(deck.validate_command(&ctrl, &cmd("b6", "obs_record_stop", false), now).is_err());
         assert!(deck.validate_command(&ctrl, &cmd("b7", "obs_record_stop", true), now).is_ok());
         assert!(deck.validate_command(&ctrl, &cmd("b8", "live_stop", true), now).is_err());
+    }
+
+    #[test]
+    fn deck_mixer_fader_and_mute_actions_respect_permissions() {
+        let mut deck = DeckRuntime::default();
+        let no_perms = DeckPermissions { audio: false, mixer: false, ..Default::default() };
+        let now = 60_000;
+        let cmd = |id: &str, action: &str| DeckCommandRequest {
+            request_id: id.into(), issued_at_ms: now, ttl_ms: 5_000,
+            action: action.into(), confirmed: false, value: None,
+        };
+        assert!(deck.validate_command(&no_perms, &cmd("m1", "set_bus_vol:game:75"), now).is_err());
+        assert!(deck.validate_command(&no_perms, &cmd("m2", "set_bus_muted:music:true"), now).is_err());
+
+        let mixer_perms = DeckPermissions::default(); // audio + mixer enabled
+        assert!(deck.validate_command(&mixer_perms, &cmd("m3", "set_bus_vol:game:75"), now).is_ok());
+        assert!(deck.validate_command(&mixer_perms, &cmd("m4", "set_bus_muted:music:true"), now).is_ok());
     }
 }
