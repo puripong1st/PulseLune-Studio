@@ -1,241 +1,278 @@
-# PulseLune Studio · Windows
+<div align="center">
 
-รุ่นปัจจุบัน: **`v3.2.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+<a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest">
+  <img src="assets/banner.svg" alt="PulseLune Studio — Free Open-Source Dual-PC Streaming Suite for Windows & OBS Studio" width="100%" />
+</a>
 
-## สิ่งใหม่ใน `v3.2.0` (Full 6-Agent Audit + GPU ClearView Privacy + DPAPI Security + Resource Reduction)
-- **Privacy Shield & GPU Zero-Copy:** วาดกรอบปิดบัง Obsidian `#070B12` บน GPU (`ID3D11DeviceContext1::ClearView`) ไม่ตกจาก Zero-Copy, Per-Monitor V2 DPI, ข้าม `DWMWA_CLOAKED`, ตรวจ `exe` ก่อน `title`, ASCII word-boundary และหน้าตั้งค่า Privacy Shield ใน Settings
-- **Security Hardening:** **Windows DPAPI (`PLDP1:`)** เก็บ token/PAT/`obs_bridge.json`/Deck devices, ย้าย PIN ไป `#pin=` fragment, ล็อกเดาผิด 5 ครั้ง (30 s cooldown), future-TTL (`abs_diff`) + recursive `macro` validation, CSRF `Host`/`Origin`, แก้ self-deadlock `/api/preflight/network`, แก้ XSS `renderRules`
-- **ลดภาระเครื่อง (วัดจริงเทียบ `v3.1.0`):**
-  - **Working Set (RAM):** `24.24 MiB` → **`19.88 MiB`** (**−18.0%**)
-  - **Private Bytes:** `5.08 MiB` → **`3.74 MiB`** (**−26.4%**)
-  - **1080p `CPU_bgra_to_nv12`:** `66.34 ms/frame` → **`52.22 ms/frame`** (**−21.3%**)
-  - **1080p `GPU_0copy_VP+QSV`:** `11.63 ms/frame` → **`10.75 ms/frame`** (**−7.6%**)
-  - **3s `udp-fec` (`h264-gpu-0copy`):** `103 frames / 31.5 fps / 8.07 Mbps` → **`135 frames / 53.1 fps / 10.49 Mbps` (`gpu0c=True`)**
-- **Deck Pro & UI Polish:** TH/EN บนมือถือ (`/l10n.js`), `/fonts/*` บน LAN + `keep-alive`, Permission checkboxes, จำมือถือที่จับคู่, Multi-page Deck editor + live `s.layout` sync, Live Canvas Mask/Crop drag preview + ลบทีละกรอบ, `lite_mode` ทำงานจริง, คีย์ลัด (`Ctrl+Shift+M`, `1–5`, `Esc`), opt-in `StreamVoiceFxEngine` ใน OBS `BUS_MIC`, `PLKH(0xFE)->PLKP`
-- **ผลตรวจจริง:** `node --check` ผ่าน 4/4 (`487` keys, `0` dups), `cargo test` **87/87 (0 warnings)**, Release & Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` **PASS** (deploy `192.168.1.41`), ตรวจภาพหน้าจอจริงครบ 10 ภาพ (`1280×800`, true `390×844`, `844×390`)
+<h1>PulseLune Studio</h1>
+<p><strong>Free, Open-Source All-in-One Dual-PC Streaming Suite for Windows &amp; OBS Studio</strong></p>
+<p>No Capture Card &bull; No VoiceMeeter &bull; No Virtual Audio Cables &bull; No Elgato Stream Deck Needed &bull; Pure Rust + Zero-Copy D3D11</p>
 
----
+<p>
+  <a href="README.md"><img src="https://img.shields.io/badge/English-Active-38bdf8?style=flat-square&labelColor=131a26" alt="English README" /></a>
+  <a href="README.th.md"><img src="https://img.shields.io/badge/%E0%B8%A0%E0%B8%B2%E0%B8%A9%E0%B8%B2%E0%B9%84%E0%B8%97%E0%B8%A2-Read_Thai-22c55e?style=flat-square&labelColor=131a26" alt="คู่มือภาษาไทย" /></a>
+</p>
 
-## ประวัติเดิม · **`v3.1.0`**
+<p>
+  <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/puripong1st/PulseLune-Studio?style=for-the-badge&color=22c55e&label=Download" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/OBS%20Studio-30%20--%2033%2B-302E31?style=for-the-badge&logo=obsstudio" alt="OBS Studio 30-33+" />
+  <img src="https://img.shields.io/badge/Built%20with-Rust-f97316?style=for-the-badge&logo=rust" alt="Built with Rust" />
+</p>
 
-## สิ่งใหม่ใน `v3.1.0` (4-Agent Deep Audit: ภาพคมชัด BT.709/NV12 + แก้ลูป/กระตุก + ออก/อัปเดตปลอดภัย + ตัวติดตั้ง Obsidian Dark ใหม่)
-- **ภาพคมชัดระดับ Moonlight & จบกระตุก 4 Hz:** เปิด `ICodecAPI` (CBR + LowLatency + B-Frame=0 + `QualityVsSpeed=65` + `ForceKeyFrame`), ล็อก BT.709 limited-range ทั้งต้นทาง-ปลายทาง, ส่ง **`VIDEO_FORMAT_NV12`** ตรงเข้า OBS (แก้ `1088 vs 1080` chroma shift และตัด CPU `nv12_to_rgba`), **3-surface NV12 ring buffer**, Smart Auto Bitrate (`~24.8 Mbps` LAN / `~13.8 Mbps` Wi-Fi + `VCTRL_FLAG_WIFI`), แยกสแกนหน้าต่างส่วนตัวออกจาก `c.frame()` (เลิกกระตุก 4 Hz และเลิก encode JPEG ทิ้งเปล่า)
-- **แก้ลูปทำงานหนัก & ค้าง:** `shard_pool` ใน `UdpVideoFecAssembler`, ลบ mutex/DNS จาก RT audio thread, cache `obs_bridge` 2s ใน `/api/deck/state` (เพิ่ม `GET /api/deck/layout` ที่เดิม 404!), จำกัด worker ใน `control_bridge` + bounded `stop_bridge()`, gate `MFEnumDeviceSources` & `CreateToolhelp32Snapshot`, แก้ `URL.createObjectURL` leak ใน Wizard, signature-diff `deck.html` ลด DOM rebuild/reflow
-- **ออกจากโปรแกรมสะอาด & Auto-Updater Fail-Closed:** Single-instance mutex (เปิดซ้ำเด้งหน้าต่างเดิม), graceful shutdown (`WM_CLOSE`/`WM_QUERYENDSESSION`), Stable Releases only, exact-filename SHA-256 fail-closed, `-Verb RunAs` + `/COMPONENTS=` + `--tray` + `CREATE_NO_WINDOW` + ห้ามปิด OBS ขณะไลฟ์/อัด + `.bak` rollback บน OBS
-- **ตัวติดตั้ง `.exe` ใหม่ (Inno Setup 6.7.3):** **`WizardStyle=modern dark`** + การ์ดปุ่มใหญ่ 3 บทบาท (`bsCommandLink`) + ตรวจ OBS แนะนำอัตโนมัติ + ซ่อน `Components`/โฟลเดอร์หลังติ๊กขั้นสูง + สรุป IP/`Private|Public`/Firewall จริง + `--tray` บน autostart + role-scoped Firewall + ล้าง `bin\64bit` เก่าอัตโนมัติ
-- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, `1080p BENCHMARK`: CPU `66.34 ms` → **`GPU_0copy 11.63 ms` (~5.7×)**, `libobs 33.0.3` **PASS**, **Idle 5s: `0.0314% CPU`, `24.24 MiB WS`, `5.08 MiB Private`**, **Sustained 3s `udp-fec`: `h264-gpu-0copy`, `gpu0c=True`, `plkv_rx=3208`, `kf_shards=184`, `frames=103`, `kbps=8069`, `tcp_eof=False`, `CLEAN_QUIT_RC=0`**
+<p>
+  <a href="#-download"><strong>Download v3.2.1</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-screenshots">Screenshots</a> &nbsp;&bull;&nbsp;
+  <a href="#-why-pulselune-studio">Comparison</a> &nbsp;&bull;&nbsp;
+  <a href="#-measured-benchmarks">Benchmarks</a> &nbsp;&bull;&nbsp;
+  <a href="#-quick-start">Quick Start</a> &nbsp;&bull;&nbsp;
+  <a href="#-faq">FAQ</a> &nbsp;&bull;&nbsp;
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
----
-
-## ประวัติเดิม · **`v3.0.0`**
-
-## สิ่งใหม่ใน `v3.0.0` (Precision Broadcast Console + Setup 5 ขั้นตอน + Hardware Deck + Low-Latency Video)
-- **Precision Broadcast Console (Zero-Blur OLED `#090C12`):** ออกแบบใหม่ทั้งหมด (`design-system/pulselune-studio/MASTER.md`) — ไร้ `backdrop-filter: blur()`, ไร้ emoji, Left Rail 5 หน้า (`หน้าแรก` | `หน้าจอ` | `เสียง` | `กล้อง & Deck` | `ตั้งค่า`), `48px` Top Telemetry Bar และ `52px` Bottom Console Bar พอดีจอ `1280×800`
-- **Fullscreen 5-Step First-Run Setup Wizard:** เปิดครั้งแรกพาตั้งค่าทีละขั้น (`1. เชื่อม OBS → 2. แชร์หน้าจอ & ทดสอบภาพ → 3. ไมค์ & ทดสอบเสียง → 4. กล้อง → 5. Deck QR`) ข้ามได้ทุกขั้นและเปิดใหม่ได้ตลอด
-- **Pro Hardware Mobile Deck (`/deck`):** ปุ่ม Keycap สไตล์ Elgato (`3×2` ทั้งแนวตั้งและแนวนอนเมื่อมี ≤6 ปุ่ม) + **Vertical Tactile Mixer** (ฟีดเดอร์แนวตั้ง + VU meter เต็มราง 4 ช่อง + ปุ่ม `ปิดเสียง` แดง) + แท็บ **ฉาก OBS** สด + Wake Lock + ปุ่ม `BRB` แยกขวา
-- **Moonlight-Grade Low-Latency Video Pipeline:** เปิด `MF_LOW_LATENCY = 1` ในตัวถอดรหัส (ตัด DPB reorder lag 4–16 เฟรม), `nv12_to_rgba` 2×2 quad (~2× เร็วขึ้น), zero-queue UDP drain loop (พร้อมกันไม่ข้าม H.264/HEVC P-frame และไม่ข้าม Privacy Mute), ค่าเริ่มต้น `60 FPS`, และตัด sleep ระหว่าง burst บน LAN
-- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, `l10n.js` `430` keys (`0` dups), Sustained 3s UDP+FEC E2E (`48380`): `tcp_eof=False`, `plkv_rx=1449`, `frames=98`, `kbps=3081`, `h264-hw`, `udp-fec`, `CLEAN_QUIT_RC=0`, และตรวจภาพหน้าจอจริงครบ `1280×800` / true `390×844` / `844×390`
-- **อัปเดตจากรุ่นเก่า (`v2.3.2` / `v2.4.0`):** เปิดโปรแกรมแล้วกดปุ่ม **`อัปเดตทันที`** ในแถบแจ้งเตือนได้เลย (Silent in-app update + ตรวจ SHA-256 อัตโนมัติ)
+</div>
 
 ---
 
-## ประวัติเดิม · **`v2.4.0`**
+> [!IMPORTANT]
+> **Built for Dual-PC Streaming Setups** — Run `PulseLune-Sender.exe` on your **Gaming PC** and `pulselune-obs.dll` inside **OBS Studio** on your **Streaming PC** over your home LAN or Wi-Fi.
+> Single-PC streamers already have OBS Studio's built-in `Application Audio Capture (BETA)` and do not need PulseLune Studio.
 
-## สิ่งใหม่ใน `v2.4.0` (แก้บั๊ก UDP Keyframe Drop + จับมือทำ 3 ขั้นตอน + ลบ Source ซ้ำทุก Scene)
-- **แก้บั๊กจริงที่ทำให้ภาพไม่ขึ้น (พบจาก OBS Log จริง!):** ขยาย kernel UDP buffer เป็น **2 MB Send / 4 MB Receive**, เพิ่ม burst pacing ทุก 16 datagrams, retry `WSAEWOULDBLOCK` แทนการตัด TCP session, และข้าม ICMP `10054` — **Sustained 3s E2E: `tcp_eof=False`, `plkv_rx=810 / 827`, `frames=55`, `h264-gpu-0copy`, `2.16 Mbps`**
-- **หน้าเริ่มต้นแบบจับมือทำ 3 ขั้นตอน (`#guidedSetup`):** เชื่อม OBS ให้เสร็จก่อน **1. เปิด OBS → 2. เลือกเครื่องสตรีม → 3. กดเริ่มแชร์หน้าจอ + เสียงเลย!** (มีปุ่มข้ามสำหรับผู้ใช้ขั้นสูง) และแจ้ง IP/Port ชัดเมื่อ `active && !connected`
-- **ลบ Source ซ้ำข้ามทุก Scene:** `cleanup_duplicate_pulselune_sources()` สแกนทุก Scene (รวม `PulseLune BRB`) ล้าง `... 2` หมดในคลิกเดียว
-- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, อัปเดต DLL `v2.4.0` ลงเครื่องสตรีม `192.168.1.41` แล้ว
+## What is PulseLune Studio?
 
----
+**PulseLune Studio** is a **free, MIT-licensed Dual-PC streaming suite for Windows and OBS Studio** that replaces stacks of capture cards, NDI runtimes, virtual audio cables, VoiceMeeter routing, and paid mobile deck apps with one lightweight pure-Rust package:
 
-## ประวัติเดิม · **`v2.3.2`**
-
-## สิ่งใหม่ใน `v2.3.2` (Public & Free + Silent In-App Auto-Update)
-- **เปิดซอร์สสาธารณะ ใช้ฟรี 100% (`MIT License`):** โค้ดทั้งหมดอยู่บน GitHub Public Repository ไม่ต้องใช้ Token เพื่อตรวจหรือดาวน์โหลดอัปเดตอีกต่อไป (คง `LICENSE-PulseLink.txt`, `LICENSE-Moonlight.txt`, `LICENSE-Sarabun.txt`, และ `THIRD-PARTY-NOTICES.txt` ครบ)
-- **Silent In-App Auto-Updater (ไม่ต้องกดติดตั้งใหม่):** เช็กอัปเดตอัตโนมัติหลังเปิดแอพ 3 วิ → แสดงแถบแจ้งเตือน `#updateBanner` → กดปุ่มเดียว **`อัปเดตทันที (ไม่ต้องติดตั้งใหม่)`** → ตรวจ SHA-256 → อัปเดตแบบ `/VERYSILENT` และเปิดแอพรุ่นใหม่กลับมาเองอัตโนมัติ
-- **Self-IP Guard & Clear `10061` Error:** เตือนทันทีถ้ากรอก IP เครื่องเกมตัวเองใน OBS Bridge และชี้ชัดให้ใช้ IP เครื่องสตรีมที่เปิด OBS อยู่
-- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, อัปเดต DLL `v2.3.2` ลงเครื่องสตรีม `192.168.1.41` แล้ว
+- **Zero-Copy D3D11 GPU Video (`H.264 / HEVC`):** Converts BGRA to NV12 and scales directly on the GPU (`ID3D11VideoProcessor`) into `MFCreateDXGISurfaceBuffer` (`ICodecAPI` CBR + LowLatency + BT.709 limited-range), streaming directly as **`VIDEO_FORMAT_NV12`** into OBS.
+- **UDP Video + Adaptive XOR-FEC + PLI Recovery:** Custom MTU-safe `PLKV` shards (`k=4` Wi-Fi / `k=8` LAN) eliminate TCP head-of-line blocking, with automatic TCP fallback on strict firewalls.
+- **4-Bus Per-App Audio + Clock-Drift ASRC:** Separates `Game`, `Chat`, `Music / VOD`, and `Mic` via Windows WASAPI Process Loopback with zero virtual audio drivers, pure-Rust **RNNoise** noise suppression, zero-echo OBS **Audio Return** (alerts/TTS back to gaming headphones), and zero-alloc PI **Clock-Drift ASRC** for 8+ hour streams.
+- **Built-in Mobile Stream Deck (`/deck`):** Pair any phone or tablet over LAN with a single-use **6-digit PIN / local SVG QR** — Elgato-style keycap grid, 4-channel vertical tactile faders, live OBS scene switching, Wake Lock, and an isolated **Panic BRB** button.
+- **GPU ClearView Privacy Shield & DPAPI Security:** Automatically blanks banking/password/2FA/sensitive windows on the GPU (`ID3D11DeviceContext1::ClearView`) without dropping Zero-Copy, draws custom privacy masks/crop regions live, and encrypts tokens/credentials with **Windows DPAPI (`PLDP1:`)**.
+- **60:30:10 Obsidian Broadcast Console:** Zero-blur, zero-emoji dark UI (`#090C12` / `#131A26` / `#38BDF8`) sharing one stylesheet across desktop and mobile, keeping Gaming PC idle usage at **`0.044%` CPU** and **`19.88 MiB` RAM**.
 
 ---
 
-## ประวัติเดิม · **`v2.3.1`**
+## ✨ What's New in `v3.2.1`
 
-## สิ่งใหม่ใน `v2.3.1` (2.2B UDP+FEC+PLI · 2.2C Audio ASRC · Zero-Collision Plug & Play)
-- **Phase 2.2B — UDP Video + XOR-FEC + PLI Keyframe Recovery:** ส่งภาพแบบ MTU-safe `PLKV` shard + adaptive XOR-FEC (`k=4` Wi-Fi / `k=8` LAN) + `PLKR/PLI` ขอ keyframe ทันทีเมื่อแพ็กเก็ตหาย 2+ ชิ้น (**Zero TCP Head-of-Line blocking**), fallback TCP อัตโนมัติหาก Firewall บล็อก
-- **Phase 2.2C — Audio Clock-Drift ASRC:** ชดเชยความเหลื่อมนาฬิการะหว่างเครื่องเกมกับเครื่องสตรีมแบบ zero-allocation PI-ASRC (deadband ±0.45 frame → `1.000000×` unity เมื่อนาฬิกาตรง) กันเสียงสะสมดีเลย์/ป๊อประหว่างไลฟ์ 8+ ชม.
-- **แก้ปัญหาใช้งานจริงจากหน้าจอผู้ใช้ครบทุกจุด:**
-  - **แยกพอร์ตเฉพาะ `48300–48304` / `48309`** (auto-migrate จาก `48200–48204` พร้อมสำรอง `settings.pre-v2.3.1.json`) → **ไม่ชน `PulseLink` (`48200–48209`) ถาวร**
-  - **Auto-Discovery `SO_REUSEADDR` + ส่ง 3 ทาง (`255.255.255.255`, `<subnet>.255`, `127.0.0.1`)** เจอกันทันทีแม้เปิดหลายโปรแกรมในเครื่องเดียวหรือมี virtual adapters
-  - **กันสร้าง Source ซ้ำ (`... 2`) + ปุ่ม `ลบ Source ซ้ำ` + แจ้ง `Bind Err` ตามความจริง** ใน `OBS → Tools → PulseLune Settings`
-  - **หน้า `การเชื่อมต่อ` 1 คลิกเหมือนต้นฉบับ:** โชว์การ์ด `เครื่อง OBS ที่พบในเครือข่าย` พร้อมปุ่ม `เชื่อมต่อเครื่องนี้`, ซ่อนปุ่ม/dropdown เปล่าจนกว่าจะจับคู่จริง
-  - **ปุ่ม `ปิดโปรแกรม` (`/api/quit`)** ปิดทั้งหน้าต่างและ process เบื้องหลังตายสนิท
-- **ผลตรวจจริง:** `cargo test` **86/86 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E (`48380`): `udp-fec` (`289` packets, `pli_requests: 1`, `h264-gpu-0copy`), auto-migrate, `SO_REUSEADDR` discovery, และ clean `/api/quit` **PASS**
+- **60:30:10 Obsidian + Electric Sky Redesign:** Unified Desktop (`index.html`) and Mobile Deck (`deck.html`) onto one `/glass.css` design system with WCAG-verified contrast (`≥3.12:1` interactive borders, `≥4.66:1` subtle text, `5.63–6.27:1` dark-surface danger icons) and removed off-palette purple accents from both UI and `deck.rs` defaults.
+- **21 UI/UX Audit Fixes:** Fixed Silent Audio Model Panic Mute display (`OBS 0%`), EN `"Mute"`/`"Live"` translation collisions, Mobile Deck `flex` shell & landscape `844×390` clipping, Desktop responsive breakpoints across 6 viewports (`1280×800` → `390×844` / `844×390`), `≥44px` mobile touch targets, `sync()` in-flight + 3 s timeout guard, `camera.privacy_muted` LED state, dirty-form protection, in-app `<dialog>` confirmations, and balanced 2-pane Audio Desk.
+- **Full Bilingual Documentation & SEO:** Added `README.th.md`, moved full release history to [`CHANGELOG.md`](CHANGELOG.md), and refreshed `assets/banner.svg`, `assets/social-preview.png`, and screenshots.
+
+Read prior releases (`v3.2.0` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
 
 ---
 
-## ประวัติเดิม · **`v2.2.0`**
+## 📸 Screenshots
 
-## สิ่งใหม่ใน `v2.2.0` (Phase 2.2A — True Zero-Copy GPU Video Pipeline)
-- **True Zero-Copy GPU Video Pipeline:** แปลงสี BGRA→NV12 และสเกลบน **`ID3D11VideoProcessor`** (พร้อม GPU-to-GPU `CopyResource` fallback) ส่งตรงเข้า **`MFCreateDXGISurfaceBuffer`** บน `IMFDXGIDeviceManager` ที่แชร์ device กับ DXGI Desktop Duplication — **Zero CPU Readback** (เฉพาะเฟรมที่ไม่มี Privacy Mask; ถ้ามีกรอบปิดบังจะ fallback มาปิดบังบน CPU เพื่อความปลอดภัย)
-- **Benchmark จริง 1080p (i5-12500H / Intel UHD Graphics, debug build):** CPU `bgra_to_nv12` = **`43.36 ms/frame`** → GPU 0-Copy `VP + QSV` = **`9.49 ms/frame`** (**เร็วขึ้น ~4.6×**, `emitted=8/8`, `err=None`)
-- **Live `/stream/screen` จริง (1920×1200):** `video_codec: "h264-gpu-0copy"`, `gpu_zero_copy: true`, `kbps: 1254`, `error: ""`
-- **Codec / FPS / Bitrate Controls:** เลือก `auto` / `hevc` / `h264` / `jpeg`, รองรับ **60 / 90 / 120 FPS**, Manual Bitrate **0–100 Mbps** (`0` = auto), และ Sparkline ปรับสเกลตาม FPS/Mbps อัตโนมัติ
-- **OBS Plugin HEVC Negotiation:** ส่ง header `X-PulseLune-HEVC: 1` คู่กับ `X-PulseLune-H264: 1` และ auto-fallback เป็น `jpeg` อย่างปลอดภัยหากเครื่องเกมไม่มี HEVC HW MFT
-- **ผลตรวจจริง:** `cargo test` **82/82 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E (`48380`) + live `h264-gpu-0copy` **PASS**
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/desktop-overview.png" alt="PulseLune Studio Control Center — Dual-PC OBS Host Discovery, Bridge Pairing & Quick 4-Bus Mixer" width="100%" /><br />
+      <sub><strong>Control Center</strong> — Single OBS host discovery, Bridge PIN pairing &amp; Quick Mixer</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/desktop-audio.png" alt="PulseLune Studio Audio & Mixer — Balanced 2-pane 4-bus mixer, RNNoise mic DSP and per-app WASAPI router" width="100%" /><br />
+      <sub><strong>Audio &amp; Mixer (2-Pane Desk)</strong> — 4 buses, Mic DSP &amp; per-app OBS/Headphone split</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/desktop-screen.png" alt="PulseLune Studio Display Sharing — Zero-Copy D3D11 GPU H.264/HEVC, UDP XOR-FEC and Privacy Mask canvas" width="100%" /><br />
+      <sub><strong>Screen Sharing</strong> — Speed presets, Codec/UDP+FEC controls &amp; live Privacy Mask preview</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/desktop-media-deck.png" alt="PulseLune Studio Camera & Mobile Deck — Webcam relay, QR permissions and paired devices" width="100%" /><br />
+      <sub><strong>Camera &amp; PulseLune Deck</strong> — Webcam relay, scoped QR permissions &amp; layout editor</sub>
+    </td>
+  </tr>
+</table>
 
----
-
-## ประวัติเดิม · **`v2.1.0`**
-
-## สิ่งใหม่ใน `v2.1.0`
-- **PulseLune Deck Pro (มือถือ):** Touch Faders (Game/Chat/Music/Mic 0–200%), VU Meters สด, **Wake Lock กันจอดับ**, Haptic feedback, แถบสถานะ `Codec`/`FPS`/`Mbps`/`Mic Gate`/`Shield`, ไฟเรืองแสงปุ่มที่ทำงานอยู่, Smart Adaptive Polling 500ms (หยุดทันทีเมื่อพับจอ)
-- **Visual Screen Control:** ลากเมาส์วาด **Privacy Mask** / **Crop Region** ลงบนภาพตัวอย่างโดยตรง + กราฟ **Inline SVG Sparkline** (FPS/Mbps สด) + ปุ่ม **ตรวจพร้อมไลฟ์ในคลิกเดียว** (`/api/preflight/live`)
-- **Pro Audio Desk:** ไอคอนโปรแกรมจริง (`/api/icon`), ตัวเลข **dBFS**, **Peak-Hold**, เตือน **CLIP**, สถานะสด **Gate OPEN/CLOSED · Comp GR · Duck**
-- **Deck Button Customizer:** แก้ชื่อ/สี/ลบ/เพิ่มปุ่มเองผ่าน `POST /api/deck/layout` (จำค่าลง `settings.json`)
-- **ผลตรวจจริง:** `cargo test` **82/82 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E **PASS**
-
----
-
-## ประวัติเดิม · **`v2.0.0`**
-
-## สิ่งใหม่ใน `v2.0.0`
-- **Zero-Copy D3D11 + HW H.264/HEVC Encode/Decode:** ผูก `IMFDXGIDeviceManager` + `MF_LOW_LATENCY` + IDR keyframe request (Intel QSV ปล่อย Annex-B H.264 NAL จริงใน **`1.2 ms`**) พร้อม Smart Auto-Fallback เป็น CPU JPEG
-- **OBS Control Bridge (`48286`) + 60-Second Setup Wizard + Local SVG QR Deck:** คุมฉาก, อัดคลิป (confirm 2 จังหวะ), Save Replay และ **Panic BRB แตะเดียว** จากเครื่องเกมหรือมือถือ
-- **Stream Hub Tools Panel + Auto-Pilot + Real-Telemetry Self-Heal:** ปุ่ม **Bridge Pair PIN**, **Panic BRB**, **บันทึก Replay** ใน `OBS → Tools → PulseLune Settings` (Pure Rust/Win32, 0 WebView2)
-- **Offloaded VoiceFX + Zero-Lag Privacy Shield (250ms cache) + 9:16 ClipWall**
-- **ตัวติดตั้ง `.exe` สองภาษาใหม่ (`Thai.isl` + `Default.isl`, 0 warnings):** แบนเนอร์ Obsidian Dark, หน้าอธิบายบทบาทชัดเจน, กฎ Firewall เฉพาะ `profile=private`, และหน้าสรุป "ขั้นต่อไปหลังติดตั้งเสร็จ"
-- **ผลตรวจจริง:** `cargo test` **81/81 (0 warnings)**, Release build & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E **PASS**
-
----
-
-## ประวัติเดิม · **`2.0.0-alpha.1`**
-
-## สิ่งใหม่ใน `2.0.0-alpha.1`
-
-- **2.1 Zero-Copy D3D11 + HW H.264/HEVC:** ผูก `IMFDXGIDeviceManager` ทำให้ **Intel Quick Sync ปล่อย Annex-B H.264 NAL จริงใน `0.6–0.9 ms` (`err=None`)** + เพิ่ม Media Foundation H.264/HEVC decoder ใน `pulselune-obs.dll` พร้อม Smart Auto-Fallback เป็น CPU JPEG อัตโนมัติ
-- **2.2 Stream Auto-Pilot & Network Self-Heal:** `autopilot.rs` + `self_heal.rs` + op ใหม่ใน `control_bridge.rs` (0 ภาระฝั่งเครื่องเกม)
-- **2.3 Offloaded VoiceFX + Zero-Lag Privacy Shield + 9:16 ClipWall:** `voice_fx.rs` (ย้าย RNNoise/EQ/Comp/Cue มาฝั่งเครื่องสตรีม), `privacy_shield.rs` (ปิดบังหน้าต่างธนาคาร/รหัสผ่าน/2FA/Steam Key/Discord DM/`.env` อัตโนมัติก่อนออกจากเครื่องเกม), `ClipWall` (crop แนวตั้ง 9:16)
-- **ตัวติดตั้ง `.exe` สองภาษาใหม่ (`Thai.isl` + `Default.isl`):** แบนเนอร์ Obsidian Dark, หน้าอธิบายบทบาทชัดเจน, กฎ Windows Firewall เฉพาะ **Private/LAN**, ตรวจ `obs64.exe` และหน้าสรุป "ขั้นต่อไปต้องทำอะไร"
-- **ผลตรวจจริง:** `cargo test` **80/80**, Live E2E **PASS**, `libobs 33.0.3` **PASS**, pure idle 15s CPU **0.0455%** / peak WS **22.65 MiB**
-
----
-
-## ประวัติเดิม · **`1.0.0-rc.3`** (เฟส A · Release Candidate)
-
-## สิ่งใหม่ใน `1.0.0-rc.3` (เฟส A)
-
-- **OBS Control Bridge จริง (`pulselune-obs`, port `48286`):** เชื่อมต่อตรงระหว่าง Sender ↔ ปลั๊กอิน OBS ด้วย TCP+JSON + pairing PIN (ไม่ต้องเปิด/ตั้งรหัส OBS WebSocket เอง), รองรับสลับฉาก, อัดคลิป (ยืนยัน 2 จังหวะตอนหยุด), Save Replay, Auto-Setup, และ **Panic BRB แตะเดียว** (สร้าง/สลับฉาก `"PulseLune BRB"` + ปิดเสียงทั้งสองฝั่ง)
-- **60-Second Setup Wizard:** หน้าต่างแนะนำ 4 ขั้นตอนจากหน้าแรก (จับคู่ OBS Bridge → สร้างฉาก + BRB อัตโนมัติ → ตรวจ GPU/ความหน่วง → สแกน QR เปิด Deck)
-- **Pure-local SVG QR Code (`ui/qr.js`):** เข้ารหัส `http://<lan_ip>:<port>/deck?pin=<6digit>` โดยไม่พึ่งอินเทอร์เน็ต/CDN สแกนเปิดมือถือและกรอก PIN อัตโนมัติ
-- **หลักฐานตรวจในเครื่องเดียว:** `cargo test --workspace --locked --offline` **72/72**, live E2E Bridge+Deck **PASS**, `libobs 33.0.3` **PASS**, idle 15.15s CPU **0.0387%** / peak WS **15.87 MiB** / write **0**
-
-> **ข้อควรทราบ:** `1.0.0-rc.3` ยังไม่ได้ลงนามโค้ด และยังไม่ได้ทดสอบกับ OBS Studio GUI จริง สองเครื่องจริง ไมค์ฮาร์ดแวร์ หรือมือถือ iOS/Android (TLS) จึงใช้ป้ายรุ่น `rc.3` เพื่อความโปร่งใส
-
-## สรุปความสามารถใหม่ใน `1.0.0-rc.1` (เฟส 0.4–1.0)
-
-- **0.4 มิกเซอร์และความเป็นส่วนตัว:** Mute fail-closed (`mic_muted_atomic` ตัด PCM ไมค์ทันทีแม้บันทึกดิสก์ล้มเหลว), มิกเซอร์สองฝั่งพร้อมแบบจำลองเงียบ, ไมค์หลักตัวเดียว (ไม่สลับไปไมค์อื่น), โปรไฟล์ preview/undo, `SETTINGS_SCHEMA = 3` พร้อมสำรองอัตโนมัติ
-- **0.5 เลือกภาพและป้องกันภาพหลุด:** เลือก Display/Window/Region พร้อมหมายเลขจอ/DPI, `private_video_apps` + `privacy_masks` วาดกรอบทึบก่อน JPEG encode, window-lock กัน Alt+Tab, multi-source slots (`source_id` ใน OBS plugin สูงสุด 4 ในโหมดขั้นสูง), atomic stage/commit/cancel
-- **0.6 เข้ารหัส GPU และ Wi-Fi:** ตรวจ DXGI + Media Foundation hardware MFT (H.264/HEVC/AV1), preflight network test (`0xFE`), `BoundedFrameQueue`, `QosController` (`Eco`/`Balanced`/`Ultra`/`SmartAuto`, `Competitive`/`Story`)
-- **0.7 PulseLune Deck (พัฒนาเอง ไม่พึ่ง UR-DECK):** `/deck` + PIN/QR ใช้ครั้งเดียว (`BCryptGenRandom`), สิทธิ์แยกอุปกรณ์ (`broadcast`/`camera` ปิดเป็นค่าเริ่มต้น), กัน replay/TTL, Panic override, ส่งออกผังไม่มีความลับ
-- **0.8–0.9 Replay, Preflight & Recovery:** `ReplayBuffer` RAM, `OutputFlags` กันข้อมูลรั่ว, Stream-First backpressure ladder, pre-broadcast check (เตือน duplicate Moonlight audio / silent mic / disk full), crash classification, bounded `EventTimeline` กรองความลับก่อนส่งออก
-- **1.0-rc.1 แพ็กเกจและกู้คืน:** ตัวติดตั้งแยกบทบาท Inno Setup 6.7.3 + `THIRD-PARTY-NOTICES.txt` (72 notices) + `source.zip` + `SHA256SUMS.txt`, selective reset (`display`/`audio`/`network`/`deck`) ที่รักษา privacy และ Panic, safe updater guard
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="24%">
+      <img src="assets/screenshots/deck-mobile-keys.png" alt="PulseLune Deck mobile portrait keycap grid with semantic green and red LED indicators" width="100%" /><br />
+      <sub><strong>Mobile Deck · Keys</strong> (390×844)</sub>
+    </td>
+    <td align="center" width="24%">
+      <img src="assets/screenshots/deck-mobile-mixer.png" alt="PulseLune Deck mobile vertical tactile 4-channel audio faders with VU meters" width="100%" /><br />
+      <sub><strong>Mobile Deck · Mixer</strong> (390×844)</sub>
+    </td>
+    <td align="center" width="52%">
+      <img src="assets/screenshots/deck-landscape-844x390.png" alt="PulseLune Deck landscape phone layout at 844x390 with zero bottom-bar clipping" width="100%" /><br />
+      <sub><strong>Mobile Deck · Landscape</strong> (844×390)</sub>
+    </td>
+  </tr>
+</table>
+</div>
 
 ---
 
-## ข้อมูลรุ่นก่อนหน้า (ประวัติ 0.3.1 / 0.4.0-dev.2)
+## 🆚 Why PulseLune Studio?
 
-ตัวติดตั้งก่อนหน้า **0.3.1** · ชุดพัฒนาเก่า **0.4.0-dev.2** ซึ่งเก็บไว้เพื่อย้อนกลับได้ตลอดเวลา
+Most Dual-PC streamers combine **2–4 separate tools** (a capture card or NDI runtime, VoiceMeeter + VB-Cable/VBAN, a webcam bridge, and a Stream Deck app). PulseLune Studio consolidates the entire stack into one free, open-source Windows + OBS package:
 
-ชุดพัฒนาล่าสุดอยู่ใน `dist/dev-0.4-audio/` เพิ่มหน้าต่าง **ทดลองมิกเซอร์โดยไม่ใช้ไมค์** ใช้แบบจำลองเงียบที่ไม่เปลี่ยนค่าจริง สไลเดอร์หูฟัง/OBS แยก Mute/link/reset และตัดไมค์สำรองตามคำสั่งล่าสุด มี preview/undo มิกซ์ Panic และ Adaptive Layout พร้อมแถบเลื่อน Liquid Glass ยังไม่มีตัวติดตั้งรุ่นใหม่และยังไม่ติดตั้งทับเครื่องผู้ใช้ ดู [สิ่งที่ทำแล้ว วิธีทดสอบ และงานที่ยังขาด](docs/testing-0.4.md) ก่อนใช้งาน
+| Capability | **PulseLune Studio `v3.2.1`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+|---|---|---|---|---|---|
+| **Price / License** | **Free · MIT** | $150–$400 hardware | Free (heavy runtime) | Donationware / paid packs | Free (GPLv3 + MIT, 2 repos) |
+| **Capture Card Required?** | **No** | Yes (can affect VRR/DSC) | No | No (audio only) | No |
+| **Zero-Copy GPU Video (H.264/HEVC)** | **Yes (D3D11 + `ICodecAPI`)** | Hardware HDMI | CPU-heavy / NDI HX | No | **Yes** (Moonlight D3D11VA) |
+| **UDP Video Packet-Loss FEC** | **Yes (`PLKV` XOR-FEC + PLI)** | N/A (HDMI cable) | Sensitive on Wi-Fi | No video | Moonlight built-in |
+| **Per-App 4-Bus Audio (No Virtual Cables)** | **Yes (Native WASAPI)** | No (1 mixed HDMI bus) | Needs extra routing/OBS | **Requires virtual cables** | **Yes** (via PulseLink) |
+| **Clock-Drift ASRC (8+ hr streams)** | **Yes (zero-alloc PI-ASRC)** | Hardware | Limited | Manual buffer tuning | Via PulseLink jitter buffer |
+| **Built-in RNNoise + OBS Alerts Return** | **Yes** | No | No | Basic gate only | Via PulseLink |
+| **Gaming PC Webcam → OBS Relay** | **Yes** | No | Separate NDI Webcam | No | Via PulseLink |
+| **Built-in Mobile Stream Deck (QR/PIN)** | **Yes (`/deck`, faders + scenes)** | No | No | No | No (external app needed) |
+| **GPU Privacy Shield & Mask Canvas** | **Yes (`ClearView` 0-Copy)** | No | No | No | No |
+| **Dedicated Port Range (Coexistence)** | `48280 / 48286 / 48300–48309` | N/A | mDNS / dynamic | `6980` UDP | `48200–48209` (no collision) |
 
-แบบจำลองสองฝั่งผ่านได้โดยไม่ใช้ไมค์ แต่แหล่งเสียงจริง Windows ยังรวม process tree จึงพักเสียงแอปทั้งหมดเมื่อ private_new_apps หรือรายการส่วนตัวมีผล (ค่าเริ่มต้น) ไมค์หลักที่อนุญาตยังเป็นคนละช่อง ไม่อ้างว่าแยก native ครบ ต้องมี isolated input ที่พิสูจน์แล้วก่อนใช้จริง ไม่มีผลตรวจสองเครื่อง ชุดนี้ใช้ประเมินด้วยข้อมูลสังเคราะห์และไม่ใช่รุ่นพร้อมไลฟ์
+> **Credit:** PulseLune Studio studies **[Moonlight OBS (`Paragon-Tweaks/moonlight-obs`)](https://github.com/Paragon-Tweaks/moonlight-obs)** as an upstream low-latency reference and builds on the **[PulseLink](https://github.com/puripong1st/PulseLink)** pure-Rust audio/webcam architecture. PulseLune keeps dedicated ports (`48300–48309`) so it never collides with PulseLink or removes Moonlight.
 
-หัวข้อ 0.3.1 ด้านล่างเป็นประวัติของตัวติดตั้งเดิม คำสั่ง `scripts/build.ps1` จะระงับการแพ็กจนรุ่น source/OBS/installer ตรงกัน เพื่อรักษาไฟล์ส่งมอบเดิม
+---
 
-## การเปลี่ยนแปลง 0.3.1
+## 📊 Measured Benchmarks
 
-ถอดส่วนส่งออกชุดปุ่ม UR-DECK ออก เก็บตัวปรับเสียงรายแอปเข้า OBS และการกันเสียงแอปใหม่เป็นส่วนตัวไว้ โปรแกรมที่ยังไม่อนุญาตจะไม่มีเสียงเข้า OBS ให้ไปหน้าเสียงแล้วเลือกช่องเสียง ตรวจชื่อแอปและระดับเสียงก่อนออกอากาศ การป้องกันนี้ไม่มีผลกับภาพที่แชร์เต็มจอ
+Measured on the development machine (**Intel Core i5-12500H 12C/16T · ~8 GB RAM · Intel UHD Graphics · Windows 11 Build 26200 · `libobs 33.0.3`**). Results are single-machine measurements; real two-PC gaming benchmarks remain pending on [`docs/two-pc-checklist.md`](docs/two-pc-checklist.md).
 
-ป้องกันการบันทึกทับไฟล์ตั้งค่าที่อ่านไม่ได้ หากขึ้นข้อผิดพลาดให้เก็บไฟล์เดิมและคืนจากข้อมูลสำรองก่อนบันทึกอีกครั้ง ระบบมือถือ PulseLune Deck และ Adaptive Layout เป็นแผนรุ่นถัดไป
+| Metric | `v3.1.0` | **`v3.2.0` / `v3.2.1`** | Change |
+|---|---:|---:|---|
+| **Idle Working Set (RAM, 5 s)** | `24.24 MiB` | **`19.88 MiB`** | **−18.0%** |
+| **Idle Private Bytes (5 s)** | `5.08 MiB` | **`3.74 MiB`** | **−26.4%** |
+| **Idle CPU (16 logical cores)** | `0.0314%` | **`0.0443%`** | `< 0.05%` |
+| **1080p `CPU_bgra_to_nv12` fallback** | `66.34 ms/frame` | **`52.22 ms/frame`** | **−21.3%** |
+| **1080p `GPU_0copy_VP + QSV` encode** | `11.63 ms/frame` | **`10.75 ms/frame`** | **−7.6%** (~4.86× faster vs CPU) |
+| **3 s `udp-fec` (`h264-gpu-0copy`)** | `103 frames / 31.5 fps / 8.07 Mbps` | **`135 frames / 53.1 fps / 10.49 Mbps`** (`gpu0c=True`) | **+68.6% FPS** |
+| **Rust Unit Tests** | `86/86` | **`87/87` (`0` warnings)** | All pass |
+| **UI Validation (`l10n.js` / Edge)** | `430–487` keys | **`590` keys (`0` dups) · 6 viewports** | Zero blur / zero emoji |
 
-ตรวจ Rust 24 รายการผ่านนอก sandbox และ UI 16 จุดทั้งขนาด 1180 และ 390 พิกเซล UDP loopback ไม่ผ่านภายใน sandbox แต่ผ่านเมื่อรันนอก sandbox โดยไม่เปลี่ยน timeout ตัวติดตั้งยังไม่ได้ลงนาม และยังไม่มีผลทดสอบสองเครื่องจริง
+---
 
-สำหรับผู้พัฒนาและ AI ให้เริ่มที่ [สถานะส่งต่องาน](HANDOFF.md) แล้วอ่าน [แผนรายเฟส](docs/phases/README.md) และ [ประวัติความคืบหน้า](docs/PROGRESS.md) ก่อนแก้ไข รุ่นที่ระบุด้านบนเป็นรุ่นทดสอบที่มีตัวติดตั้ง
+## 🏗️ Architecture
 
-ต้นแบบ Windows x64 สำหรับส่งหน้าจอ เสียง และกล้องจากเครื่องเกมไปยัง OBS บนเครื่องสตรีม
+```mermaid
+flowchart LR
+  subgraph G["Gaming PC — PulseLune-Sender.exe (Rust · 19.9 MiB idle)"]
+    DX["DXGI Capture + ClearView GPU Privacy Shield"] --> ENC["D3D11 VideoProcessor -> H.264/HEVC 0-Copy"]
+    WA["WASAPI 4-Bus Router + RNNoise + Mic DSP"] --> FEC["Audio XOR-FEC (UDP 48300-48304)"]
+    CAM["Webcam MJPEG Relay (Auto-LED-Off)"]
+    UI["60:30:10 Console UI + Mobile Deck (:48280)"]
+  end
 
-หน้าแชร์หน้าจอใช้ Liquid Glass และภาพพื้นหลังแบบนิ่ง เลือก **ตั้งค่า → ลดเอฟเฟกต์กระจก** เพื่อปิดการเบลอและภาพพื้นหลัง เครื่องจะจำตัวเลือกนี้ในโปรไฟล์หน้าต่าง ส่วนการตั้งค่าการส่งเก็บในไฟล์ของผู้ใช้
+  subgraph S["Streaming PC — OBS Studio 30-33+ (pulselune-obs.dll)"]
+    DEC["Media Foundation HW Decode -> NV12 BT.709"]
+    ARX["Audio Receiver + PI Clock-Drift ASRC"]
+    RET["Audio Return Filter (OBS Alerts -> Headset)"]
+    BR["OBS Control Bridge (TCP :48286 · PIN/DPAPI)"]
+  end
 
-## การอัปเกรด
+  M["Phone / Tablet — /deck (LAN QR + 6-digit PIN)"]
 
-ปิด Sender เดิมจากถาดระบบและปิด OBS ก่อนติดตั้งทั้งสองเครื่อง รุ่นนี้ใช้รหัสใหม่สำหรับ Source เสียง กล้อง และฟิลเตอร์เสียงย้อนกลับ หากฉากเดิมขึ้น Source หาย ให้เพิ่มรายการ PulseLune ใหม่แล้วเลือกช่องเสียงอีกครั้ง ชื่อ Screen Receiver ยังเหมือนเดิม หลีกเลี่ยงการเปิด Sender สองตัวพร้อมกันเพราะใช้พอร์ตเดียวกัน ตัวติดตั้งไม่ลบปลั๊กอิน Moonlight
-
-## ติดตั้งและแชร์หน้าจอ
-
-1. ปิด OBS ก่อนติดตั้ง ใช้ตัวติดตั้งบนเครื่องเกมโดยเลือก **Gaming PC** และบนเครื่องสตรีมโดยเลือก **Streaming PC**
-2. เปิด PulseLune Sender บนเครื่องเกม แล้วไปที่ **แชร์หน้าจอ**
-3. เลือกจอและรูปแบบคุณภาพ (ประหยัด สมดุล หรือลื่นไหล) กรอก IPv4 ของเครื่อง OBS หรือเลือกจากรายการที่ตรวจพบ
-4. บนเครื่องสตรีม เปิด OBS แล้วเพิ่ม Source ชื่อ **PulseLune Screen Receiver**
-5. ใน Properties ของ Source ใส่ IPv4 ของเครื่องเกม ใช้พอร์ต 48280 ตามค่าเริ่มต้น
-6. กด **เริ่มแชร์หน้าจอ** บนเครื่องเกม ตรวจภาพใน OBS ก่อนเริ่มไลฟ์
-
-หากเชื่อมต่อไม่ได้ ให้ตรวจว่าเครื่องทั้งสองอยู่ในเครือข่ายเดียวกันและ Windows Firewall อนุญาต TCP 48280 บนเครื่องเกม ใช้เครือข่ายที่เชื่อถือได้เท่านั้น
-
-## เสียงและกล้อง
-
-- เพิ่ม **PulseLune Audio Receiver** ใน OBS หนึ่งตัวต่อช่องเสียงที่ต้องการ เลือก Game, Chat, Music หรือ Mic และใส่ IP เครื่องเกม
-- เพิ่ม **PulseLune Camera Receiver** เพื่อรับเว็บแคม ใส่ IP เครื่องเกมและพอร์ต 48280
-- ควบคุมระดับเสียง เส้นทางเสียงแอป โปรไฟล์ ไมโครโฟน และกล้องจาก Sender การเปลี่ยนค่าหลักจะบันทึกไว้ใน `%LOCALAPPDATA%\PulseLune Studio\settings.json`
-- พอร์ต UDP เสียงเริ่มต้นคือ 48200, 48201, 48202 และ 48204 บนเครื่องสตรีม พอร์ตค้นหาเครื่องคือ 48209
-
-โปรไฟล์ใหม่เริ่มโดยปิดการส่งเสียงและกล้อง เปิดเสียงในหน้ามิกเซอร์และเปิดใช้งานกล้องเมื่อต้องการ หากมีการตั้งค่าเดิมให้ตรวจสอบก่อนใช้ การส่งหน้าจอเริ่มเมื่อผู้ใช้กดแชร์และ OBS เชื่อมต่อ รองรับผู้รับหน้าจอครั้งละหนึ่งราย
-
-การปิดหน้าต่างยังคงส่งภาพในถาดระบบ คลิกขวาไอคอนแล้วเลือก **หยุดแชร์หน้าจอทันที** เพื่อหยุด การเปลี่ยนจอหรือ IP ที่บันทึกจะหยุดแชร์ ต้องกดเริ่มใหม่ การเปิดโปรแกรมครั้งใหม่จะไม่เริ่มแชร์หน้าจอเอง
-
-สถานะแสดงเฟรมที่ Sender เขียนลงการเชื่อมต่อ TCP สำเร็จ ยังยืนยันไม่ได้ว่า OBS แสดงทุกเฟรม เมื่อภาพบนจออยู่นิ่ง อัตราเฟรมที่ส่งอาจลดลงได้ตามปกติ
-
-## การปรับคุณภาพอัตโนมัติ
-
-เมื่อเปิดตัวเลือกปรับคุณภาพ โปรแกรมจะวัดเวลาจับภาพ เข้ารหัส และเขียนเฟรม หากใช้เวลาเกิน 110% ของเวลาต่อเฟรมติดต่อกัน 4 ครั้ง จะลดค่า JPEG ทีละ 5 สูงสุด 25 ระดับ โดยไม่ต่ำกว่า 50 แล้วค่อยเพิ่มกลับเมื่อส่งเฟรมทันอย่างต่อเนื่อง ค่าเริ่มต้นของผู้ใช้ไม่เปลี่ยน ระบบนี้ไม่ได้วัดความเร็วอินเทอร์เน็ตหรือปรับ bitrate ของ OBS
-
-## คุณภาพและข้อจำกัด
-
-รุ่นนี้ใช้ Windows Desktop Duplication รับภาพหน้าจอผ่าน GPU แล้วอ่านภาพและเข้ารหัส JPEG บน CPU ของเครื่องเกม ส่งผ่าน TCP ไปยัง OBS ความละเอียดและ FPS สูงอาจเพิ่มภาระ CPU และเครือข่าย โดยเฉพาะบน Wi-Fi เริ่มที่รูปแบบสมดุล 1920 px 30 FPS หรือเลือกรูปแบบประหยัดทรัพยากรเมื่อเล่นเกมหนัก
-
-การเลือกตัวเข้ารหัส H.264/HEVC/AV1 ด้วย GPU อัตโนมัติ การควบคุม bitrate ตามสภาพ Wi-Fi และการเชื่อมต่อ Sunshine/Moonlight แบบเข้ารหัสยังไม่เสร็จ การรับภาพหน้าจออาจขึ้นกับไดรเวอร์ GPU โหมดจอ และเนื้อหาที่ Windows อนุญาตให้จับภาพ
-
-การจำกัด IP ของผู้รับภาพช่วยควบคุมการเข้าถึงบน LAN โปรโตคอลเสียงและภาพรุ่นนี้ยังไม่มีการเข้ารหัสหรือยืนยันตัวตนแบบเข้ารหัส ห้ามเปิดพอร์ตสู่อินเทอร์เน็ต
-
-## Build
-
-ต้องมี Windows x64, Rust/Cargo, Python และ Inno Setup 6 พร้อม `ISCC.exe`
-
-```powershell
-cargo test --manifest-path components/pulselink/Cargo.toml --workspace --locked
-./scripts/build.ps1 -Iscc "C:\Path\To\ISCC.exe"
+  ENC -- "PLKV UDP + XOR-FEC + PLI (TCP :48280 fallback)" --> DEC
+  FEC -- "48 kHz PCM + DTX" --> ARX
+  RET -- "UDP :48303 (Zero-Echo)" --> WA
+  CAM -- "TCP :48280 /stream/cam" --> DEC
+  UI <-- "PIN-paired JSON" --> BR
+  M <-- "HTTP LAN / Bearer Token" --> UI
 ```
 
-ตัวติดตั้ง ไฟล์ตรวจสอบ SHA-256 และซอร์ส ZIP แยกไฟล์อยู่ใน `dist` หากใช้ Inno Setup ที่จัดเตรียมไว้ใน workspace ให้ระบุ `-Iscc (Join-Path (Get-Location) 'dist/tools/inno6/ISCC.exe')`
+---
 
-ตรวจทรัพยากรบนเครื่องเกมด้วย `./scripts/measure-resources.ps1 -ProcessName PulseLune-Sender,ชื่อเกม -Seconds 60 -IncludeGpu` แล้ววัด `obs64` บนเครื่องสตรีมแยกกัน ควรเปรียบเทียบช่วงเล่นเกมเดียวกันทั้งก่อนและหลังแชร์
+## ⬇️ Download
 
-## โครงสร้างและสิทธิ์
+Get `v3.2.1` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
 
-- `components/pulselink` เป็นส่วนเสียง กล้อง โปรโตคอล และ Sender ที่ปรับใช้กับ PulseLune พร้อมหน้าตาใหม่และระบบแชร์หน้าจอ
-- `components/moonlight` เก็บซอร์สอ้างอิงสำหรับศึกษาการส่งภาพความหน่วงต่ำ รุ่นนี้ไม่มีไบนารี Moonlight ในตัวติดตั้ง
-- `installer` และ `scripts` เก็บขั้นตอนจัดชุดและวัดทรัพยากร
-- `AGENTS.md` และ `.agents/skills/low-resource-engineering` เก็บกฎลดภาระเครื่องเกม
+| File | Purpose | SHA-256 (`v3.2.1`) |
+|---|---|---|
+| **`PulseLune-Studio-3.2.1-Setup.exe`** | Recommended Windows installer (Obsidian Dark · 3 visual role cards · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Sender.exe`** | Standalone Gaming PC app (Screen + 4-Bus Audio + Camera + Mobile Deck host) | `1d4a55bd361891f907b1bf659dc97a24c0a469e99b0f81153f2d6d82d6d8ae70` |
+| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (Screen, Audio, Camera, Return Filter & Control Bridge) | `b981ba0e16ffd14f0c1d5af69c232613769ed02e4459ae730c863ffc078b5e52` |
+| **`PulseLune-Studio-3.2.1-source.zip`** | Packaged source snapshot | `7611fabbfc65c893a17e73c3cbfe5fa23afda507e8fae0f0a0f5de0d5430422a` |
+| **`THIRD-PARTY-NOTICES.txt`** | Bundled notices for 72 dependencies | `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9` |
 
-ดูใบอนุญาตใน `LICENSE-PulseLink.txt`, `LICENSE-Moonlight.txt` และไฟล์ใบอนุญาตของ dependency ตัวติดตั้งยังไม่ได้ลงลายเซ็นดิจิทัล
+> **System Requirements:** Windows 10 (`Build 17763+` / `20348+` for per-app WASAPI loopback) or Windows 11 x64 · OBS Studio `30–33+` on the Streaming PC · Same trusted LAN or Wi-Fi network.
 
-## ผลทดสอบ 0.3.0
+---
 
-- ผ่าน Rust 23 รายการ และโหลดโมดูลใน libobs 33.0.3 แยกโปรเซส ตรวจพบ Source ทั้งสามและฟิลเตอร์เสียงย้อนกลับ ตรวจซ้ำด้วย `python scripts/test-obs.py`
-- ทดสอบ Sender บน localhost รับ JPEG ขนาด 1280 × 800 ตรวจสถานะล้างภาพและการจำค่าหลังเปิดใหม่ด้วย `python scripts/test-local-sender.py --frame` คำสั่งนี้ใช้โปรไฟล์ชั่วคราวและจับภาพจอใน RAM จึงควรปิดหน้าต่างข้อมูลส่วนตัวก่อนทดสอบ ตัด `--frame` ออกเพื่อข้ามการจับภาพ
-- Core i5-12500H, RAM 8 GB, Windows 11 25H2 ในถาดระบบ ปิด UI เสียง กล้อง และแชร์จอ วัด 12 ตัวอย่าง พบ CPU เฉลี่ยของตัวอย่าง 0.07% ของเครื่อง และ working set สูงสุด 15.49 MiB อ่านตัวนับ GPU ไม่ได้ ผลนี้ไม่ใช่ค่าขณะเล่นเกมหรือส่งภาพ
-- ยังต้องทดสอบการติดตั้งและอัปเกรดบนเครื่องสะอาด การรับภาพจริงใน OBS ระหว่างไลฟ์ การหลุดและเชื่อมต่อใหม่ ตลอดจนความหน่วงและผลต่อเวลาเรนเดอร์เกมบน Wi-Fi และ LAN สองเครื่อง
+## 🚀 Quick Start
 
-## ก่อนวางขาย
+1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.2.1-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
+2. **Add OBS Sources (Streaming PC):** Open OBS Studio and add:
+   - **`PulseLune Screen Receiver`** — enter your Gaming PC IPv4 (port `48280`).
+   - **`PulseLune Audio Receiver`** — add one per bus (`Game`, `Chat`, `Music`, `Mic`) with your Gaming PC IP.
+   - *(Optional)* **`PulseLune Camera Receiver`** and the **`PulseLune Audio Return`** filter on your Alert Box browser source.
+3. **Complete the 5-Step Setup Wizard (Gaming PC):** Launch **PulseLune Studio**, pick your discovered OBS PC (port `48309`), test Screen & Mic, optionally enable Camera, and scan the QR code to open **PulseLune Deck** on your phone.
 
-รุ่นนี้มีฟังก์ชันเดียวกันสำหรับผู้ทดสอบทุกคน ไม่มีการเรียกเก็บเงินหรือบังคับใช้คีย์ ก่อนเปิดขายให้กำหนดรูปแบบสิทธิ์และเงื่อนไขบริการ ตรวจใบอนุญาตส่วนประกอบรวมถึงการเผยแพร่ปลั๊กอิน OBS จัดทำระบบจับคู่และเข้ารหัส ลงนามไฟล์ที่เผยแพร่ และทดสอบบนฮาร์ดแวร์เป้าหมาย ไฟล์ THIRD-PARTY-NOTICES.txt ในโฟลเดอร์ licenses รวบรวมข้อมูลจาก Cargo รวมถึงส่วนที่ใช้ตอน build
+*Upgrading from `v2.3.2+`?* Open PulseLune Studio — the built-in silent auto-updater downloads from GitHub Releases, verifies `SHA256SUMS.txt` via Windows BCrypt, and updates automatically.
+
+---
+
+## 🔒 Security, Privacy & Ports
+
+- **Windows DPAPI (`PLDP1:`):** Pairing tokens, optional GitHub PAT, `obs_bridge.json`, and paired Deck credentials are encrypted at rest per Windows user.
+- **Hardened Mobile Pairing:** Pairing PINs travel in the URL fragment (`#pin=`), never printed in plain text on Wizard Step 5; 5 failed guesses trigger a **30 s lockout**; commands enforce `abs_diff` TTL (`15 s`), replay deduplication, scoped permissions, CSRF `Host`/`Origin` checks, and Panic override.
+- **Fail-Closed Privacy:** Mic mute blocks PCM output immediately even if disk save fails; Privacy Shield blanks sensitive windows on the GPU before encoding.
+
+| Direction / PC | Protocol & Port | Purpose |
+|---|---|---|
+| Gaming PC (in, `Private`) | `TCP 48280` | Video/Camera streams, local Studio UI & Mobile Deck (`/deck`) |
+| Gaming PC (in, `Private`) | `UDP 48303` | OBS Audio Return (alerts/TTS → Gaming PC headphones) |
+| Gaming PC (in, `Private`) | `UDP 48309` | LAN auto-discovery (`SO_REUSEADDR`) |
+| Gaming PC (in, `Private`) | `UDP` (`PulseLune-Sender.exe`) | Ephemeral `PLKR`/`PLI` video recovery control |
+| Streaming PC (in, `Private`) | `TCP 48286` | OBS Control Bridge (PIN-paired JSON) |
+| Streaming PC (in, `Private`) | `UDP 48300–48302, 48304` | `Game` (`48300`), `Chat` (`48301`), `Mic` (`48302`), `Music` (`48304`) |
+| Streaming PC (in, `Private`) | `UDP 48309` + `obs64.exe` | Auto-discovery + ephemeral `PLKV` video shards |
+
+---
+
+## ❓ FAQ
+
+### Can I stream Dual-PC into OBS without a capture card or VoiceMeeter?
+Yes. PulseLune Studio captures desktop/window/region video with GPU Zero-Copy D3D11 (`H.264`/`HEVC` over `UDP + XOR-FEC`) and splits per-app audio natively with Windows WASAPI Process Loopback into 4 OBS audio buses — no capture card, VoiceMeeter, or virtual audio drivers needed.
+
+### Does PulseLune Studio include a free Stream Deck alternative?
+Yes. Open **`Camera & Deck → Generate QR / PIN`** to pair any phone or tablet on your LAN at `/deck`. You get an Elgato-style keycap grid, 4-channel vertical tactile mixer faders with VU meters, live OBS scene switching, Wake Lock, and an isolated Panic BRB button — zero subscriptions or extra apps.
+
+### Will PulseLune Studio interfere with PulseLink or Moonlight OBS?
+No. PulseLune Studio uses dedicated ports (`48300–48304` audio, `48309` discovery, `48286` OBS Bridge) and never removes the Moonlight plugin or PulseLink files.
+
+### Why does Windows SmartScreen warn when opening the installer?
+Release binaries are currently **unsigned** (no commercial code-signing certificate yet). Always verify downloads against `SHA256SUMS.txt` on the release page.
+
+### What is NOT fully certified yet?
+Please review **[`docs/two-pc-checklist.md`](docs/two-pc-checklist.md)** honestly before going live:
+- Full physical two-PC gaming session (`192.168.1.39 ↔ 192.168.1.41`), real microphone, real webcam, and real phone testing remain open.
+- Mobile Deck LAN traffic uses **plain HTTP** (trusted private home networks only — do not expose ports to the internet).
+- Per-app Windows process-tree audio is held when privacy defaults apply until isolated native inputs are verified.
+
+---
+
+## 🛠️ Build from Source
+
+Requires **Windows 10/11 x64**, **Rust / Cargo**, **Python 3**, and **Inno Setup 6**.
+
+```powershell
+git clone https://github.com/puripong1st/PulseLune-Studio.git
+cd PulseLune-Studio
+
+# Run Rust unit tests (87 tests, 0 warnings)
+cargo test --manifest-path components/pulselink/Cargo.toml --workspace --locked --offline
+
+# Build release binaries, THIRD-PARTY-NOTICES.txt, source.zip, Setup.exe & SHA256SUMS.txt
+.\scripts\build.ps1
+
+# Verify OBS plugin exports via libobs
+python scripts/test-obs.py --plugin dist/stage/obs/pulselune-obs.dll
+```
+
+---
+
+## 📚 Documentation & Project Governance
+
+- **[Thai Guide (`README.th.md`)](README.th.md)** · **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** · **[Two-PC Checklist (`docs/two-pc-checklist.md`)](docs/two-pc-checklist.md)**
+- **[Design System (`design-system/pulselune-studio/MASTER.md`)](design-system/pulselune-studio/MASTER.md)** · **[Handoff (`HANDOFF.md`)](HANDOFF.md)** · **[Glossary (`GLOSSARY.md`)](GLOSSARY.md)**
+
+## Credits & License
+
+- Built on open-source concepts and components from **[PulseLink](https://github.com/puripong1st/PulseLink)** (`LICENSE-PulseLink.txt`), **[Moonlight OBS](https://github.com/Paragon-Tweaks/moonlight-obs)** (`LICENSE-Moonlight.txt`), **OBS Studio**, **nnnoiseless (RNNoise)**, and **Sarabun** (`assets/LICENSE-Sarabun.txt`).
+- All 72 Rust dependency notices are packaged in `THIRD-PARTY-NOTICES.txt`.
+- Licensed under the **[MIT License](LICENSE)**.

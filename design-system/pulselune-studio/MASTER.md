@@ -1,41 +1,33 @@
-# PulseLune Studio v3.0.0 — Design System (Precision Broadcast Console)
+# PulseLune Studio v3.2.1 — Design System (Precision Broadcast Console · 60:30:10)
 
 ## Direction
 - **Mode:** Operate (low-light streaming studio & gaming PC companion).
-- **Aesthetic:** Precision Broadcast Console — flat OLED dark surfaces, crisp `1px` hairline borders, **zero `backdrop-filter: blur()`** and **zero decorative nebula gradients** (keeps Gaming PC GPU load near `0.0%`).
-- **References:** Elgato Stream Deck, Wave Link, DaVinci Resolve panels, Linear dark mode.
+- **Aesthetic:** Precision Broadcast Console — flat OLED Obsidian dark surfaces, crisp `1px` structural borders, **zero `backdrop-filter: blur()`** and **zero decorative nebula gradients** (keeps Gaming PC GPU load near `0.0%`).
+- **Color Balance (Strict 60:30:10):**
+  - **60% Base (Canvas & Recessed Wells):** Deep low-glare Obsidian `#090C12` + recessed input/meter background `#0C111A`.
+  - **30% Structural (Surfaces, Borders & Neutral Ink):** Elevated Slate `#131A26` (panels, rail, top/bottom bars), `#1B2434` (controls/keycaps), `#243044` (hover), `#2F3E56` (decorative hairline dividers), `#597193` (interactive borders — WCAG 1.4.11 `≥3.1:1`), neutral text `#F1F5F9` / `#A8B6CA` / `#94A3B8` (WCAG AA `≥4.66:1` even on tinted badges).
+  - **10% Accent + Semantic States ONLY:**
+    - Brand / Focus / Primary CTA: **Electric Sky** `#38BDF8` (`--accent`), `#041522` ink (`8.63:1`).
+    - Semantic Live / Connected / Active Scene: `#22C55E` (`--live`), `#86EFAC` text (`9.79:1`).
+    - Semantic Warning / Update / Standby: `#F59E0B` (`--warn`), `#FDE68A` text.
+    - Semantic Danger (REC / Mic Muted / Camera Privacy / Panic BRB / Quit): solid `#DC2626` with `#FFFFFF` (`4.83:1`), hover `#B91C1C`, dark-surface icon `#F87171` (`5.63–6.27:1`).
+- **Single Source of Truth:** Both Desktop Console (`index.html`) and Mobile Deck (`deck.html`) load `/glass.css` directly — zero forked `:root` tokens.
 
-## Three-Layer Tokens
-
-### Primitives
-- `--canvas: #090C12` (true low-glare OLED background)
-- `--surface: #10151E` (primary panel / sidebar / topbar)
-- `--surface-raised: #161D29` (interactive controls, inputs, keycaps)
-- `--surface-hover: #1E2736`
-- `--border: #222C3D` (`1px` structural hairline)
-- `--border-strong: #314057`
-- `--text: #F1F5F9` (contrast > 14:1 on `--surface`)
-- `--text-muted: #94A3B8` (contrast > 5.8:1 on `--surface`)
-- `--text-subtle: #64748B`
-- `--accent: #38BDF8` (primary actions, active nav, audio meters)
-- `--accent-ink: #041522`
-- `--live: #22C55E` (connected, streaming, active scene)
-- `--warn: #F59E0B` (warnings, update available)
-- `--danger: #EF4444` (Mute, REC, Stop, Panic BRB, Quit)
-
-### Typography
+## Typography
 - Primary UI: `"Sarabun", "Segoe UI", Tahoma, sans-serif` (bundled offline, zero CDN).
 - Numeric telemetry: `font-variant-numeric: tabular-nums` on every live value (`FPS`, `Mbps`, `dBFS`, `%`, `IP:Port`, `PIN`).
-- Type scale: Page title `22px/700`, Panel title `15px/600`, Body `14px/1.45`, Control label `13px/600`, Meta `12px/500`.
+- Minimum body/control font size: `12px` so Thai tone marks and diacritics remain legible on both desktop and mobile.
 
-### Spacing & Radii
+## Spacing & Radii
 - Base grid: `4px` (`8 / 12 / 16 / 20 / 24px`).
-- Panel radius: `12px`. Control/Input radius: `8px`. Keycap radius: `14px`. Status dot/pill: `999px`.
-- Elevation: strictly `1px solid var(--border)` (never stack heavy shadow + blur).
+- Panel radius: `12px`. Control/Input radius: `8px`. Keycap radius: `14px` (`--r-key`). Status pill: `999px`.
+- Elevation: strictly `1px solid var(--border)` / `var(--border-strong)` (never stack heavy shadow + blur).
 
 ## Architecture Rules
-1. **5-Step First-Run Wizard** (`setup_completed === false`): `1. OBS -> 2. Screen -> 3. Mic -> 4. Camera (optional) -> 5. Mobile Deck QR`. Skippable per step, persisted in `settings.json`, reopenable from Settings.
-2. **Desktop Studio Shell:** Left Rail Sidebar (`212px`, 5 views: Overview / Screen / Audio / Camera & Deck / Settings) + `48px` Top Telemetry Bar + `52px` Bottom Quick Bar (Mic Mute + isolated Panic BRB).
-3. **Mobile Deck (`deck.html`):** Elgato-grade `3x2` / `4x2` keycap grid + side-by-side **Vertical Tactile Faders** (`Game / Chat / Music / Mic`) + live OBS Scene selector + isolated right-hand `BRB` panic guard. Supports portrait & landscape.
-4. **Zero emoji in controls:** Crisp inline Lucide-style SVGs (`stroke-width: 1.75`, consistent box).
-5. **Accessibility:** Visible `2px solid var(--accent)` focus rings, `44px` min touch targets on mobile Deck, `prefers-reduced-motion` respected.
+1. **5-Step First-Run Wizard** (`setup_completed === false`): `1. OBS -> 2. Screen -> 3. Mic -> 4. Camera (optional) -> 5. Mobile Deck QR`. Interactive stepper, skippable per step, `#pin=` kept out of raw text display.
+2. **Desktop Studio Shell:** Left Rail Sidebar (`216px`, 5 views: Overview / Screen / Audio / Camera & Deck / Settings) + `48px` Top Telemetry Bar + `52px` Bottom Quick Bar (Mic Mute + isolated Panic BRB). Full responsive support for `1280×800`, `1180×720`, `1024×768`, narrow split (`781–840px`), portrait phone (`390×844`), and landscape phone (`844×390`).
+3. **Single OBS Host Control:** Primary Streaming PC IP lives once on Overview and syncs cleanly to Screen, Network, and OBS Bridge pairing.
+4. **Audio Desk Balance:** Clean 2-pane desktop layout (`Mixer + Mic` left, `Per-App Router` full-height right) — zero orphan 3rd panel.
+5. **Mobile Deck (`deck.html`):** Elgato-grade `3×2` / `4×2` keycap grid + Vertical Tactile Faders (`Game / Chat / Music / Mic`) + live OBS Scene selector + isolated right-hand `BRB` panic guard. Every interactive touch target `≥44px`, landscape media rules win over tablet width, semantic LED states (**Recording / Muted / Privacy = Red**, **Active Scene / Live = Green**).
+6. **Zero emoji in controls:** Crisp inline Lucide-style SVGs only (`stroke-width: 1.8`).
+7. **Accessibility:** Visible `2px solid var(--accent)` focus rings, explicit `aria-label` on icon-only and unlabeled controls, in-app `<dialog>` confirmations instead of native blocking `confirm()`, `prefers-reduced-motion` respected.

@@ -19,7 +19,8 @@
 | [2.1](2.1-zero-copy-h264-hevc.md) | Zero-Copy D3D11 + HW H.264/HEVC Encode/Decode + ตัวติดตั้งสองภาษาใหม่ | **`v2.0.0`** ผ่านครบ 0 warnings (QSV H.264 Annex-B `1.2 ms`) |
 | [2.2](2.2-stream-hub-autopilot-selfheal.md) | Stream Hub + Smart Stream Auto-Pilot + Dual-PC Sync & Network Self-Heal | **`v2.0.0`** real telemetry + Tools buttons ผ่านครบ |
 | [2.3](2.3-voicefx-privacy-replay.md) | Offloaded VoiceFX/Soundboard + Zero-Lag Privacy Shield + 9:16 Replay Clip Wall | **`v2.0.0`** 250ms cache + 9:16 ClipWall ผ่านครบ |
-| [3.2](3.2-full-audit-fixes-and-upgrades.md) | Full 6-Agent Audit Fixes + CPU/RAM/GPU Cuts + Security & Pro Upgrades | กำลังพัฒนา (`v3.2.0`) |
+| [3.2](3.2-full-audit-fixes-and-upgrades.md) | Full 6-Agent Audit Fixes + CPU/RAM/GPU Cuts + Security & Pro Upgrades | ผ่านครบ (`v3.2.0`) |
+| [3.3](3.3-ui-603010-audit-and-readme-seo.md) | 60:30:10 UI Redesign + 21 UI Audit Fixes + README/SEO/Assets | ผ่านครบ (`v3.2.1`) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

@@ -9,132 +9,126 @@
 <link rel="icon" type="image/png" href="/icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/fonts/sarabun.css">
+<link rel="stylesheet" href="/glass.css">
 <script src="/l10n.js"></script>
 <style>
-:root{
- color-scheme:dark;
- --canvas:#090c12;--surface:#10151e;--key:#151c28;--key-press:#1e293b;
- --border:#232e42;--border-hi:#34445f;
- --text:#f1f5f9;--muted:#a3b2c6;--subtle:#8594a8;
- --accent:#38bdf8;--accent-dim:rgba(56,189,248,.16);--accent-ink:#041522;
- --live:#22c55e;--live-dim:rgba(34,197,94,.16);
- --danger:#dc2626;--danger-dim:rgba(220,38,38,.2);
- --warn:#f59e0b;
- --font:"Sarabun","Segoe UI",Tahoma,sans-serif;
-}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;margin:0;overflow:hidden;background:var(--canvas);color:var(--text);font:14px/1.35 var(--font);user-select:none}
-button,input{font:inherit;color:inherit}
-button{border:none;background:transparent;cursor:pointer;touch-action:manipulation}
-button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-[hidden]{display:none!important}
-.icon{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* Deck-specific layout consuming shared 60:30:10 tokens from /glass.css (zero forked palette) */
+html,body{user-select:none;-webkit-tap-highlight-color:transparent;line-height:1.35}
+button{touch-action:manipulation}
+.icon{width:22px;height:22px;stroke-width:1.85}
 .icon-sm{width:16px;height:16px}
-.num{font-variant-numeric:tabular-nums}
 
-/* Deck Shell */
-.shell{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:46px auto minmax(0,1fr) 62px;height:100dvh;width:100%;max-width:100vw;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:var(--canvas)}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 10px;background:var(--surface);border-bottom:1px solid var(--border);min-width:0;overflow:hidden}
-.brand{display:flex;align-items:center;gap:7px;font-weight:700;font-size:14px;flex:none;white-space:nowrap}
-.brand img{width:22px;height:22px;border-radius:5px;flex:none}
-.status-row{display:flex;align-items:center;gap:5px;min-width:0;overflow-x:auto;scrollbar-width:none}
-.status-row::-webkit-scrollbar{display:none}
-.chip{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;border:1px solid var(--border);background:var(--key);font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
-.chip i{width:6px;height:6px;border-radius:50%;background:var(--subtle)}
-.chip.ok{color:#86efac;border-color:rgba(34,197,94,.4);background:var(--live-dim)}.chip.ok i{background:var(--live)}
-.chip.bad{color:#fecaca;border-color:rgba(239,68,68,.45);background:var(--danger-dim)}.chip.bad i{background:var(--danger)}
-.chip.on{color:var(--accent);border-color:rgba(56,189,248,.45);background:var(--accent-dim)}.chip.on i{background:var(--accent)}
+.shell{display:flex;flex-direction:column;height:100dvh;width:100%;max-width:100vw;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:var(--canvas)}
+.deck-top{flex:none;min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 10px;background:var(--surface);border-bottom:1px solid var(--border);min-width:0;overflow:hidden}
+.deck-brand{display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;flex:none;white-space:nowrap}
+.deck-brand img{width:22px;height:22px;border-radius:5px;flex:none}
+.deck-right{display:flex;align-items:center;gap:5px;min-width:0;flex:1;justify-content:flex-end}
+.live-pins{display:flex;align-items:center;gap:4px;flex:none}
+.chip{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;padding:4px 8px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface-raised);font-size:12px;font-weight:600;color:var(--text-muted);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+.chip-btn{min-width:44px;min-height:44px;padding:0 9px}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--text-subtle);flex:none}
+.chip.ok{color:var(--live-text);border-color:var(--live-border);background:var(--live-dim)}.chip.ok i{background:var(--live)}
+.chip.bad{color:var(--danger-text);border-color:var(--danger-border);background:var(--danger-dim)}.chip.bad i{background:var(--danger-icon)}
+.chip.on{color:var(--accent);border-color:var(--accent-border);background:var(--accent-dim)}.chip.on i{background:var(--accent)}
 
 /* Health strip */
-.health{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 12px;background:#0c1018;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--muted);overflow-x:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.health{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 12px;background:var(--recessed);border-bottom:1px solid var(--border);font-size:12px;color:var(--text-muted);overflow-x:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .health b{color:var(--text);font-weight:600}
 
 /* Main workspace */
-.workspace{display:flex;min-width:0;min-height:0;width:100%;overflow:hidden;padding:10px}
+.workspace{flex:1;display:flex;min-width:0;min-height:0;width:100%;overflow:hidden;padding:10px}
 
 /* Pairing Screen */
 .pair-card{width:100%;max-width:360px;margin:auto;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:16px;display:flex;flex-direction:column;gap:12px;text-align:center}
 .pair-card img{width:44px;height:44px;margin:0 auto;border-radius:10px}
 .pair-card h1{margin:0;font-size:19px;font-weight:700}
-.pair-card p{margin:0;font-size:13px;color:var(--muted)}
-.pair-input{width:100%;min-height:46px;padding:10px 14px;border-radius:10px;border:1px solid var(--border-hi);background:#0c111a;color:var(--text);text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
+.pair-card p{margin:0;font-size:13px;color:var(--text-muted)}
+.pair-input{width:100%;min-height:48px;padding:10px 14px;border-radius:10px;border:1px solid var(--border-strong);background:var(--recessed);color:var(--text);text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
+.pair-input::placeholder{color:var(--text-subtle);opacity:1}
 #pinInput{font-size:24px;letter-spacing:.28em;font-weight:700}
 .primary-btn{min-height:48px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:15px}
 .primary-btn:active{transform:scale(.98)}
-#pairMsg{min-height:18px;font-size:12.5px;color:#fca5a5}
+#pairMsg{min-height:18px;font-size:12.5px;color:var(--danger-text)}
 
-/* Hardware Keycap Grid (Elgato Stream Deck inspired) */
+/* Hardware Keycap Grid */
 .keys-wrap{display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;height:100%;overflow:hidden}
 .page-pills{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:none;padding:1px}
 .page-pills::-webkit-scrollbar{display:none}
-.page-pill{padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:11.5px;font-weight:600;white-space:nowrap;flex:none}
+.page-pill{min-height:44px;min-width:56px;padding:6px 14px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface);color:var(--text-muted);font-size:12.5px;font-weight:600;white-space:nowrap;flex:none}
 .page-pill.on{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
 .keys-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;min-width:0;flex:1;min-height:0;align-content:start;overflow-y:auto;padding:2px}
-.keycap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:94px;padding:10px 6px;border-radius:14px;border:1.5px solid var(--border-hi);background:linear-gradient(180deg,#1a2232,#121824);color:var(--text);font-weight:600;font-size:12px;line-height:1.25;text-align:center;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.07);transition:transform .08s,border-color .12s,background .12s}
-.keycap:active{transform:scale(.95);background:var(--key-press)}
-.keycap .key-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:rgba(255,255,255,.06);color:var(--kcol,var(--accent))}
-.keycap .key-led{width:18px;height:3px;border-radius:999px;background:var(--kcol,var(--border-hi));opacity:.55}
-.keycap.is-active{border-color:var(--live);background:linear-gradient(180deg,#11291b,#0d1e14)}
-.keycap.is-active .key-ico{background:var(--live-dim);color:var(--live)}
+.keycap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:94px;padding:10px 6px;border-radius:var(--r-key);border:1.5px solid var(--border-strong);background:linear-gradient(180deg,var(--surface-hover),var(--surface));color:var(--text);font-weight:600;font-size:12.5px;line-height:1.25;text-align:center;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:transform .08s,border-color .12s,background .12s}
+.keycap:active{transform:scale(.95);background:var(--surface-raised)}
+.keycap .key-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--recessed);color:var(--kcol,var(--accent))}
+.keycap .key-led{width:20px;height:3px;border-radius:999px;background:var(--kcol,var(--border-strong));opacity:.65}
+/* Semantic LED states: Live/Active Scene = Green, Recording/Muted/Privacy = Red */
+.keycap.is-active{border-color:var(--live);background:linear-gradient(180deg,var(--live-card-a),var(--live-card-b))}
+.keycap.is-active .key-ico{background:var(--live-dim);color:var(--live-text)}
 .keycap.is-active .key-led{background:var(--live);opacity:1}
-.keycap.is-danger{border-color:rgba(239,68,68,.55);background:linear-gradient(180deg,#2a1418,#1c0e11)}
-.keycap.is-danger .key-ico{background:var(--danger-dim);color:var(--danger)}
-.keycap.is-danger .key-led{background:var(--danger);opacity:.9}
+.keycap.is-danger{border-color:var(--danger-border);background:linear-gradient(180deg,var(--danger-card-a),var(--danger-card-b))}
+.keycap.is-danger .key-ico{background:var(--danger-dim);color:var(--danger-icon)}
+.keycap.is-danger .key-led{background:var(--danger-icon);opacity:.9}
+.keycap.is-active-danger{border-color:var(--danger-icon);background:linear-gradient(180deg,var(--danger),var(--danger-hover));color:#fff}
+.keycap.is-active-danger .key-ico{background:rgba(255,255,255,.16);color:#fff}
+.keycap.is-active-danger .key-led{background:#fff;opacity:1}
 
 /* Vertical Tactile Console Mixer */
 .mixer-rack{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%;min-width:0;height:100%;min-height:0}
-.strip{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:7px;padding:10px 5px;min-width:0;border-radius:12px;border:1px solid var(--border);background:var(--surface);align-items:center;justify-items:center;min-height:0;overflow:hidden}
-.strip-title{font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.strip{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:7px;padding:10px 5px;min-width:0;border-radius:var(--r-panel);border:1px solid var(--border);background:var(--surface);align-items:center;justify-items:center;min-height:0;overflow:hidden}
+.strip-title{font-size:12.5px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:4px;white-space:nowrap}
 .strip-val{font-size:12.5px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
-.fader-well{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:100%;min-height:120px;padding:6px 0}
-.v-meter{width:7px;height:100%;border-radius:999px;background:#080b11;border:1px solid var(--border);display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;flex:none}
-.v-meter>i{display:block;width:100%;height:0%;background:linear-gradient(0deg,var(--live),var(--accent) 76%,var(--danger));transition:height .07s linear}
-.v-range-wrap{position:relative;height:100%;width:32px;display:flex;align-items:center;justify-content:center;flex:none}
-.v-range{-webkit-appearance:none;appearance:none;width:180px;height:32px;transform:rotate(-90deg);background:transparent;cursor:pointer;margin:0;flex:none}
-.v-range::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:#080b11;border:1px solid var(--border-hi)}
-.v-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:28px;height:20px;margin-top:-8px;border-radius:6px;background:linear-gradient(180deg,#e2e8f0,#94a3b8);border:1px solid #0f172a}
-.v-range::-moz-range-track{height:6px;border-radius:999px;background:#080b11;border:1px solid var(--border-hi)}
-.v-range::-moz-range-thumb{width:28px;height:20px;border-radius:6px;background:#cbd5e1;border:1px solid #0f172a}
-.mute-key{width:100%;min-height:42px;padding:0 3px;border-radius:10px;border:1.5px solid var(--border-hi);background:var(--key);color:var(--muted);font-size:11.5px;font-weight:700;white-space:nowrap}
-.mute-key.is-muted{background:var(--danger);border-color:#fca5a5;color:#fff}
+.fader-well{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:100%;min-height:110px;padding:6px 0}
+.v-meter{width:7px;height:100%;border-radius:999px;background:var(--recessed);border:1px solid var(--border);display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;flex:none}
+.v-meter>i{display:block;width:100%;height:0%;background:linear-gradient(0deg,var(--live),var(--accent) 76%,var(--danger-icon));transition:height .07s linear}
+.v-range-wrap{position:relative;height:100%;width:44px;display:flex;align-items:center;justify-content:center;flex:none}
+.v-range{-webkit-appearance:none;appearance:none;width:180px;height:44px;transform:rotate(-90deg);background:transparent;cursor:pointer;margin:0;flex:none}
+.v-range::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:var(--recessed);border:1px solid var(--border-strong)}
+.v-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:30px;height:24px;margin-top:-10px;border-radius:6px;background:var(--text);border:1px solid var(--canvas)}
+.v-range::-moz-range-track{height:6px;border-radius:999px;background:var(--recessed);border:1px solid var(--border-strong)}
+.v-range::-moz-range-thumb{width:30px;height:24px;border-radius:6px;background:var(--text);border:1px solid var(--canvas)}
+.mute-key{width:100%;min-height:44px;padding:0 4px;border-radius:10px;border:1.5px solid var(--border-strong);background:var(--surface-raised);color:var(--text-muted);font-size:12px;font-weight:700;white-space:nowrap}
+.mute-key.is-muted{background:var(--danger);border-color:var(--danger-border);color:#fff}
 
 /* OBS Scenes View */
 .scenes-wrap{display:flex;flex-direction:column;gap:10px;width:100%;overflow-y:auto}
 .scene-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
-.scene-btn{min-height:64px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--border-hi);background:var(--key);color:var(--text);font-weight:600;font-size:13.5px;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;overflow-wrap:anywhere;word-break:break-word}
-.scene-btn.current{border-color:var(--live);background:var(--live-dim);color:#bbf7d0}
+.scene-btn{min-height:64px;padding:10px 12px;border-radius:var(--r-panel);border:1.5px solid var(--border-strong);background:var(--surface-raised);color:var(--text);font-weight:600;font-size:13.5px;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;overflow-wrap:anywhere;word-break:break-word}
+.scene-btn.current{border-color:var(--live);background:var(--live-dim);color:var(--live-text)}
 .obs-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:4px}
 
 /* Bottom Navigation + Isolated Panic BRB */
-.bottombar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;background:var(--surface);border-top:1px solid var(--border);min-width:0;width:100%}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;height:100%;min-width:0}
-.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;color:var(--muted);font-size:11px;font-weight:600;min-height:44px;min-width:0;white-space:nowrap}
+.bottombar{flex:none;min-height:60px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;background:var(--surface);border-top:1px solid var(--border);min-width:0;width:100%}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;min-width:0}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;color:var(--text-muted);font-size:12px;font-weight:600;min-height:46px;min-width:0;white-space:nowrap}
 .tab[aria-pressed="true"]{background:var(--accent-dim);color:var(--accent)}
-.brb-btn{min-width:68px;min-height:46px;padding:0 12px;border-radius:12px;background:var(--danger);color:#fff;font-weight:700;font-size:13px;border:1.5px solid rgba(255,255,255,.22);flex:none}
+.brb-btn{min-width:68px;min-height:46px;padding:0 14px;border-radius:var(--r-panel);background:var(--danger);color:#fff;font-weight:700;font-size:13px;border:1.5px solid var(--danger-border);flex:none}
 .brb-btn:active{transform:scale(.95)}
-.toast-line{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:#1a2333;border:1px solid var(--border-hi);font-size:12px;color:var(--text);z-index:20;max-width:90vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast-line{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);padding:7px 14px;border-radius:var(--r-pill);background:var(--surface-raised);border:1px solid var(--border-strong);font-size:12.5px;color:var(--text);z-index:20;max-width:90vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-@media(max-width:480px){
- .brand span{display:none}
- .chip{padding:2px 6px;font-size:10.5px}
- .health{gap:8px;font-size:10.5px;padding:4px 10px}
-}
-@media(orientation:landscape) and (max-height:520px){
- .shell{grid-template-rows:40px auto minmax(0,1fr) 52px}
- .workspace{padding:8px 10px}
- .keys-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
- .keys-grid.fit-6{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));align-content:stretch;height:100%;overflow:hidden}
- .keys-grid.fit-6 .keycap{min-height:0;padding:6px 8px;gap:4px;font-size:12px}
- .keys-grid.fit-6 .key-ico{width:28px;height:28px}
- .keys-grid.fit-6 .key-ico .icon{width:18px;height:18px}
- .keycap{min-height:92px;padding:8px}
- .fader-well{min-height:88px}
- .v-range{width:110px}
-}
+/* Tablet breakpoint placed BEFORE landscape phone so 844x390 ALWAYS uses compact landscape rules */
 @media(min-width:768px){
  .keys-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
  .keycap{min-height:112px;font-size:14px}
  .v-range{width:240px}
+}
+@media(max-width:480px){
+ .deck-brand span{display:none}
+ .chip{font-size:11.5px;padding:3px 7px;min-height:32px}
+ .chip-btn{min-width:44px;min-height:44px;padding:0 6px}
+ .health{gap:8px;font-size:11.5px;padding:4px 10px}
+}
+@media(orientation:landscape) and (max-height:520px){
+ .deck-top{min-height:44px;padding:0 10px}
+ .bottombar{min-height:56px;padding:5px 8px}
+ .workspace{padding:6px 10px}
+ .keys-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+ .keys-grid.fit-6{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));align-content:stretch;height:100%;overflow:hidden}
+ .keys-grid.fit-6 .keycap{min-height:0;padding:6px 8px;gap:4px;font-size:12.5px}
+ .keys-grid.fit-6 .key-ico{width:28px;height:28px}
+ .keys-grid.fit-6 .key-ico .icon{width:18px;height:18px}
+ .keycap{min-height:70px;padding:6px;font-size:12px}
+ .fader-well{min-height:72px}
+ .v-range{width:96px}
 }
 </style>
 </head>
@@ -149,34 +143,37 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></symbol>
  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/></symbol>
+ <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6L3.2 9.4l6.1-.9z"/></symbol>
  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></symbol>
  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/></symbol>
 </svg>
 <div class="shell">
- <header class="topbar">
-  <div class="brand"><img src="/icon.png" alt=""><span>PulseLune Deck</span></div>
-  <div class="status-row">
-   <button id="langBtn" class="chip" title="สลับภาษา TH/EN" data-no-i18n>TH</button>
-   <button id="wakeBtn" class="chip" title="กันจอมือถือดับ"><svg class="icon icon-sm"><use href="#i-sun"/></svg><span id="wakeTxt">จอ</span></button>
-   <span id="senderBadge" class="chip"><i></i>Sender</span>
-   <span id="obsBadge" class="chip"><i></i>OBS</span>
-   <span id="recBadge" class="chip bad" hidden><i></i>REC</span>
-   <span id="liveBadge" class="chip ok" hidden><i></i>LIVE</span>
+ <header class="deck-top">
+  <div class="deck-brand"><img src="/icon.png" alt=""><span>PulseLune Deck</span></div>
+  <div class="live-pins">
+   <span id="recBadge" class="chip bad" hidden><i></i><span id="recBadgeTxt">REC</span></span>
+   <span id="liveBadge" class="chip ok" hidden><i></i><span id="liveBadgeTxt">LIVE</span></span>
+  </div>
+  <div class="deck-right">
+   <span id="senderBadge" class="chip"><i></i><span>Sender</span></span>
+   <span id="obsBadge" class="chip"><i></i><span>OBS</span></span>
+   <button id="wakeBtn" class="chip chip-btn" title="กันจอมือถือดับ" aria-label="กันจอมือถือดับ"><svg class="icon icon-sm"><use href="#i-sun"/></svg><span id="wakeTxt">จอ</span></button>
+   <button id="langBtn" class="chip chip-btn" title="สลับภาษา TH/EN" aria-label="สลับภาษา TH/EN"><span id="langTxt" data-no-i18n>TH</span></button>
   </div>
  </header>
  <div id="healthBar" class="health" hidden>
-  <span>Codec <b id="hbCodec">—</b></span>
-  <span>FPS <b id="hbFps">—</b></span>
-  <span>Rate <b id="hbRate">—</b></span>
-  <span>Mic <b id="hbMic">—</b></span>
-  <span>Shield <b id="hbShield">0</b></span>
+  <span><span id="hlCodec">Codec</span> <b id="hbCodec" data-no-i18n>—</b></span>
+  <span>FPS <b id="hbFps" data-no-i18n>—</b></span>
+  <span><span id="hlRate">Rate</span> <b id="hbRate" data-no-i18n>—</b></span>
+  <span><span id="hlMic">Mic</span> <b id="hbMic">—</b></span>
+  <span><span id="hlShield">Shield</span> <b id="hbShield" data-no-i18n>0</b></span>
  </div>
  <main class="workspace">
   <section id="pairView" class="pair-card" hidden>
    <img src="/icon.png" alt="">
    <h1>จับคู่อุปกรณ์</h1>
    <p>สแกน QR จาก PulseLune Studio บนคอม หรือกรอกรหัส PIN 6 หลัก</p>
-   <input id="pinInput" class="pair-input" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="PIN 6 หลัก" data-no-i18n>
+   <input id="pinInput" class="pair-input" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="PIN 6 หลัก">
    <input id="devName" class="pair-input" maxlength="48" placeholder="ชื่ออุปกรณ์ เช่น มือถือข้างคีย์บอร์ด" aria-label="ชื่ออุปกรณ์">
    <button id="pairBtn" class="primary-btn">เชื่อมต่อ Deck</button>
    <div id="pairMsg" role="status"></div>
@@ -189,8 +186,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <section id="scenesView" class="scenes-wrap" hidden>
    <div id="sceneGrid" class="scene-grid"></div>
    <div class="obs-actions">
-    <button id="replayBtn" class="keycap" style="min-height:70px"><span class="key-ico" style="--kcol:#38bdf8"><svg class="icon"><use href="#i-replay"/></svg></span><span>บันทึก Replay</span></button>
-    <button id="recToggleBtn" class="keycap" style="min-height:70px"><span class="key-ico" style="--kcol:#ef4444"><svg class="icon"><use href="#i-rec"/></svg></span><span id="recToggleTxt">เริ่มอัดคลิป</span></button>
+    <button id="replayBtn" class="keycap" style="min-height:70px"><span class="key-ico" style="--kcol:var(--live)"><svg class="icon"><use href="#i-replay"/></svg></span><span>บันทึก Replay</span></button>
+    <button id="recToggleBtn" class="keycap is-danger" style="min-height:70px"><span class="key-ico" style="--kcol:var(--danger-icon)"><svg class="icon"><use href="#i-rec"/></svg></span><span id="recToggleTxt">เริ่มอัดคลิป</span></button>
    </div>
   </section>
  </main>
@@ -203,18 +200,50 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <button id="panicBtn" class="brb-btn">BRB</button>
  </footer>
 </div>
+<dialog id="deckConfirm"><h2 id="deckConfirmTitle">ยืนยัน</h2><p class="hint" id="deckConfirmMsg" style="margin:10px 0 14px"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="deckConfirmCancel">ยกเลิก</button><button class="btn danger-solid" id="deckConfirmOk">ยืนยัน</button></div></dialog>
 <div id="toast" class="toast-line" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
 const dt=m=>window.PulseLocale?PulseLocale.text(m):m;
-let token=localStorage.getItem("pl_deck_token")||"",lang=localStorage.getItem("pl_deck_lang")||((navigator.language||"").startsWith("en")?"en":"th"),layout=null,obsBridge=null,lastState=null,activeTab="keys",selectedPage="all",reqSeq=1,wakeLock=null,draggingBus=null,pollTimer=null,toastTimer=null;
+let token=localStorage.getItem("pl_deck_token")||"",lang=localStorage.getItem("pl_deck_lang")||((navigator.language||"").startsWith("en")?"en":"th"),layout=null,obsBridge=null,lastState=null,activeTab="keys",selectedPage="all",reqSeq=1,wakeLock=null,draggingBus=null,pollTimer=null,toastTimer=null,syncing=false;
+let lastSenderSig="",lastObsSig="";
+
+function askDeckConfirm(msg){
+ return new Promise(resolve=>{
+  const dlg=$("deckConfirm");
+  $("deckConfirmMsg").textContent=dt(msg);
+  const done=v=>{dlg.close();$("deckConfirmOk").onclick=null;$("deckConfirmCancel").onclick=null;dlg.oncancel=null;resolve(v)};
+  $("deckConfirmOk").onclick=()=>done(true);
+  $("deckConfirmCancel").onclick=()=>done(false);
+  dlg.oncancel=e=>{e.preventDefault();done(false)};
+  dlg.showModal();
+ });
+}
+function setChip(el,cls,label,sigRef){
+ const sig=cls+"|"+label;
+ if(sigRef==="sender"){if(sig===lastSenderSig)return;lastSenderSig=sig}
+ if(sigRef==="obs"){if(sig===lastObsSig)return;lastObsSig=sig}
+ el.className="chip "+cls;
+ el.querySelector("span").textContent=label;
+}
+function applyHealthLabels(){
+ const isTh=lang!=="en";
+ $("hlCodec").textContent=isTh?"โคเดก":"Codec";
+ $("hlRate").textContent=isTh?"อัตรา":"Rate";
+ $("hlMic").textContent=isTh?"ไมค์":"Mic";
+ $("hlShield").textContent=isTh?"เกราะ":"Shield";
+ $("recBadgeTxt").textContent=isTh?"อัดอยู่":"REC";
+ $("liveBadgeTxt").textContent=isTh?"ไลฟ์":"LIVE";
+}
 function applyDeckLang(next){
  lang=next==="en"?"en":"th";
  localStorage.setItem("pl_deck_lang",lang);
- $("langBtn").textContent=lang==="en"?"EN":"TH";
+ $("langTxt").textContent=lang==="en"?"EN":"TH";
  if(window.PulseLocale)PulseLocale.set(lang);
- lastKeysSig="";lastScenesSig="";
+ applyHealthLabels();
+ lastKeysSig="";lastScenesSig="";lastSenderSig="";lastObsSig="";
  if(token&&activeTab==="keys")renderKeys();
+ if(token&&activeTab==="mixer")updateMixer(lastState);
  if(token&&activeTab==="scenes")renderScenes();
 }
 $("langBtn").onclick=()=>{buzz();applyDeckLang(lang==="en"?"th":"en")};
@@ -222,20 +251,26 @@ const hashPin=new URLSearchParams((location.hash||"").replace(/^#/,"")).get("pin
 const queryPin=new URLSearchParams(location.search).get("pin");
 const urlPin=hashPin||queryPin;
 if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){
- $("pinInput").value=urlPin;$("pairMsg").style.color="#86efac";$("pairMsg").textContent=dt("สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย");
+ $("pinInput").value=urlPin;$("pairMsg").style.color="var(--live-text)";$("pairMsg").textContent=dt("สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย");
  try{history.replaceState(null,"",location.pathname)}catch(_){}
 }
 function buzz(){try{navigator.vibrate?.(16)}catch(_){}}
 function notify(msg){const el=$("toast");el.textContent=dt(msg);el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2200)}
 function headers(){return {"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})}}
 function reqId(){return Date.now()+"-"+(reqSeq++)+"-"+Math.random().toString(16).slice(2,8)}
-async function call(path,body){
- const r=await fetch(path,{method:body?"POST":"GET",headers:headers(),...(body?{body:JSON.stringify(body)}:{})});
- const d=await r.json().catch(()=>({ok:false,error:"HTTP "+r.status}));
- if(!r.ok||d.ok===false)throw Error(d.error||"Failed");
- return d;
+async function call(path,body,timeoutMs=3000){
+ const ac=typeof AbortController!=="undefined"?new AbortController():null;
+ const timer=ac?setTimeout(()=>ac.abort(),timeoutMs):null;
+ try{
+  const r=await fetch(path,{method:body?"POST":"GET",headers:headers(),...(ac?{signal:ac.signal}:{}),...(body?{body:JSON.stringify(body)}:{})});
+  const d=await r.json().catch(()=>({ok:false,error:"HTTP "+r.status}));
+  if(!r.ok||d.ok===false)throw Error(d.error||"Failed");
+  return d;
+ }finally{if(timer)clearTimeout(timer)}
 }
 function iconFor(action,icon){
+ if(icon==="star")return "star";
+ if(icon==="shield"||icon==="shield-alert")return "shield";
  const a=(action||"").toLowerCase();
  if(a.includes("mic")&&a.includes("mute"))return "mic-off";
  if(a.includes("mic"))return "mic";
@@ -243,7 +278,6 @@ function iconFor(action,icon){
  if(a.includes("replay"))return "replay";
  if(a.includes("record"))return "rec";
  if(a.includes("scene")||a.includes("brb"))return "layers";
- if(icon==="shield"||icon==="shield-alert")return "shield";
  return "bolt";
 }
 async function toggleWake(){
@@ -261,7 +295,7 @@ $("wakeBtn").onclick=toggleWake;
 async function sendCmd(action,confirmed=false,label=""){
  buzz();
  try{
-  const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action,confirmed});
+  const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action,confirmed},5000);
   notify((label?label+" · ":"")+(res.sender.ok&&res.obs.ok?dt("เรียบร้อย"):res.sender.ok?res.obs.detail:res.sender.detail));
   setTimeout(sync,120);
  }catch(e){notify(e.message)}
@@ -292,14 +326,21 @@ function renderKeys(){
  if(!buttons.length){
   buttons.push(
    {label_th:"ปิด/เปิดไมค์",label_en:"Toggle Mic",action:"toggle_mic_mute",color:"#38bdf8"},
-   {label_th:"ปิด/เปิดกล้อง",label_en:"Toggle Cam",action:"toggle_cam_privacy",color:"#a855f7"},
+   {label_th:"ปิด/เปิดกล้อง",label_en:"Toggle Cam",action:"toggle_cam_privacy",color:"#38bdf8"},
    {label_th:"บันทึก Replay",label_en:"Save Replay",action:"obs_replay_save",color:"#22c55e"},
-   {label_th:"เริ่มอัดคลิป",label_en:"Start Rec",action:"obs_record_start",color:"#dc2626"},
+   {label_th:"เริ่มอัดคลิป",label_en:"Start Rec",action:"obs_record_start",color:"#ef4444"},
    {label_th:"ฉาก PulseLune BRB",label_en:"BRB Scene",action:"obs_scene:PulseLune BRB",color:"#f59e0b"},
    {label_th:"ปิดเสียงเกม",label_en:"Mute Game",action:"set_bus_muted:game:true",color:"#38bdf8"}
   );
  }
- const sig=JSON.stringify([lang,selectedPage,buttons,!!lastState?.mixer?.mic?.muted,!!lastState?.config?.camera?.privacy_muted,!!obsBridge?.status?.recording,obsBridge?.status?.current_scene||""]);
+ const mixerMuted={
+  game:!!lastState?.mixer?.game?.muted,
+  chat:!!lastState?.mixer?.chat?.muted,
+  music:!!lastState?.mixer?.music?.muted,
+  mic:!!lastState?.mixer?.mic?.muted
+ };
+ const camPriv=!!lastState?.camera?.privacy_muted;
+ const sig=JSON.stringify([lang,selectedPage,buttons,mixerMuted,camPriv,!!obsBridge?.status?.recording,obsBridge?.status?.current_scene||""]);
  if(sig===lastKeysSig)return;
  lastKeysSig=sig;
  g.replaceChildren();
@@ -307,19 +348,28 @@ function renderKeys(){
   const el=document.createElement("button");
   const isDanger=/panic|stop|record/i.test(b.action);
   el.className="keycap"+(isDanger?" is-danger":"");
-  const col=/^#[0-9a-f]{6}$/i.test(b.color)?b.color:"#38bdf8";
+  const rawCol=(b.color||"").toLowerCase();
+  const paletteMap={"#a855f7":"#38bdf8","#8b5cf6":"#f59e0b","#ef4444":"#f87171","#dc2626":"#f87171","#f97316":"#f59e0b","#64748b":"#94a3b8"};
+  const col=paletteMap[rawCol]||(/^#[0-9a-f]{6}$/.test(rawCol)?rawCol:"#38bdf8");
   el.style.setProperty("--kcol",col);
   if(lastState){
-   if((b.action==="toggle_mic_mute"||b.action==="set_mic_muted:true")&&lastState.mixer?.mic?.muted)el.classList.add("is-active");
-   if(b.action==="obs_record_start"&&obsBridge?.status?.recording)el.classList.add("is-active");
-   if(b.action==="obs_scene:"+obsBridge?.status?.current_scene)el.classList.add("is-active");
+   const a=b.action||"";
+   if((a==="toggle_mic_mute"||a==="set_mic_muted:true")&&mixerMuted.mic)el.classList.add("is-active-danger");
+   else if(a==="set_mic_muted:false"&&!mixerMuted.mic)el.classList.add("is-active");
+   else if(a==="toggle_cam_privacy"&&camPriv)el.classList.add("is-active-danger");
+   else if(a==="obs_record_start"&&obsBridge?.status?.recording)el.classList.add("is-active-danger");
+   else if(a==="obs_scene:"+obsBridge?.status?.current_scene)el.classList.add("is-active");
+   else{
+    const m=a.match(/^set_bus_muted:(game|chat|music|mic):(true|false)$/);
+    if(m&&mixerMuted[m[1]]===(m[2]==="true"))el.classList.add(m[2]==="true"?"is-active-danger":"is-active");
+   }
   }
   const lbl=lang==="en"?(b.label_en||b.label_th||b.action):(b.label_th||b.label_en||b.action);
-  el.innerHTML=`<span class="key-ico"><svg class="icon"><use href="#i-${iconFor(b.action,b.icon)}"/></svg></span><span></span><span class="key-led"></span>`;
+  el.innerHTML=`<span class="key-ico"><svg class="icon"><use href="#i-${iconFor(b.action,b.icon)}"/></svg></span><span data-no-i18n></span><span class="key-led"></span>`;
   el.querySelector("span:nth-child(2)").textContent=lbl;
-  el.onclick=()=>{
+  el.onclick=async()=>{
    const act=b.action;
-   if(b.confirm_required&&!confirm(dt("ยืนยัน")+": "+lbl+"?"))return;
+   if(b.confirm_required&&!(await askDeckConfirm(dt("ยืนยัน")+": "+lbl+"?")))return;
    sendCmd(act,!!b.confirm_required,lbl);
   };
   g.append(el);
@@ -334,12 +384,11 @@ function sizeVerticalFaders(){
  });
 }
 const faderRo=typeof ResizeObserver!=="undefined"?new ResizeObserver(sizeVerticalFaders):null;
-window.addEventListener("resize",sizeVerticalFaders);
 function ensureMixerDom(){
  const rack=$("mixerView");if(rack.dataset.ready==="1")return;rack.dataset.ready="1";
  for(const [k,label] of BUSES){
   const s=document.createElement("div");s.className="strip";s.dataset.bus=k;
-  s.innerHTML=`<div class="strip-title">${label}</div><div class="strip-val num">100%</div><div class="fader-well"><div class="v-meter"><i class="m-fill"></i></div><div class="v-range-wrap"><input class="v-range" type="range" min="0" max="200" step="1" aria-label="ระดับเสียง ${label}"></div></div><button class="mute-key">เปิด</button>`;
+  s.innerHTML=`<div class="strip-title">${label}</div><div class="strip-val num" data-no-i18n>100%</div><div class="fader-well"><div class="v-meter"><i class="m-fill"></i></div><div class="v-range-wrap"><input class="v-range" type="range" min="0" max="200" step="1" aria-label="ระดับเสียง ${label}"></div></div><button class="mute-key">เปิดอยู่</button>`;
   const r=s.querySelector("input[type=range]"),val=s.querySelector(".strip-val"),m=s.querySelector(".mute-key");
   const endDrag=()=>{draggingBus=null};
   r.onpointerdown=()=>{draggingBus=k};
@@ -359,7 +408,7 @@ function updateMixer(s){
   const st=$("mixerView").querySelector(`[data-bus="${k}"]`);if(!st||!s.mixer[k])continue;
   const m=s.mixer[k],r=st.querySelector("input"),val=st.querySelector(".strip-val"),btn=st.querySelector(".mute-key"),fill=st.querySelector(".m-fill");
   if(draggingBus!==k){r.value=Math.round(m.volume_pct);val.textContent=Math.round(m.volume_pct)+"%"}
-  btn.textContent=dt(m.muted?"ปิดเสียง":"เปิด");btn.classList.toggle("is-muted",!!m.muted);
+  btn.textContent=dt(m.muted?"ปิดเสียงแล้ว":"เปิดอยู่");btn.classList.toggle("is-muted",!!m.muted);
   fill.style.height=Math.min(100,Math.max(0,(m.peak||0)*100))+"%";
  }
 }
@@ -367,47 +416,51 @@ function renderScenes(){
  const g=$("sceneGrid");
  const st=obsBridge?.status;
  const scenes=Array.isArray(st?.scenes)?st.scenes:[];
- const sig=JSON.stringify([lang,scenes,st?.current_scene||"",!!st?.recording]);
+ const paired=!!lastState?.permissions?.scene||!!obsBridge?.reachable||Array.isArray(st?.scenes);
+ const emptyKey=obsBridge?.reachable?"ไม่พบฉากใน OBS":paired?"ติดต่อ OBS ไม่ได้ — เปิด OBS Studio บนเครื่องสตรีม":"ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้าแรกบนคอมก่อน";
+ const sig=JSON.stringify([lang,scenes,st?.current_scene||"",!!st?.recording,emptyKey]);
  if(sig===lastScenesSig)return;
  lastScenesSig=sig;
  g.replaceChildren();
  if(!scenes.length){
-  const p=document.createElement("p");p.style.cssText="color:#a3b2c6;font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";
-  p.textContent=dt("ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้าแรกบนคอมก่อน");
+  const p=document.createElement("p");
+  p.style.cssText="color:var(--text-muted);font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";
+  p.textContent=dt(emptyKey);
   g.append(p);
  }else{
   for(const name of scenes){
    const b=document.createElement("button");
    b.className="scene-btn"+(st.current_scene===name?" current":"");
+   b.setAttribute("data-no-i18n","");
    b.textContent=name;
    b.onclick=()=>sendCmd("obs_scene:"+name,false,name);
    g.append(b);
   }
  }
  $("recToggleTxt").textContent=dt(st?.recording?"หยุดอัดคลิป":"เริ่มอัดคลิป");
- $("recToggleBtn").classList.toggle("is-active",!!st?.recording);
+ $("recToggleBtn").classList.toggle("is-active-danger",!!st?.recording);
 }
 $("replayBtn").onclick=()=>sendCmd("obs_replay_save",false,"Replay");
-$("recToggleBtn").onclick=()=>{
- if(obsBridge?.status?.recording){if(confirm(dt("ยืนยันหยุดบันทึกวิดีโอใน OBS?")))sendCmd("obs_record_stop",true,"Stop REC")}
+$("recToggleBtn").onclick=async()=>{
+ if(obsBridge?.status?.recording){if(await askDeckConfirm("ยืนยันหยุดบันทึกวิดีโอใน OBS?"))sendCmd("obs_record_stop",true,"Stop REC")}
  else sendCmd("obs_record_start",false,"Start REC");
 };
-$("panicBtn").onclick=()=>{if(confirm(dt("เปิดโหมดฉุกเฉิน BRB ทันที?")))sendCmd("panic_on",true,"BRB")};
+$("panicBtn").onclick=async()=>{if(await askDeckConfirm("เปิดโหมดฉุกเฉิน BRB ทันที?"))sendCmd("panic_on",true,"BRB")};
 async function sync(){
- if(!token||document.hidden)return;
+ if(!token||document.hidden||syncing)return;
+ syncing=true;
  try{
-  const s=await call("/api/deck/state");lastState=s;obsBridge=s.obs_bridge||null;
+  const s=await call("/api/deck/state",undefined,3000);lastState=s;obsBridge=s.obs_bridge||null;
   if(s.layout){
    const lj=JSON.stringify(s.layout);
    if(lj!==lastLayoutJson){lastLayoutJson=lj;layout=s.layout;lastKeysSig=""}
   }
   $("pairView").hidden=true;$("healthBar").hidden=false;$("deckTabs").hidden=false;$("bottomBar").hidden=false;
   if($("keysWrap").hidden&&$("mixerView").hidden&&$("scenesView").hidden)setTab(activeTab);
-  $("senderBadge").className="chip ok";$("senderBadge").innerHTML="<i></i>Sender";
+  setChip($("senderBadge"),"ok",lang==="en"?"Sender":"ส่งสัญญาณ","sender");
   const okObs=!!obsBridge?.reachable;
   const obsLbl=okObs?"OBS":s.obs_connected?"OBS (A/V)":"OBS —";
-  $("obsBadge").className="chip "+(okObs?"ok":s.obs_connected?"on":"bad");
-  $("obsBadge").innerHTML="<i></i>"+obsLbl;
+  setChip($("obsBadge"),okObs?"ok":s.obs_connected?"on":"bad",obsLbl,"obs");
   $("recBadge").hidden=!obsBridge?.status?.recording;
   $("liveBadge").hidden=!obsBridge?.status?.streaming;
   if(s.screen){
@@ -417,27 +470,27 @@ async function sync(){
    $("hbRate").textContent=((s.screen.kbps||0)/1000).toFixed(1)+" Mbps";
    $("hbShield").textContent=String(s.screen.privacy_shield_hits||0);
   }
-  $("hbMic").textContent=s.mixer?.mic?.muted?"MUTED":s.mic_gate_open?"OPEN":"CLOSED";
+  $("hbMic").textContent=s.mixer?.mic?.muted?dt("เงียบ"):s.mic_gate_open?dt("เปิด"):dt("ดับ");
   if(activeTab==="mixer")updateMixer(s);
   else if(activeTab==="keys")renderKeys();
   else if(activeTab==="scenes")renderScenes();
  }catch(e){
-  $("senderBadge").className="chip bad";$("senderBadge").innerHTML="<i></i>Offline";
+  setChip($("senderBadge"),"bad",dt("ออฟไลน์"),"sender");
   if(/unauthorized|401|revoked/i.test(e.message)){
    token="";localStorage.removeItem("pl_deck_token");
    $("pairView").hidden=false;$("keysWrap").hidden=true;$("mixerView").hidden=true;$("scenesView").hidden=true;$("healthBar").hidden=true;$("bottomBar").hidden=true;
   }
- }
+ }finally{syncing=false}
 }
 async function loadLayout(){
  if(!token)return;
  try{const r=await call("/api/deck/layout");layout=r.layout||r;lastLayoutJson=JSON.stringify(layout);if(activeTab==="keys")renderKeys()}catch(_){}
 }
 $("pairBtn").onclick=async()=>{
- buzz();$("pairMsg").style.color="#fca5a5";$("pairMsg").textContent="";
+ buzz();$("pairMsg").style.color="var(--danger-text)";$("pairMsg").textContent="";
  const dname=$("devName").value.trim()||"Mobile Deck";
  try{
-  const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),device_name:dname,name:dname});
+  const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),device_name:dname,name:dname},5000);
   token=r.token;localStorage.setItem("pl_deck_token",token);
   await loadLayout();setTab("keys");await sync();startPoll();
  }catch(e){$("pairMsg").textContent=e.message}

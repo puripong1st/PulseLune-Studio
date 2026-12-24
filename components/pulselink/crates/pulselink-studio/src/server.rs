@@ -18,7 +18,7 @@ const L10N_JS: &[u8] = include_bytes!("../../../ui/l10n.js");
 const QR_JS: &[u8] = include_bytes!("../../../ui/qr.js");
 const APP_ICO: &[u8] = include_bytes!("../app.ico");
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../../../assets/pulselune-mark.png");
-const WEB_MANIFEST: &[u8] = br##"{"name":"PulseLune Studio","short_name":"PulseLune","start_url":"/","display":"standalone","background_color":"#0b102b","theme_color":"#0b102b","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"},{"src":"/favicon.ico","sizes":"64x64 32x32 16x16","type":"image/x-icon"}]}"##;
+const WEB_MANIFEST: &[u8] = br##"{"name":"PulseLune Studio","short_name":"PulseLune","start_url":"/","display":"standalone","background_color":"#090c12","theme_color":"#090c12","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"},{"src":"/favicon.ico","sizes":"64x64 32x32 16x16","type":"image/x-icon"}]}"##;
 const I18N_TH: &[u8] = include_bytes!("../../../ui/i18n/th.json");
 const I18N_EN: &[u8] = include_bytes!("../../../ui/i18n/en.json");
 const FONT_CSS: &[u8] = include_bytes!("../../../ui/fonts/sarabun.css");
@@ -2218,6 +2218,10 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         "obs_connected": obs_connected,
         "obs_bridge": { "reachable": obs_reachable, "status": obs_bridge_status },
         "screen_active": screen::is_active(),
+        "camera": {
+            "enabled": cfg.camera.enabled,
+            "privacy_muted": cfg.camera.privacy_muted,
+        },
         "screen": {
             "active": sc["active"],
             "fps": sc["fps"],

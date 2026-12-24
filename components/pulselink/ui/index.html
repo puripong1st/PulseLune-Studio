@@ -27,6 +27,9 @@
  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10m6.36-5.36a9 9 0 1 1-12.73 0"/></symbol>
  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zm4 4h3v3h-3zm-4 3h2"/></symbol>
+ <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+ <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+ <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
 </svg>
 
 <!-- FULLSCREEN 5-STEP FIRST-RUN SETUP WIZARD -->
@@ -36,20 +39,20 @@
    <div class="brand" style="padding:0"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune Studio<small>ตั้งค่าเริ่มต้นทีละขั้นตอน (ทำแค่ครั้งแรก)</small></div></div>
    <button class="btn ghost" id="wizSkipAllBtn">ข้ามไปหน้าหลัก</button>
   </div>
-  <div class="stepper" id="wizStepper">
-   <div class="step-item" data-wstep="1"><span class="step-num">1</span><span class="lbl">เชื่อม OBS</span></div>
-   <div class="step-item" data-wstep="2"><span class="step-num">2</span><span class="lbl">แชร์หน้าจอ</span></div>
-   <div class="step-item" data-wstep="3"><span class="step-num">3</span><span class="lbl">ไมโครโฟน</span></div>
-   <div class="step-item" data-wstep="4"><span class="step-num">4</span><span class="lbl">กล้อง</span></div>
-   <div class="step-item" data-wstep="5"><span class="step-num">5</span><span class="lbl">Deck QR</span></div>
-  </div>
+  <nav class="stepper" id="wizStepper" aria-label="ตัวช่วยตั้งค่า">
+   <button type="button" class="step-item" data-wstep="1"><span class="step-num">1</span><span class="lbl">เชื่อม OBS</span></button>
+   <button type="button" class="step-item" data-wstep="2"><span class="step-num">2</span><span class="lbl">แชร์หน้าจอ</span></button>
+   <button type="button" class="step-item" data-wstep="3"><span class="step-num">3</span><span class="lbl">ไมโครโฟน</span></button>
+   <button type="button" class="step-item" data-wstep="4"><span class="step-num">4</span><span class="lbl">กล้อง</span></button>
+   <button type="button" class="step-item" data-wstep="5"><span class="step-num">5</span><span class="lbl">Deck QR</span></button>
+  </nav>
   <div class="wizard-card" data-wpanel="1">
    <h2>1. เชื่อมต่อเครื่องสตรีม (OBS PC)</h2>
    <p class="hint">เปิด OBS Studio บนเครื่องสตรีมที่มีปลั๊กอิน PulseLune Studio — ระบบค้นหาอัตโนมัติบนพอร์ต 48309</p>
    <div id="wizPeerList" class="stack" hidden></div>
    <div style="margin-top:4px">
     <div class="field"><label for="wizManualIp">หรือกรอก IPv4 เครื่องสตรีมด้วยตัวเอง</label>
-     <div class="row"><input id="wizManualIp" placeholder="เช่น 192.168.1.41" spellcheck="false" style="flex:1" data-no-i18n><button class="btn primary" id="wizConnectIpBtn">เชื่อมต่อ</button><button class="btn" id="wizLocalBtn">เครื่องเดียวกัน</button></div>
+     <div class="row"><input id="wizManualIp" placeholder="เช่น 192.168.1.41" spellcheck="false" style="flex:1"><button class="btn primary" id="wizConnectIpBtn">เชื่อมต่อ</button><button class="btn" id="wizLocalBtn">เครื่องเดียวกัน</button></div>
     </div>
     <p class="hint" id="wizStep1Status" style="margin-top:8px">กำลังค้นหาเครื่องสตรีมในเครือข่าย…</p>
    </div>
@@ -69,7 +72,7 @@
    <p class="hint">เลือกไมค์หลักบนเครื่องเกมและลักษณะเสียงที่ต้องการ (ข้ามได้หากไม่มีไมค์)</p>
    <div class="pair">
     <div class="field"><label for="wizMic">อุปกรณ์ไมโครโฟน</label><select id="wizMic"></select></div>
-    <div class="field"><label for="wizVoice">ลักษณะเสียง</label><select id="wizVoice"><option value="broadcast">ออกอากาศ (แนะนำ)</option><option value="crisp">ชัดเจน</option><option value="raw">ธรรมชาติ</option></select></div>
+    <div class="field"><label for="wizVoice">ลักษณะเสียง</label><select id="wizVoice"><option value="broadcast">ออกอากาศ (แนะนำ)</option><option value="crisp">ชัดเจน</option><option value="raw">ธรรมชาติ</option><option value="custom">กำหนดเอง (คงค่าเดิม)</option></select></div>
    </div>
    <div class="row"><button class="btn" id="wizMicTestBtn">ทดสอบไมค์</button><div class="mini-meter" style="flex:1"><i id="wizMicBar"></i></div><span class="hint num" id="wizMicDb">-∞ dB</span></div>
   </div>
@@ -100,7 +103,7 @@
 <!-- MAIN CONSOLE SHELL -->
 <div class="app-shell">
  <aside class="rail">
-  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small>Studio v3</small></div></div>
+  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v3.2.1</small></div></div>
   <nav class="rail-nav" aria-label="เมนูหลัก">
    <button data-page="overview" aria-current="page"><svg class="icon"><use href="#i-home"/></svg><span>หน้าแรก</span></button>
    <button data-page="screen"><svg class="icon"><use href="#i-screen"/></svg><span>หน้าจอ</span></button>
@@ -110,18 +113,18 @@
   </nav>
   <div class="rail-foot">
    <button class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer">v3.2.0</div>
+   <div class="rail-ver" id="railVer" data-no-i18n>v3.2.1</div>
   </div>
  </aside>
 
  <header class="topbar">
   <div class="topbar-left"><span class="topbar-title" id="topTitle">หน้าแรก</span></div>
   <div class="topbar-right">
-   <span class="pill" id="pillCodec">—</span>
-   <span class="pill num" id="pillFps">0 fps</span>
-   <span class="pill num" id="pillMbps">0.0 Mbps</span>
+   <span class="pill" id="pillCodec" data-no-i18n>—</span>
+   <span class="pill num" id="pillFps" data-no-i18n>0 fps</span>
+   <span class="pill num" id="pillMbps" data-no-i18n>0.0 Mbps</span>
    <span class="pill" id="connectionPill" role="status"><i class="dot"></i><span id="connectionText">กำลังตรวจ</span></span>
-   <button class="btn sm danger" id="quitAppBtn" title="ปิดโปรแกรมถาวร"><svg class="icon" style="width:14px;height:14px"><use href="#i-power"/></svg><span>ปิด</span></button>
+   <button class="btn sm danger" id="quitAppBtn" title="ปิดโปรแกรมถาวร" aria-label="ปิดโปรแกรมถาวร"><svg class="icon" style="width:14px;height:14px"><use href="#i-power"/></svg><span>ปิดแอพ</span></button>
   </div>
  </header>
 
@@ -131,7 +134,7 @@
    <button class="btn sm primary" id="updateBannerBtn">อัปเดตทันที</button>
   </div>
 
-  <!-- VIEW 1: OVERVIEW -->
+  <!-- VIEW 1: OVERVIEW (Primary Single OBS Host Control) -->
   <section class="page" id="page-overview">
    <div class="page-head">
     <div><h1>ศูนย์ควบคุม</h1><p id="ovSubtitle">พร้อมเชื่อมต่อเครื่องสตรีมและเริ่มไลฟ์</p></div>
@@ -143,8 +146,8 @@
    <div class="stat-grid">
     <div class="stat-tile" id="tileObs"><span>เครื่องสตรีม (OBS)</span><b id="ovTarget">—</b></div>
     <div class="stat-tile"><span>ภาพที่ส่งออก</span><b id="ovVideo">รอเริ่ม</b></div>
-    <div class="stat-tile"><span>การส่งข้อมูล</span><b id="ovTransport">UDP+FEC</b></div>
-    <div class="stat-tile"><span>IP เครื่องเกมนี้</span><b id="ovSelfIp">—</b></div>
+    <div class="stat-tile"><span>การส่งข้อมูล</span><b id="ovTransport" data-no-i18n>UDP+FEC</b></div>
+    <div class="stat-tile"><span>IP เครื่องเกมนี้</span><b id="ovSelfIp" data-no-i18n>—</b></div>
    </div>
    <div class="grid-main">
     <div class="panel">
@@ -152,15 +155,17 @@
      <div id="obsPeerCards" class="stack"><p class="hint">กำลังค้นหา OBS อัตโนมัติ (พอร์ต 48309)…</p></div>
      <div class="divider">
       <div class="field"><label for="ovManualIp">หรือระบุ IP เครื่องสตรีม</label>
-       <div class="row"><input id="ovManualIp" placeholder="เช่น 192.168.1.41" style="flex:1" data-no-i18n><button class="btn primary" id="ovConnectBtn">เลือกเครื่องนี้</button></div>
+       <div class="row"><input id="ovManualIp" list="obsPeers" placeholder="เช่น 192.168.1.41" style="flex:1"><button class="btn primary" id="ovConnectBtn">เลือกเครื่องนี้</button></div>
+       <datalist id="obsPeers"></datalist>
+       <span class="hint">IP เครื่องเกม: <code id="ovGameIpInline" data-no-i18n>—</code> · <button type="button" class="btn link-btn" id="copyIpOv">คัดลอก IP</button></span>
       </div>
      </div>
     </div>
     <div class="panel">
-     <div class="panel-head"><h2>OBS Control Bridge</h2><button class="btn sm" id="obsRefreshBtn"><svg class="icon" style="width:14px;height:14px"><use href="#i-refresh"/></svg></button></div>
+     <div class="panel-head"><h2>OBS Control Bridge</h2><button class="icon-btn" id="obsRefreshBtn" title="อัปเดตสถานะ OBS" aria-label="อัปเดตสถานะ OBS"><svg class="icon" style="width:15px;height:15px"><use href="#i-refresh"/></svg></button></div>
      <p class="hint" id="obsBridgeSummary">ยังไม่ได้จับคู่กับปลั๊กอิน OBS</p>
      <div id="obsBridgeControls" hidden style="margin-top:10px" class="stack">
-      <div class="row"><select id="obsSceneSelect" aria-label="ฉาก OBS" data-no-i18n style="flex:1"></select><button class="btn primary" id="obsSwitchSceneBtn">สลับฉาก</button></div>
+      <div class="row"><select id="obsSceneSelect" aria-label="ฉาก OBS" style="flex:1"></select><button class="btn primary" id="obsSwitchSceneBtn">สลับฉาก</button></div>
       <div class="row">
        <button class="btn" id="obsReplaySaveBtn">บันทึก Replay</button>
        <button class="btn" id="obsRecStartBtn">เริ่มอัดคลิป</button>
@@ -170,8 +175,8 @@
      </div>
      <div id="obsBridgePairBox" style="margin-top:10px" class="stack">
       <div class="pair">
-       <div class="field"><label for="obsPairHost">IP เครื่อง OBS</label><input id="obsPairHost" placeholder="192.168.1.41" data-no-i18n></div>
-       <div class="field"><label for="obsPairPin">Bridge PIN 6 หลัก</label><input id="obsPairPin" inputmode="numeric" maxlength="6" placeholder="000000" data-no-i18n></div>
+       <div class="field"><label for="obsPairHost">IP เครื่อง OBS</label><input id="obsPairHost" placeholder="192.168.1.41"></div>
+       <div class="field"><label for="obsPairPin">Bridge PIN 6 หลัก</label><input id="obsPairPin" inputmode="numeric" maxlength="6" placeholder="000000"></div>
       </div>
       <div class="row"><button class="btn primary" id="obsPairPinBtn">จับคู่ด้วย PIN</button><button class="btn" id="obsPairLocalBtn">เครื่องเดียวกัน</button></div>
      </div>
@@ -195,7 +200,14 @@
    </div>
    <div class="grid-main">
     <div class="panel stack">
-     <div class="panel-head"><h2>แหล่งภาพ &amp; ความลื่นไหล</h2><button class="icon-btn" id="reloadDisplays" title="ค้นหาจอใหม่"><svg class="icon"><use href="#i-refresh"/></svg></button></div>
+     <div class="panel-head"><h2>แหล่งภาพ &amp; ความลื่นไหล</h2><button class="icon-btn" id="reloadDisplays" title="ค้นหาจอใหม่" aria-label="ค้นหาจอใหม่"><svg class="icon"><use href="#i-refresh"/></svg></button></div>
+     <div class="host-bar">
+      <span><span>ส่งไปที่:</span> <code id="screenHostDisplay" data-no-i18n>—</code> · TCP <span id="port" data-no-i18n>48280</span></span>
+      <div class="row" style="gap:4px">
+       <button type="button" class="btn link-btn" id="changeHostBtn">เปลี่ยน IP</button>
+       <button class="icon-btn" id="copyIp" title="คัดลอก IP เครื่องเกม" aria-label="คัดลอก IP เครื่องเกม" style="width:30px;height:30px"><svg class="icon" style="width:14px;height:14px"><use href="#i-copy"/></svg></button>
+      </div>
+     </div>
      <div class="field"><label for="display">หน้าจอที่จะแชร์</label><select id="display" disabled></select><span id="displayHint" class="hint"></span></div>
      <div class="field"><span class="label">โปรไฟล์ความเร็ว</span>
       <div class="presetbar" role="group" aria-label="โปรไฟล์ความเร็ว">
@@ -205,9 +217,9 @@
       </div>
      </div>
      <div class="field"><label for="captureKind">ชนิดแหล่งภาพ</label><select id="captureKind"><option value="display">ทั้งจอ</option><option value="window">หน้าต่าง/เกมเฉพาะ</option><option value="region">พื้นที่บนจอ</option></select></div>
-     <div class="field" id="windowPickWrap" hidden><label for="targetWindow">หน้าต่างที่ล็อกไว้</label><select id="targetWindow" data-no-i18n></select></div>
+     <div class="field" id="windowPickWrap" hidden><label for="targetWindow">หน้าต่างที่ล็อกไว้</label><select id="targetWindow"></select></div>
      <label class="switch"><input id="adaptive" type="checkbox">ปรับคุณภาพอัตโนมัติเมื่อเครือข่ายแกว่ง</label>
-     <div class="row"><span id="saveMark" class="hint"></span><span class="badge" id="modeTag">—</span><span class="badge" id="captureTag">—</span></div>
+     <div class="row"><span id="saveMark" class="hint"></span><span class="badge" id="modeTag" data-no-i18n>—</span><span class="badge" id="captureTag">—</span></div>
      <details><summary>ตั้งค่าขั้นสูง (Codec / Transport / Bitrate)</summary>
       <div class="pair">
        <div class="field"><label for="width">ความกว้างสูงสุด</label><select id="width"><option value="1280">1280 px</option><option value="1920">1920 px</option><option value="2560">2560 px</option><option value="3840">3840 px</option></select></div>
@@ -219,37 +231,35 @@
       </div>
       <div class="field" style="margin-top:8px"><label for="videoTransport">โปรโตคอลส่งภาพ</label><select id="videoTransport"><option value="auto">อัตโนมัติ (UDP + FEC + PLI)</option><option value="udp_fec">UDP + FEC (หน่วงต่ำสุด)</option><option value="tcp">TCP (Strict Firewall)</option></select></div>
       <div class="field" style="margin-top:8px"><label for="quality">คุณภาพ JPEG สำรอง</label><div class="range-line"><input id="quality" type="range" min="50" max="95" value="85"><output id="qualityValue">85</output></div></div>
+      <div class="field" style="margin-top:8px"><label for="target">กำหนด IP เอง (ขั้นสูง)</label><input id="target" list="obsPeers" placeholder="192.168.1.41"><span class="hint"><span>IP เครื่องเกม:</span> <code id="gameIp" data-no-i18n>—</code></span></div>
      </details>
     </div>
     <div class="panel stack">
      <div class="panel-head"><h2>ตัวอย่างภาพ &amp; กรอบปิดบัง</h2><button class="btn sm" id="reqScreenPreviewBtn">ดูตัวอย่าง</button></div>
      <div class="preview-box"><canvas id="sourceDrawCanvas" hidden style="cursor:crosshair"></canvas><img id="sourcePreviewImg" alt="ตัวอย่างภาพแหล่งที่จะแชร์" hidden><span class="hint" id="screenPreviewEmpty">กด "ดูตัวอย่าง" เพื่อดูภาพหรือวาดกรอบปิดบัง</span></div>
      <div class="row" id="drawTools" hidden>
-      <select id="drawMode" style="width:auto;flex:1"><option value="mask">วาดกรอบปิดบัง (Privacy Mask)</option><option value="crop">วาดกรอบเลือกพื้นที่ (Crop)</option></select>
+      <select id="drawMode" aria-label="โหมดวาดกรอบ" style="width:auto;flex:1"><option value="mask">วาดกรอบปิดบัง (Privacy Mask)</option><option value="crop">วาดกรอบเลือกพื้นที่ (Crop)</option></select>
       <button class="btn sm danger" id="clearMasksBtn">ล้างกรอบ</button>
       <span class="badge" id="maskCountTag">0 กรอบ</span>
      </div>
      <div id="maskList" class="stack" style="gap:5px" hidden></div>
      <div class="divider" id="screenStats" hidden>
       <div class="stat-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px">
-       <div class="stat-tile"><span>ความละเอียด</span><b id="actualSize">—</b></div>
-       <div class="stat-tile"><span>FPS / Rate</span><b id="actualFps">—</b></div>
-       <div class="stat-tile"><span>Codec / Shield</span><b id="actualQuality">—</b></div>
+       <div class="stat-tile"><span>ความละเอียด</span><b id="actualSize" data-no-i18n>—</b></div>
+       <div class="stat-tile"><span>FPS / Rate</span><b id="actualFps" data-no-i18n>—</b></div>
+       <div class="stat-tile"><span>Codec / Shield</span><b id="actualQuality" data-no-i18n>—</b></div>
       </div>
       <svg class="spark-svg" viewBox="0 0 240 52" aria-label="กราฟ FPS และ Mbps">
-       <polyline id="sparkFps" fill="none" stroke="#38bdf8" stroke-width="2" points=""/>
-       <polyline id="sparkMbps" fill="none" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="3,2" points=""/>
+       <polyline id="sparkFps" fill="none" stroke="var(--accent)" stroke-width="2" points=""/>
+       <polyline id="sparkMbps" fill="none" stroke="var(--live)" stroke-width="1.5" stroke-dasharray="3,2" points=""/>
       </svg>
-      <span class="hint num">สีฟ้า: FPS · สีเขียว: <span id="actualRate">0.0 Mbps</span> · Shield: <span id="shieldCount">0</span></span>
-     </div>
-     <div class="divider">
-      <div class="field"><label for="target">IP เครื่องสตรีม (ใช้ร่วมกันทั้งแอป)</label><div class="row"><input id="target" list="obsPeers" placeholder="192.168.1.41" style="flex:1" data-no-i18n><datalist id="obsPeers"></datalist><button class="icon-btn" id="copyIp" title="คัดลอก IP เครื่องเกม"><svg class="icon"><use href="#i-copy"/></svg></button></div><span class="hint">IP เครื่องเกม: <code id="gameIp">—</code> · TCP <span id="port">48280</span></span></div>
+      <span class="hint num"><span>สีฟ้า: FPS · สีเขียว:</span> <span id="actualRate" data-no-i18n>0.0 Mbps</span> · Shield: <span id="shieldCount" data-no-i18n>0</span></span>
      </div>
     </div>
    </div>
   </section>
 
-  <!-- VIEW 3: AUDIO -->
+  <!-- VIEW 3: AUDIO (Balanced 2-Pane Desk) -->
   <section class="page" id="page-audio" hidden>
    <div class="page-head">
     <div><h1>เสียง &amp; มิกเซอร์</h1><p>แยกเกม แชต เพลง ไมค์ และปรับเสียงหูฟังแยกจาก OBS</p></div>
@@ -260,35 +270,37 @@
    </div>
    <p class="hint error" id="audioCapability" hidden></p>
    <div class="grid-audio">
-    <div class="panel">
-     <div class="panel-head"><h2>มิกเซอร์ 4 ช่อง</h2><button class="btn sm" id="undoProfile">ย้อนค่า</button></div>
-     <div class="row" style="margin-bottom:8px"><select id="profile" data-no-i18n style="flex:1"></select></div>
-     <div class="row" style="margin-bottom:10px"><input id="profileName" placeholder="ชื่อโปรไฟล์ใหม่" style="flex:1"><button class="btn sm" id="createProfile">สร้าง</button></div>
-     <div id="audioRows"></div>
-    </div>
-    <div class="panel stack">
-     <div class="panel-head"><h2>ไมโครโฟน</h2><button class="btn sm" id="micTest">ทดสอบไมค์</button></div>
-     <div class="field"><label for="micDevice">ไมค์หลัก (เครื่องเกม)</label><select id="micDevice"></select></div>
-     <div class="field"><label for="voicePreset">ลักษณะเสียง</label><select id="voicePreset"><option value="raw">ธรรมชาติ</option><option value="broadcast">ออกอากาศ</option><option value="crisp">ชัดเจน</option><option value="custom">กำหนดเอง</option></select></div>
-     <details><summary>ปรับแต่ง DSP ขั้นสูง (RNNoise / EQ / Duck)</summary>
-      <div class="field"><label for="micMode">โหมดรับเสียง</label><select id="micMode"><option value="voice_activity">ตรวจจับเสียงพูด</option><option value="always_open">เปิดตลอด</option><option value="push_to_talk">กดเพื่อพูด</option></select></div>
-      <div class="pair"><div class="field"><label for="pttKey">ปุ่ม PTT</label><select id="pttKey"></select></div><div class="field"><label for="micThreshold">เกณฑ์ (dB)</label><input type="number" id="micThreshold" min="-60" max="0"></div></div>
-      <div class="stack" style="gap:6px;margin-top:8px">
-       <label class="switch"><input type="checkbox" id="noiseReduction">ลดเสียงรบกวน RNNoise</label>
-       <label class="switch"><input type="checkbox" id="highPass">กรองความถี่ต่ำ (HPF 80 Hz)</label>
-       <label class="switch"><input type="checkbox" id="eqEnabled">เปิด EQ 3 ย่าน</label>
-       <div class="pair"><input id="eqLow" type="number" min="-12" max="12" step=".5" aria-label="Low dB"><input id="eqMid" type="number" min="-12" max="12" step=".5" aria-label="Mid dB"></div>
-       <input id="eqHigh" type="number" min="-12" max="12" step=".5" aria-label="High dB">
-       <label class="switch"><input type="checkbox" id="compressor">Compressor</label>
-       <label class="switch"><input type="checkbox" id="limiter">Limiter</label>
-       <label class="switch"><input type="checkbox" id="duckEnabled">ลดเสียงขณะพูด (Auto-Duck)</label>
-      </div>
-      <div class="pair" style="margin-top:8px">
-       <div class="field"><label for="duckTarget">ช่องที่ลด</label><select id="duckTarget"><option value="game_only">เกม</option><option value="chat_only">แชต</option><option value="music_only">เพลง</option><option value="game_and_chat">เกม + แชต</option><option value="game_and_music">เกม + เพลง</option><option value="chat_and_music">แชต + เพลง</option><option value="all">ทุกช่อง</option></select></div>
-       <div class="field"><label for="duckAmount">ลดลง (dB)</label><input id="duckAmount" type="number" min="-30" max="0"></div>
-      </div>
-      <div class="row" style="margin-top:10px"><button class="btn primary" id="saveMic">บันทึกไมค์</button></div>
-     </details>
+    <div class="stack">
+     <div class="panel">
+      <div class="panel-head"><h2>มิกเซอร์ 4 ช่อง</h2><button class="btn sm" id="undoProfile">ย้อนค่า</button></div>
+      <div class="row" style="margin-bottom:8px"><select id="profile" aria-label="โปรไฟล์" style="flex:1"></select></div>
+      <div class="row" style="margin-bottom:10px"><input id="profileName" aria-label="ชื่อโปรไฟล์ใหม่" placeholder="ชื่อโปรไฟล์ใหม่" style="flex:1"><button class="btn sm" id="createProfile">สร้าง</button></div>
+      <div id="audioRows"></div>
+     </div>
+     <div class="panel stack">
+      <div class="panel-head"><h2>ไมโครโฟน</h2><button class="btn sm" id="micTest">ทดสอบไมค์</button></div>
+      <div class="field"><label for="micDevice">ไมค์หลัก (เครื่องเกม)</label><select id="micDevice"></select></div>
+      <div class="field"><label for="voicePreset">ลักษณะเสียง</label><select id="voicePreset"><option value="raw">ธรรมชาติ</option><option value="broadcast">ออกอากาศ</option><option value="crisp">ชัดเจน</option><option value="custom">กำหนดเอง</option></select></div>
+      <details><summary>ปรับแต่ง DSP ขั้นสูง (RNNoise / EQ / Duck)</summary>
+       <div class="field"><label for="micMode">โหมดรับเสียง</label><select id="micMode"><option value="voice_activity">ตรวจจับเสียงพูด</option><option value="always_open">เปิดตลอด</option><option value="push_to_talk">กดเพื่อพูด</option></select></div>
+       <div class="pair"><div class="field"><label for="pttKey">ปุ่ม PTT</label><select id="pttKey"></select></div><div class="field"><label for="micThreshold">เกณฑ์ (dB)</label><input type="number" id="micThreshold" min="-60" max="0"></div></div>
+       <div class="stack" style="gap:6px;margin-top:8px">
+        <label class="switch"><input type="checkbox" id="noiseReduction">ลดเสียงรบกวน RNNoise</label>
+        <label class="switch"><input type="checkbox" id="highPass">กรองความถี่ต่ำ (HPF 80 Hz)</label>
+        <label class="switch"><input type="checkbox" id="eqEnabled">เปิด EQ 3 ย่าน</label>
+        <div class="pair"><div class="field"><label for="eqLow">Low dB</label><input id="eqLow" type="number" min="-12" max="12" step=".5"></div><div class="field"><label for="eqMid">Mid dB</label><input id="eqMid" type="number" min="-12" max="12" step=".5"></div></div>
+        <div class="field"><label for="eqHigh">High dB</label><input id="eqHigh" type="number" min="-12" max="12" step=".5"></div>
+        <label class="switch"><input type="checkbox" id="compressor">Compressor</label>
+        <label class="switch"><input type="checkbox" id="limiter">Limiter</label>
+        <label class="switch"><input type="checkbox" id="duckEnabled">ลดเสียงขณะพูด (Auto-Duck)</label>
+       </div>
+       <div class="pair" style="margin-top:8px">
+        <div class="field"><label for="duckTarget">ช่องที่ลด</label><select id="duckTarget"><option value="game_only">เกม</option><option value="chat_only">แชต</option><option value="music_only">เพลง</option><option value="game_and_chat">เกม + แชต</option><option value="game_and_music">เกม + เพลง</option><option value="chat_and_music">แชต + เพลง</option><option value="all">ทุกช่อง</option></select></div>
+        <div class="field"><label for="duckAmount">ลดลง (dB)</label><input type="number" id="duckAmount" min="-30" max="0"></div>
+       </div>
+       <div class="row" style="margin-top:10px"><button class="btn primary" id="saveMic">บันทึกไมค์</button></div>
+      </details>
+     </div>
     </div>
     <div class="panel">
      <div class="panel-head"><h2>เสียงรายแอป</h2><label class="switch"><input id="privateNew" type="checkbox">กันแอปใหม่</label></div>
@@ -311,11 +323,11 @@
      </div>
      <div class="row"><label class="switch"><input type="checkbox" id="mirror">กลับภาพแนวนอน</label><label class="switch"><input type="checkbox" id="privacy">ปิดภาพส่วนตัว</label></div>
      <div class="row"><button class="btn primary" id="saveCamera">บันทึกค่ากล้อง</button><span class="hint" id="cameraHealth"></span></div>
-     <div class="preview-box"><img id="preview" alt="ตัวอย่างกล้อง" hidden></div>
+     <div class="preview-box"><img id="preview" alt="ตัวอย่างกล้อง" hidden><span class="hint" id="camPreviewEmpty">กล้องพักอยู่ — กด "เปิดตัวอย่าง" เพื่อเช็กภาพ</span></div>
     </div>
     <div class="panel stack">
      <div class="panel-head"><h2>PulseLune Deck (มือถือ / แท็บเล็ต)</h2><button class="btn sm" id="openDeckLocal">เปิดบนเครื่องนี้</button></div>
-     <div class="codebox"><code id="deckUrl">—</code><button class="btn sm primary" id="genDeckPin"><svg class="icon" style="width:14px;height:14px"><use href="#i-qr"/></svg>สร้าง QR / PIN</button></div>
+     <div class="codebox"><code id="deckUrl" data-no-i18n>—</code><button class="btn sm primary" id="genDeckPin"><svg class="icon" style="width:14px;height:14px"><use href="#i-qr"/></svg>สร้าง QR / PIN</button></div>
      <div class="perm-grid" id="deckPermBox" aria-label="สิทธิ์ของรหัส QR">
       <label class="switch"><input type="checkbox" id="permAudio" checked>คุมเสียง/ไมค์</label>
       <label class="switch"><input type="checkbox" id="permMixer" checked>มิกเซอร์</label>
@@ -324,13 +336,17 @@
       <label class="switch"><input type="checkbox" id="permCam">กล้อง</label>
       <label class="switch"><input type="checkbox" id="permBroadcast">เริ่ม/หยุดไลฟ์</label>
      </div>
-     <div id="deckQrBox" hidden style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div id="deckQrSvg"></div><div class="stack" style="gap:4px"><span class="badge accent num" id="deckPinOut" hidden></span><p class="hint" style="max-width:210px">สแกนด้วยกล้องมือถือ — รหัสใช้ได้ครั้งเดียว 120 วินาที</p></div></div>
+     <div id="deckQrBox" hidden style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div id="deckQrSvg"></div><div class="stack" style="gap:4px"><span class="badge accent num" id="deckPinOut" hidden data-no-i18n></span><p class="hint" style="max-width:210px">สแกนด้วยกล้องมือถือ — รหัสใช้ได้ครั้งเดียว 120 วินาที</p></div></div>
      <div id="deckDeviceList" class="stack"></div>
      <details><summary>ปรับแต่งปุ่ม PulseLune Deck</summary>
-      <div class="row" style="margin-top:8px"><select id="deckEdPage" aria-label="หน้า Deck" style="flex:1" data-no-i18n></select><button class="btn sm" id="loadDeckEditorBtn">โหลดผัง</button><button class="btn sm primary" id="saveDeckLayoutBtn">บันทึกผัง</button></div>
+      <div class="row" style="margin-top:8px"><select id="deckEdPage" aria-label="หน้า Deck" style="flex:1"></select><button class="btn sm" id="loadDeckEditorBtn">โหลดผัง</button><button class="btn sm primary" id="saveDeckLayoutBtn">บันทึกผัง</button></div>
       <div id="deckEditorList" class="stack" style="margin-top:8px"></div>
-      <div class="pair" style="margin-top:8px"><input id="newDeckBtnLabel" placeholder="ชื่อปุ่ม (TH)" data-no-i18n><input id="newDeckBtnLabelEn" placeholder="Label (EN)" data-no-i18n></div>
-      <div class="pair" style="margin-top:6px"><input id="newDeckBtnAction" placeholder="obs_scene:ชื่อฉาก หรือ obs_replay_save" data-no-i18n><select id="newDeckBtnPerm" style="width:100%"><option value="audio">audio</option><option value="mixer">mixer</option><option value="scene">scene</option><option value="obs_control">obs_control</option><option value="camera">camera</option><option value="broadcast">broadcast</option></select></div>
+      <div class="pair" style="margin-top:8px"><input id="newDeckBtnLabel" aria-label="ชื่อปุ่ม (TH)" placeholder="ชื่อปุ่ม (TH)"><input id="newDeckBtnLabelEn" aria-label="ชื่อปุ่ม (EN)" placeholder="ชื่อปุ่ม (EN)"></div>
+      <div class="pair" style="margin-top:6px"><input id="newDeckBtnAction" aria-label="คำสั่ง Deck" placeholder="obs_scene:Scene หรือ obs_replay_save"><select id="newDeckBtnPerm" aria-label="สิทธิ์ของรหัส QR" style="width:100%"><option value="audio">audio</option><option value="mixer">mixer</option><option value="scene">scene</option><option value="obs_control">obs_control</option><option value="camera">camera</option><option value="broadcast">broadcast</option></select></div>
+      <div class="pair" style="margin-top:6px">
+       <select id="newDeckBtnIcon" aria-label="ไอคอนปุ่ม"><option value="bolt">bolt</option><option value="mic">mic</option><option value="cam">cam</option><option value="layers">layers</option><option value="replay">replay</option><option value="rec">rec</option><option value="shield">shield</option><option value="star">star</option></select>
+       <select id="newDeckBtnColor" aria-label="สีปุ่ม"><option value="#38bdf8">Sky (#38bdf8)</option><option value="#22c55e">Live (#22c55e)</option><option value="#f59e0b">Warn (#f59e0b)</option><option value="#ef4444">Danger (#ef4444)</option></select>
+      </div>
       <div class="row" style="margin-top:8px"><label class="switch"><input type="checkbox" id="newDeckBtnConfirm">ถามยืนยันก่อนกด</label><button class="btn sm" id="addDeckCustomBtn">เพิ่มปุ่ม</button></div>
      </details>
     </div>
@@ -339,12 +355,12 @@
 
   <!-- VIEW 5: SETTINGS -->
   <section class="page" id="page-system" hidden>
-   <div class="page-head"><div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div><span class="badge num" id="version">v3.2.0</span></div>
+   <div class="page-head"><div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div><span class="badge num" id="version" data-no-i18n>v3.2.1</span></div>
    <div class="grid-2">
     <div class="panel stack">
      <h2>ทั่วไป &amp; เครือข่าย</h2>
      <div class="pair">
-      <div class="field"><label for="language">ภาษา</label><select id="language" data-no-i18n><option value="th">ภาษาไทย</option><option value="en">English</option></select></div>
+      <div class="field"><label for="language">ภาษา</label><select id="language"><option value="th" data-no-i18n>ภาษาไทย</option><option value="en" data-no-i18n>English</option></select></div>
       <div class="field"><label for="netMode">โหมดเครือข่าย</label><select id="netMode"><option value="auto">อัตโนมัติ</option><option value="wifi">Wi-Fi</option><option value="lan">LAN</option></select></div>
      </div>
      <div class="pair">
@@ -357,7 +373,7 @@
      <label class="switch"><input id="returnAudio" type="checkbox">เปิดเสียงย้อนกลับจาก OBS</label>
      <label class="switch"><input id="lite" type="checkbox">โหมดประหยัดสุด</label>
      <div class="row"><button class="btn primary" id="saveNetwork">บันทึกเครือข่าย</button><button class="btn" id="saveSystem">บันทึกระบบ</button><button class="btn" id="reopenWizardBtn">เปิด Setup 5 ขั้นตอน</button></div>
-     <p class="hint">เครื่องนี้: <b id="hostName">—</b> · <code id="netIp">—</code> · พอร์ตเสียงเฉพาะ UDP 48300–48304 / Discovery 48309</p>
+     <p class="hint"><span>ชื่อเครื่อง:</span> <b id="hostName" data-no-i18n>—</b> · <code id="netIp" data-no-i18n>—</code> · UDP 48300–48304 / Discovery 48309</p>
     </div>
     <div class="panel stack">
      <h2>อัปเดต &amp; ทดสอบระบบ</h2>
@@ -370,7 +386,7 @@
      </div>
      <div class="divider">
       <h3>สลับโปรไฟล์ตามเกม</h3>
-      <div class="row" style="margin-top:6px"><input id="gameExe" placeholder="GAME.exe" style="flex:1"><select id="gameProfile" data-no-i18n style="width:140px"></select><button class="btn sm" id="addRule">เพิ่ม</button></div>
+      <div class="row" style="margin-top:6px"><input id="gameExe" aria-label="ชื่อไฟล์ .exe" placeholder="GAME.exe" style="flex:1"><select id="gameProfile" aria-label="โปรไฟล์" style="width:140px"></select><button class="btn sm" id="addRule">เพิ่ม</button></div>
       <div id="gameRules" class="stack" style="margin-top:8px"></div>
      </div>
      <div class="divider">
@@ -378,11 +394,11 @@
       <div class="stack" style="gap:6px;margin-top:6px">
        <label class="switch"><input id="psEnabled" type="checkbox">เปิด Privacy Shield (GPU ClearView 0-Copy)</label>
        <label class="switch"><input id="psAutoSensitive" type="checkbox">ตรวจจับรหัสผ่าน ธนาคาร แชต และ 2FA อัตโนมัติ</label>
-       <div class="field"><label for="psKeywords">คำค้นหน้าต่างเพิ่มเติม (คั่นด้วยจุลภาค)</label><input id="psKeywords" placeholder="เช่น wallet, secret, private" data-no-i18n></div>
+       <div class="field"><label for="psKeywords">คำค้นหน้าต่างเพิ่มเติม (คั่นด้วยจุลภาค)</label><input id="psKeywords" placeholder="เช่น wallet, secret, private"></div>
        <div class="row"><button class="btn sm primary" id="savePrivacyShield">บันทึก Privacy Shield</button></div>
       </div>
      </div>
-     <details><summary>Token คลังส่วนตัว (ไม่จำเป็นแล้ว)</summary><div class="row" style="margin-top:6px"><input id="updateToken" type="password" placeholder="github_pat_..." style="flex:1" data-no-i18n><button class="btn sm" id="saveUpdateToken">บันทึก</button></div></details>
+     <details><summary>Token คลังส่วนตัว (ไม่จำเป็นแล้ว)</summary><div class="row" style="margin-top:6px"><input id="updateToken" type="password" aria-label="GitHub Fine-grained PAT (อ่านอย่างเดียว)" placeholder="github_pat_..." style="flex:1"><button class="btn sm" id="saveUpdateToken">บันทึก</button></div></details>
     </div>
    </div>
   </section>
@@ -404,21 +420,45 @@
 </div>
 
 <dialog id="profileConfirm"><h2 id="profileConfirmTitle">ตรวจการเปลี่ยนมิกซ์</h2><p class="hint" style="margin:6px 0">Mute รายการส่วนตัว และสิทธิ์แชร์คงค่าเดิม</p><ul id="profileChanges" style="max-height:40dvh;overflow:auto;padding-left:20px"></ul><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="cancelProfile">ยกเลิก</button><button class="btn primary" id="applyProfile">ใช้มิกซ์นี้</button></div></dialog>
-<dialog id="audioModelDialog" style="width:min(94vw,900px);max-height:90dvh;overflow:auto"><div class="row-between"><h2 id="audioModelTitle">ทดลองมิกเซอร์จำลอง</h2><button class="icon-btn" id="closeAudioModel" aria-label="ปิด">✕</button></div><p class="hint" style="margin:6px 0">สัญญาณจำลองเท่านั้น ไม่กระทบเสียงจริง</p><label class="switch"><input id="modelPanic" type="checkbox">จำลอง Panic</label><div id="modelRows" class="grid-3" style="margin-top:12px"></div></dialog>
+<dialog id="audioModelDialog" style="width:min(94vw,900px)"><div class="row-between"><h2 id="audioModelTitle">ทดลองมิกเซอร์จำลอง</h2><button class="icon-btn" id="closeAudioModel" aria-label="ปิดหน้าต่าง" title="ปิดหน้าต่าง"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="hint" style="margin:6px 0">สัญญาณจำลองเท่านั้น ไม่กระทบเสียงจริง</p><label class="switch"><input id="modelPanic" type="checkbox">จำลอง Panic</label><div id="modelRows" class="grid-2" style="margin-top:12px"></div></dialog>
+<dialog id="confirmDialog"><h2 id="confirmTitle">ยืนยัน</h2><p class="hint" id="confirmMsg" style="margin:10px 0 14px"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="confirmCancel">ยกเลิก</button><button class="btn danger-solid" id="confirmOk">ยืนยัน</button></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script>
 const $=id=>document.getElementById(id);
 const t=m=>window.PulseLocale?PulseLocale.text(m):m;
 const pageNames={overview:"หน้าแรก",screen:"หน้าจอ",audio:"เสียง",media:"กล้อง & Deck",system:"ตั้งค่า"};
-let state=null,page="overview",toastTimer,previewOn=false,displaysLoaded=false,initialized=false,polling=false,pendingForce=false,changing=false,displayReady=false,wizStep=1;
+let state=null,page="overview",toastTimer,previewOn=false,displaysLoaded=false,initialized=false,polling=false,pendingForce=false,changing=false,displayReady=false,wizStep=1,draggingApp=false;
+const dirty={screen:false,mic:false,camera:false,network:false,system:false,privacy:false};
 const presets={eco:[1280,60,75],balanced:[1920,60,85],smooth:[1920,120,85]};
 
 function toast(msg,kind=""){const el=$("toast");el.textContent=t(msg);el.className="toast"+(kind==="bad"?" bad":kind==="ok"?" ok":"");el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,3200)}
+function askConfirm(msg,danger=true){
+ return new Promise(resolve=>{
+  const dlg=$("confirmDialog");
+  $("confirmMsg").textContent=t(msg);
+  $("confirmOk").className=danger?"btn danger-solid":"btn primary";
+  const done=v=>{dlg.close();$("confirmOk").onclick=null;$("confirmCancel").onclick=null;dlg.oncancel=null;resolve(v)};
+  $("confirmOk").onclick=()=>done(true);
+  $("confirmCancel").onclick=()=>done(false);
+  dlg.oncancel=e=>{e.preventDefault();done(false)};
+  dlg.showModal();
+ });
+}
 async function api(path,body){const r=await fetch(path,{signal:AbortSignal.timeout(7000),cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});const d=await r.json();if(!r.ok||d.ok===false)throw Error(d.error||"เกิดข้อผิดพลาด");return d}
 async function run(fn){try{await fn()}catch(e){toast(e.message||"เชื่อมต่อไม่ได้","bad")}}
 function options(el,items,selected){if(!el)return;el.replaceChildren();for(const it of items){const o=document.createElement("option");o.value=it.value;o.textContent=it.label;if(it.userValue)o.setAttribute("data-no-i18n","");el.append(o)}if([...el.options].some(o=>o.value===selected))el.value=selected}
 function validIp(v){const o=v.split(".");return o.length===4&&o.every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&+n<=255)&&+o[0]>0&&+o[0]<224}
+
+function markDirty(section,ids){
+ for(const id of ids){const el=$(id);if(el)el.addEventListener("input",()=>dirty[section]=true)}
+}
+markDirty("screen",["display","width","fps","quality","adaptive","target","videoCodec","videoTransport","bitrateMbps","captureKind","targetWindow"]);
+markDirty("mic",["micMode","pttKey","micThreshold","noiseReduction","highPass","eqEnabled","eqLow","eqMid","eqHigh","compressor","limiter","duckEnabled","duckTarget","duckAmount"]);
+markDirty("camera",["cameraEnabled","cameraDevice","cameraSize","cameraFps","mirror","privacy"]);
+markDirty("network",["netTarget","netMode","fec","frameMs"]);
+markDirty("system",["autoStart","standby","returnAudio"]);
+markDirty("privacy",["psEnabled","psAutoSensitive","psKeywords"]);
 
 function setPage(next){
  if(!pageNames[next])return;
@@ -427,22 +467,25 @@ function setPage(next){
  document.querySelectorAll(".rail-nav button").forEach(b=>b.setAttribute("aria-current",b.dataset.page===next?"page":"false"));
  for(const k of Object.keys(pageNames))$(`page-${k}`).hidden=k!==next;
  $("topTitle").textContent=t(pageNames[next]);
- if(state&&next==="audio"){renderApps(state);renderAudio(state);initMic(state.config);renderStatus(state)}
- if(state&&next==="media"){options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(state.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],state.config.camera.device_sym_link);loadDeckDevices()}
+ if(state&&next==="audio"){renderApps(state);renderAudio(state);if(!dirty.mic)initMic(state.config);renderStatus(state)}
+ if(state&&next==="media"){if(!dirty.camera)options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(state.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],state.config.camera.device_sym_link);loadDeckDevices()}
  if(next==="overview")refreshObsBridge();
 }
 document.querySelectorAll(".rail-nav button").forEach(b=>b.onclick=()=>setPage(b.dataset.page));
+$("changeHostBtn").onclick=()=>{setPage("overview");$("ovManualIp").focus()};
 
 /* ---- 5-Step Fullscreen First-Run Setup Wizard ---- */
 let wizSyncedStep=0;
 function showWizard(step=1){wizStep=Math.max(1,Math.min(5,step));wizSyncedStep=0;$("firstRunWizard").hidden=false;renderWizardStep(true)}
 function hideWizard(markDone){$("firstRunWizard").hidden=true;wizSyncedStep=0;if(markDone)run(async()=>{await api("/api/config",{setup_completed:true});await refresh(true)})}
+document.querySelectorAll("[data-wstep]").forEach(s=>s.onclick=()=>showWizard(Number(s.dataset.wstep)));
 function renderWizardStep(forceSync=false){
  document.querySelectorAll("[data-wpanel]").forEach(p=>p.hidden=Number(p.dataset.wpanel)!==wizStep);
  document.querySelectorAll("[data-wstep]").forEach(s=>{
   const n=Number(s.dataset.wstep);
   s.classList.toggle("current",n===wizStep);
   s.classList.toggle("done",n<wizStep);
+  s.setAttribute("aria-current",n===wizStep?"step":"false");
  });
  $("wizPrevBtn").disabled=wizStep===1;
  $("wizNextBtn").textContent=t(wizStep===5?"เสร็จสิ้น — เข้าหน้าหลัก":"ถัดไป");
@@ -450,7 +493,7 @@ function renderWizardStep(forceSync=false){
   const peers=state.companion?.discovered_obs||[];
   const cfgIp=(state.config.target_ip||"auto").trim();
   const hasIp=cfgIp!=="auto"&&cfgIp!=="";
-  $("wizStep1Status").textContent=hasIp?("เลือกเครื่องสตรีมแล้ว: "+cfgIp):peers.length?("พบเครื่อง OBS "+peers.length+" เครื่อง — กดเลือกด้านบน"):"กำลังค้นหาเครื่องสตรีมบนพอร์ต 48309…";
+  $("wizStep1Status").textContent=hasIp?t("เลือกเครื่องสตรีมแล้ว: "+cfgIp):peers.length?t("พบเครื่อง OBS "+peers.length+" เครื่อง — กดเลือกด้านบน"):t("กำลังค้นหาเครื่องสตรีมบนพอร์ต 48309…");
   const box=$("wizPeerList");const key=JSON.stringify([cfgIp,peers]);
   if(box.dataset.key!==key){
    box.dataset.key=key;box.replaceChildren();
@@ -458,7 +501,7 @@ function renderWizardStep(forceSync=false){
    for(const p of peers){
     const r=document.createElement("div");r.className="app-row"+(cfgIp===p.ip?" active":"");
     const lbl=document.createElement("span");lbl.setAttribute("data-no-i18n","");lbl.textContent=p.hostname+" · "+p.ip;
-    const b=document.createElement("button");b.className=cfgIp===p.ip?"btn":"btn primary";b.textContent=cfgIp===p.ip?"เลือกแล้ว":"เชื่อมต่อเครื่องนี้";
+    const b=document.createElement("button");b.className=cfgIp===p.ip?"btn":"btn primary";b.textContent=t(cfgIp===p.ip?"เลือกแล้ว":"เชื่อมต่อเครื่องนี้");
     b.onclick=()=>run(async()=>{await connectObsHost(p.ip);renderWizardStep(true)});
     r.append(lbl,b);box.append(r);
    }
@@ -467,18 +510,20 @@ function renderWizardStep(forceSync=false){
   if(needSync){
    wizSyncedStep=wizStep;
    options($("wizMic"),[{value:"",label:"ไม่ใช้ไมค์"},...(state.mics||[]).map(m=>({value:m.id,label:m.name,userValue:true}))],state.config.mic_device_id||"");
-   $("wizVoice").value=state.config.mic_dsp?.voice_preset==="raw"||state.config.mic_dsp?.voice_preset==="crisp"?state.config.mic_dsp.voice_preset:"broadcast";
+   const vp=state.config.mic_dsp?.voice_preset||"broadcast";
+   $("wizVoice").value=["raw","crisp","broadcast","custom"].includes(vp)?vp:"custom";
    options($("wizCamDev"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(state.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],state.config.camera.device_sym_link||"");
    $("wizCamEnabled").checked=!!state.config.camera.enabled;
-   $("wizCamHint").textContent=state.config.camera.enabled?"เปิดใช้งานกล้องแล้ว":"ปิดอยู่ — กดข้ามขั้นนี้หรือถัดไปได้เลย";
+   $("wizCamHint").textContent=t(state.config.camera.enabled?"เปิดใช้งานกล้องแล้ว":"ปิดอยู่ — กดข้ามขั้นนี้หรือถัดไปได้เลย");
   }
-  $("wizMicTestBtn").textContent=state.mic_test?"หยุดทดสอบไมค์":"ทดสอบไมค์";
+  $("wizMicTestBtn").textContent=t(state.mic_test?"หยุดทดสอบไมค์":"ทดสอบไมค์");
  }
 }
 async function connectObsHost(ip){
  if(state?.companion?.lan_ip&&ip===state.companion.lan_ip)throw Error("IP นี้คือเครื่องเกมตัวเอง — ใช้ IP ของเครื่องสตรีมแทน");
  await api("/api/config",{target_ip:ip});
  $("target").value=ip;$("netTarget").value=ip;$("obsPairHost").value=ip;$("ovManualIp").value=ip;
+ dirty.network=false;dirty.screen=false;
  await refresh(true);refreshObsBridge();toast("เลือกเครื่องสตรีม "+ip+" แล้ว","ok");
 }
 $("wizSkipAllBtn").onclick=()=>hideWizard(true);
@@ -486,14 +531,18 @@ $("wizPrevBtn").onclick=()=>showWizard(wizStep-1);
 $("wizSkipStepBtn").onclick=()=>{if(wizStep===5)hideWizard(true);else showWizard(wizStep+1)};
 $("wizNextBtn").onclick=()=>run(async()=>{
  if(wizStep===2&&$("wizDisplay").value){$("display").value=$("wizDisplay").value;$("fps").value=$("wizFps").value;await saveScreen()}
- if(wizStep===3){await api("/api/config",{mic_device_id:$("wizMic").value});await api("/api/voice_preset",{preset:$("wizVoice").value})}
+ if(wizStep===3){
+  await api("/api/config",{mic_device_id:$("wizMic").value});
+  if($("wizVoice").value!=="custom")await api("/api/voice_preset",{preset:$("wizVoice").value});
+ }
  if(wizStep===4&&state?.config?.camera){await api("/api/config",{camera:{...state.config.camera,enabled:$("wizCamEnabled").checked,device_sym_link:$("wizCamDev").value}})}
  if(wizStep===5)hideWizard(true);else showWizard(wizStep+1);
 });
 $("wizConnectIpBtn").onclick=()=>run(async()=>{const ip=$("wizManualIp").value.trim();if(!validIp(ip))throw Error("กรุณากรอก IPv4 ที่ถูกต้อง");await connectObsHost(ip);renderWizardStep(true)});
-$("wizLocalBtn").onclick=()=>run(async()=>{await api("/api/config",{target_ip:"127.0.0.1"});$("target").value="127.0.0.1";$("netTarget").value="127.0.0.1";$("obsPairHost").value="127.0.0.1";$("ovManualIp").value="127.0.0.1";await refresh(true);renderWizardStep(true);toast("เลือกเครื่องเดียวกันแล้ว","ok")});
+$("wizLocalBtn").onclick=()=>run(async()=>{await api("/api/config",{target_ip:"127.0.0.1"});$("target").value="127.0.0.1";$("netTarget").value="127.0.0.1";$("obsPairHost").value="127.0.0.1";$("ovManualIp").value="127.0.0.1";dirty.network=false;dirty.screen=false;await refresh(true);renderWizardStep(true);toast("เลือกเครื่องเดียวกันแล้ว","ok")});
 let wizPreviewUrl=null;
 $("wizPreviewScreenBtn").onclick=()=>run(async()=>{
+ if(!displayReady)await loadDisplays(true);
  const d=$("wizDisplay").value||$("display").value;if(!d)throw Error("ยังไม่พบหน้าจอ");
  const cfg={...(state?.config?.screen||{}),display:d,source_kind:"display"};
  const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(cfg)});
@@ -503,22 +552,33 @@ $("wizPreviewScreenBtn").onclick=()=>run(async()=>{
  $("wizScreenPreview").src=wizPreviewUrl;$("wizScreenPreview").hidden=false;$("wizScreenHint").hidden=true;
 });
 $("wizStartScreenBtn").onclick=()=>run(async()=>{
- const ip=state?.config?.target_ip;if(!ip||ip==="auto")throw Error("กลับไปขั้นที่ 1 เพื่อเลือกเครื่องสตรีมก่อน");
- if(!displayReady)await loadDisplays();
+ const ip=(state?.config?.target_ip||"").trim();
+ if(!ip||ip==="auto")throw Error("กลับไปขั้นที่ 1 เพื่อเลือกเครื่องสตรีมก่อน");
+ if(!displayReady)await loadDisplays(true);
  const d=$("wizDisplay").value||$("display").value;if(!d)throw Error("ยังไม่พบหน้าจอ");
- await api("/api/screen/config",{...(state.config.screen||{}),display:d,fps:Number($("wizFps").value),target_ip:ip});
+ const fps=Number($("wizFps").value)||60;
+ $("display").value=d;$("fps").value=String(fps);$("target").value=ip;
+ await api("/api/screen/config",{...(state.config.screen||{}),display:d,fps,target_ip:ip});
  await api("/api/screen/start",{display:d,target_ip:ip});
  await api("/api/stream",{streaming:true});
+ dirty.screen=false;
+ await refresh(true);
  toast("เริ่มส่งภาพและเสียงไปที่ "+ip+" แล้ว","ok");
 });
 $("wizMicTestBtn").onclick=()=>run(async()=>{await api("/api/mic_test",{enabled:!state.mic_test});await refresh()});
-$("wizCamEnabled").onchange=()=>$("wizCamHint").textContent=$("wizCamEnabled").checked?"เปิดใช้งานกล้องแล้ว":"ปิดอยู่ — กดข้ามขั้นนี้หรือถัดไปได้เลย";
-$("wizGenQrBtn").onclick=()=>run(async()=>{const r=await api("/api/deck/challenge",{});const u=r.qr_payload||r.deck_url;$("wizPinOut").textContent="PIN: "+r.pin;$("wizPinOut").hidden=false;renderQrInto($("wizQrSvg"),u,168);$("wizDeckHint").textContent=u;await loadDeckDevices()});
+$("wizCamEnabled").onchange=()=>$("wizCamHint").textContent=t($("wizCamEnabled").checked?"เปิดใช้งานกล้องแล้ว":"ปิดอยู่ — กดข้ามขั้นนี้หรือถัดไปได้เลย");
+$("wizGenQrBtn").onclick=()=>run(async()=>{
+ const r=await api("/api/deck/challenge",{});const u=r.qr_payload||r.deck_url;
+ $("wizPinOut").textContent="PIN: "+r.pin;$("wizPinOut").hidden=false;
+ renderQrInto($("wizQrSvg"),u,168);
+ $("wizDeckHint").textContent=t("สแกน QR ด้วยกล้องมือถือ หรือเปิดที่หน้า /deck แล้วกรอกรหัส PIN");
+ await loadDeckDevices();
+});
 $("reopenWizardBtn").onclick=()=>showWizard(1);
 $("reopenWizardRailBtn").onclick=()=>showWizard(1);
 
 /* ---- Displays & Screen Capture ---- */
-async function loadDisplays(){
+async function loadDisplays(throwOnError=false){
  try{
   const r=await api("/api/screen/displays");const list=r.displays||[];
   const items=list.map(d=>({value:d.id,label:`จอ ${d.index} (${d.width}×${d.height})`,userValue:false}));
@@ -526,10 +586,13 @@ async function loadDisplays(){
   const sel=items.some(i=>i.value===cur)?cur:(items[0]?.value||"");
   options($("display"),items,sel);options($("wizDisplay"),items,sel);
   $("display").disabled=!items.length;displayReady=!!items.length;displaysLoaded=true;
-  $("displayHint").textContent=items.length?(items.length+" จอพร้อมใช้"):"ไม่พบจอภาพ";
- }catch(_){}
+  $("displayHint").textContent=t(items.length?(items.length+" จอพร้อมใช้"):"ไม่พบจอภาพ");
+ }catch(e){
+  $("displayHint").textContent=t("ไม่พบจอภาพ");
+  if(throwOnError)throw e;
+ }
 }
-$("reloadDisplays").onclick=loadDisplays;
+$("reloadDisplays").onclick=()=>run(()=>loadDisplays(true));
 function syncPreset(){const vals=["width","fps","quality"].map(i=>Number($(i).value));for(const b of document.querySelectorAll("[data-preset]"))b.setAttribute("aria-pressed",String(presets[b.dataset.preset].every((v,i)=>v===vals[i])))}
 let screenSave=Promise.resolve();
 function screenPayload(overrides={}){
@@ -540,30 +603,32 @@ function screenPayload(overrides={}){
 async function loadWindowSources(){
  const r=await api("/api/screen/sources").catch(()=>({windows:[]}));
  const curHwnd=String(state?.config?.screen?.target_hwnd||"");
- const opts=(r.windows||[]).map(w=>{const o=document.createElement("option");o.value=w.hwnd;o.textContent=w.title+" ("+w.exe_name+")";o.dataset.exe=w.exe_name;o.dataset.title=w.title;o.dataset.dpi=w.dpi||0;return o});
+ const opts=(r.windows||[]).map(w=>{const o=document.createElement("option");o.value=w.hwnd;o.textContent=w.title+" ("+w.exe_name+")";o.dataset.exe=w.exe_name;o.dataset.title=w.title;o.dataset.dpi=w.dpi||0;o.setAttribute("data-no-i18n","");return o});
  $("targetWindow").replaceChildren(...opts);
  if(curHwnd&&[...$("targetWindow").options].some(o=>o.value===curHwnd))$("targetWindow").value=curHwnd;
 }
-function saveScreen(){
- const ip=$("target").value.trim();
- if(ip&&ip!=="auto"&&!validIp(ip))return Promise.reject(Error("ตรวจสอบ IPv4 เครื่องสตรีม"));
+function saveScreen(ipOverride){
+ const rawIp=ipOverride!==undefined?ipOverride:$("target").value.trim();
+ const ip=rawIp||"auto";
+ if(ip!=="auto"&&!validIp(ip))return Promise.reject(Error("ตรวจสอบ IPv4 เครื่องสตรีม"));
  if(!displayReady)return Promise.reject(Error("กรุณาเลือกจอภาพ"));
  const sc=state?.config?.screen||{};
  const kind=$("captureKind").value||"display";const wo=$("targetWindow").selectedOptions[0];
- const br=Math.max(0,Math.min(100,Math.round(Number($("bitrateMbps")?.value)||0)));
+ let br=Math.max(0,Math.min(100,Math.round(Number($("bitrateMbps")?.value)||0)));
+ if(br===1){br=2;$("bitrateMbps").value="2";toast("ต่ำสุด 2 Mbps (0 = อัตโนมัติ)")}
  const data={
   ...sc,
-  target_ip:ip||"auto",display:$("display").value,max_width:Number($("width").value),fps:Number($("fps").value),
+  target_ip:ip,display:$("display").value,max_width:Number($("width").value),fps:Number($("fps").value),
   quality:Number($("quality").value),adaptive:$("adaptive").checked,source_kind:kind,
   codec:$("videoCodec")?.value||"auto",video_transport:$("videoTransport")?.value||"auto",
-  bitrate_kbps:br===0?0:Math.max(2000,br*1000),
+  bitrate_kbps:br===0?0:br*1000,
   target_hwnd:kind==="window"?Number(wo?.value||0):0,target_exe:kind==="window"?(wo?.dataset.exe||""):"",
   target_title:kind==="window"?(wo?.dataset.title||""):"",target_dpi:kind==="window"?Number(wo?.dataset.dpi||0):0,
   region:kind==="region"?(sc.region||{x:0,y:0,w:1280,h:720}):null,
   privacy_masks:Array.isArray(sc.privacy_masks)?sc.privacy_masks:[]
  };
- $("saveMark").textContent="กำลังบันทึก…";
- screenSave=screenSave.catch(()=>{}).then(async()=>{try{await api("/api/screen/config",data);$("netTarget").value=ip;$("saveMark").textContent="บันทึกแล้ว"}catch(e){$("saveMark").textContent="บันทึกไม่สำเร็จ";throw e}});
+ $("saveMark").textContent=t("กำลังบันทึก…");
+ screenSave=screenSave.catch(()=>{}).then(async()=>{try{await api("/api/screen/config",data);$("target").value=ip==="auto"?"":ip;$("netTarget").value=ip==="auto"?"":ip;dirty.screen=false;$("saveMark").textContent=t("บันทึกแล้ว")}catch(e){$("saveMark").textContent=t("บันทึกไม่สำเร็จ");throw e}});
  return screenSave;
 }
 function changed(){if(!initialized)return;displayReady=!!$("display").value;syncPreset();run(async()=>{await saveScreen();await refresh()})}
@@ -571,15 +636,27 @@ document.querySelectorAll("[data-preset]").forEach(b=>b.onclick=()=>{const [w,f,
 $("quality").oninput=()=>$("qualityValue").textContent=$("quality").value;
 for(const id of ["display","width","fps","quality","adaptive","target","videoCodec","videoTransport","bitrateMbps","targetWindow"])$(id).onchange=changed;
 $("captureKind").onchange=async()=>{const k=$("captureKind").value;$("windowPickWrap").hidden=k!=="window";if(k==="window")await loadWindowSources();changed()};
-$("start").onclick=()=>run(async()=>{const ip=$("target").value.trim();if(!validIp(ip)){$("target").focus();throw Error("ระบุ IPv4 เครื่องสตรีมก่อน")}changing=true;try{await saveScreen();await api("/api/screen/start",{display:$("display").value,target_ip:ip})}finally{changing=false;await refresh()}});
+$("start").onclick=()=>run(async()=>{const ip=($("target").value.trim()||state?.config?.target_ip||"").trim();if(!validIp(ip)){setPage("overview");$("ovManualIp").focus();throw Error("ระบุ IPv4 เครื่องสตรีมก่อน")}changing=true;try{await saveScreen(ip);await api("/api/screen/start",{display:$("display").value,target_ip:ip})}finally{changing=false;await refresh()}});
 $("stop").onclick=()=>run(async()=>{await api("/api/screen/stop",{});await refresh()});
-$("ovStartAllBtn").onclick=()=>run(async()=>{const ip=state?.config?.target_ip;if(!ip||ip==="auto")return showWizard(1);if(!displayReady)await loadDisplays();const d=$("display").value||state?.config?.screen?.display;if(!d)throw Error("ยังไม่พบหน้าจอ");$("display").value=d;await saveScreen();await api("/api/screen/start",{display:d,target_ip:ip});await api("/api/stream",{streaming:true});await refresh(true);toast("เริ่มแชร์หน้าจอ + เสียงแล้ว","ok")});
+$("ovStartAllBtn").onclick=()=>run(async()=>{
+ const ip=($("ovManualIp").value.trim()||state?.config?.target_ip||"").trim();
+ if(!ip||ip==="auto"||!validIp(ip))return showWizard(1);
+ if(!displayReady)await loadDisplays(true);
+ const d=$("display").value||state?.config?.screen?.display;if(!d)throw Error("ยังไม่พบหน้าจอ");
+ $("display").value=d;
+ await saveScreen(ip);
+ await api("/api/screen/start",{display:d,target_ip:ip});
+ await api("/api/stream",{streaming:true});
+ await refresh(true);toast("เริ่มแชร์หน้าจอ + เสียงแล้ว","ok");
+});
 $("ovStopAllBtn").onclick=()=>run(async()=>{await api("/api/screen/stop",{});await api("/api/stream",{streaming:false});await refresh(true)});
 $("ovConnectBtn").onclick=()=>run(async()=>{const ip=$("ovManualIp").value.trim();if(!validIp(ip))throw Error("กรุณาระบุ IPv4 เช่น 192.168.1.41");await connectObsHost(ip)});
-$("copyIp").onclick=()=>run(async()=>{const ip=state?.companion?.lan_ip;if(!ip)throw Error("ยังไม่พบ IP");await navigator.clipboard.writeText(ip);toast("คัดลอก IP แล้ว","ok")});
-$("preflightBtn").onclick=()=>run(async()=>{const r=await api("/api/preflight/live");const issues=[];if(r.mic_clipping)issues.push("ไมค์คลิป");if(!r.panic_clear)issues.push("Panic เปิดอยู่");if(r.sensitive_windows?.length)issues.push("พบหน้าต่างอ่อนไหว "+r.sensitive_windows.length);$("preflightOut").textContent=issues.length?"ควรตรวจ: "+issues.join(" · "):"พร้อมไลฟ์ · Codec: "+r.video_codec+" · OBS Bridge: "+(r.obs_bridge_paired?"จับคู่แล้ว":"ยังไม่จับคู่")});
+async function copyLanIp(){const ip=state?.companion?.lan_ip;if(!ip)throw Error("ยังไม่พบ IP");await navigator.clipboard.writeText(ip);toast("คัดลอก IP แล้ว","ok")}
+$("copyIp").onclick=()=>run(copyLanIp);
+$("copyIpOv").onclick=()=>run(copyLanIp);
+$("preflightBtn").onclick=()=>run(async()=>{const r=await api("/api/preflight/live");const issues=[];if(r.mic_clipping)issues.push(t("ไมค์คลิป"));if(!r.panic_clear)issues.push(t("Panic เปิดอยู่"));if(r.sensitive_windows?.length)issues.push(t("พบหน้าต่างอ่อนไหว "+r.sensitive_windows.length));$("preflightOut").textContent=issues.length?t("ควรตรวจ: "+issues.join(" · ")):(t("พร้อมไลฟ์")+" · Codec: "+r.video_codec+" · OBS Bridge: "+t(r.obs_bridge_paired?"จับคู่แล้ว":"ยังไม่จับคู่"))});
 
-/* Visual Canvas Privacy Mask / Crop Drawer (live drag preview + per-mask delete) */
+/* Visual Canvas Privacy Mask / Crop Drawer */
 let dragStart=null,dragCur=null,previewBlobUrl=null,previewBaseImg=null;
 const cv=$("sourceDrawCanvas");
 function redrawPreviewCanvas(){
@@ -588,7 +665,7 @@ function redrawPreviewCanvas(){
  ctx.clearRect(0,0,cv.width,cv.height);
  ctx.drawImage(previewBaseImg,0,0);
  const masks=state?.config?.screen?.privacy_masks||[];
- ctx.fillStyle="rgba(7,11,18,0.88)";ctx.strokeStyle="#ef4444";ctx.lineWidth=2;
+ ctx.fillStyle="rgba(9,12,18,0.88)";ctx.strokeStyle="#ef4444";ctx.lineWidth=2;
  for(const m of masks){ctx.fillRect(m.x,m.y,m.w,m.h);ctx.strokeRect(m.x,m.y,m.w,m.h)}
  if(state?.config?.screen?.source_kind==="region"&&state.config.screen.region){
   const rg=state.config.screen.region;ctx.strokeStyle="#22c55e";ctx.lineWidth=3;ctx.setLineDash([8,6]);ctx.strokeRect(rg.x,rg.y,rg.w,rg.h);ctx.setLineDash([]);
@@ -596,19 +673,19 @@ function redrawPreviewCanvas(){
  if(dragStart&&dragCur){
   const x=Math.min(dragStart.x,dragCur.x),y=Math.min(dragStart.y,dragCur.y),w=Math.abs(dragCur.x-dragStart.x),h=Math.abs(dragCur.y-dragStart.y);
   const isCrop=$("drawMode").value==="crop";
-  ctx.fillStyle=isCrop?"rgba(34,197,94,0.18)":"rgba(239,68,68,0.28)";
+  ctx.fillStyle=isCrop?"rgba(34,197,94,0.18)":"rgba(220,38,38,0.28)";
   ctx.strokeStyle=isCrop?"#22c55e":"#ef4444";ctx.lineWidth=2;
   ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
  }
 }
 function renderMaskList(){
  const masks=state?.config?.screen?.privacy_masks||[];
- $("maskCountTag").textContent=masks.length+" กรอบ";
+ $("maskCountTag").textContent=t(masks.length+" กรอบ");
  const box=$("maskList");box.replaceChildren();box.hidden=masks.length===0;
  masks.forEach((m,i)=>{
   const row=document.createElement("div");row.className="mask-item";
-  const sp=document.createElement("span");sp.textContent=`#${i+1} (${m.x},${m.y}) ${m.w}×${m.h}`;
-  const del=document.createElement("button");del.className="btn sm danger";del.textContent="ลบ";
+  const sp=document.createElement("span");sp.setAttribute("data-no-i18n","");sp.textContent=`#${i+1} (${m.x},${m.y}) ${m.w}×${m.h}`;
+  const del=document.createElement("button");del.className="btn sm danger";del.textContent=t("ลบ");
   del.onclick=()=>run(async()=>{const next=masks.filter((_,idx)=>idx!==i);await api("/api/screen/config",screenPayload({privacy_masks:next}));await refresh(true);renderMaskList();redrawPreviewCanvas()});
   row.append(sp,del);box.append(row);
  });
@@ -644,7 +721,7 @@ function buildMixer(container,compact){
  if(!container)return;container.replaceChildren();
  for(const [key,label] of CHANNELS){
   const row=document.createElement("div");row.className="audio-row";row.dataset.channel=key;
-  row.innerHTML=`<div class="audio-head"><b>${label}</b><span class="row" style="gap:6px">${compact?"":'<span class="hint num db-readout">-∞ dB</span><span class="badge clip clip-badge" hidden>CLIP</span>'}<label class="switch" style="font-size:12px"><input type="checkbox" class="mute">ปิด</label></span></div><div class="range-line"><input class="gain" type="range" min="0" max="200"><output></output></div><div class="meter"><i data-meter="${key}_peak"></i></div>`;
+  row.innerHTML=`<div class="audio-head"><b>${label}</b><span class="row" style="gap:6px">${compact?"":'<span class="hint num db-readout" data-no-i18n>-∞ dB</span><span class="badge clip clip-badge" hidden data-no-i18n>CLIP</span>'}<label class="switch mute-sw" style="font-size:12px"><input type="checkbox" class="mute" aria-label="ปิดเสียง ${label}"><span>ปิดเสียง</span></label></span></div><div class="range-line"><input class="gain" type="range" min="0" max="200" aria-label="ระดับเสียง ${label}"><output data-no-i18n></output></div><div class="meter"><i data-meter="${key}_peak"></i></div>`;
   const gain=row.querySelector(".gain"),mute=row.querySelector(".mute"),out=row.querySelector("output");
   gain.oninput=()=>out.textContent=gain.value+"%";
   gain.onchange=()=>run(async()=>{await api("/api/config",{[key+"_volume_pct"]:+gain.value});toast("บันทึกระดับเสียงแล้ว","ok")});
@@ -665,19 +742,24 @@ function renderAudio(s){
  }
 }
 let appSignature="",savingApp=false;
-function saveApp(path,payload){return run(async()=>{savingApp=true;try{await api(path,payload)}finally{savingApp=false;appSignature="";await refresh(true)}})}
+const appBox=$("appRows");
+appBox.addEventListener("pointerdown",()=>draggingApp=true);
+window.addEventListener("pointerup",()=>draggingApp=false);
+window.addEventListener("pointercancel",()=>draggingApp=false);
+function saveApp(path,payload){return run(async()=>{savingApp=true;try{await api(path,payload)}finally{savingApp=false;appSignature="";await refresh(false)}})}
 $("privateNew").onchange=()=>saveApp("/api/config",{private_new_apps:$("privateNew").checked});
 function renderApps(s){
  const c=s.config,box=$("appRows"),routes=c.app_routes||{},vols=c.app_volumes_pct||{},ctrls=c.app_controls||{},blocked=new Set(c.private_audio_apps||[]);
  const apps=new Map((s.apps||[]).map(a=>[a.exe_name.toLowerCase(),a]));
  const keys=new Set([...apps.keys(),...Object.keys(routes),...Object.keys(vols),...Object.keys(ctrls),...blocked]);
- const sig=JSON.stringify([c.active_profile,c.private_new_apps,[...apps],routes,vols,ctrls,[...blocked]]);
- if(savingApp||sig===appSignature)return;appSignature=sig;$("privateNew").checked=!!c.private_new_apps;box.replaceChildren();
+ const sig=JSON.stringify([c.active_profile,c.private_new_apps,[...apps],routes,vols,ctrls,[...blocked],c.lang]);
+ if(savingApp||draggingApp||sig===appSignature)return;appSignature=sig;$("privateNew").checked=!!c.private_new_apps;box.replaceChildren();
  for(const key of keys){
   const app=apps.get(key),name=app?.exe_name||key,ctrl=ctrls[key]||{},row=document.createElement("div");row.className="app-strip";
-  row.innerHTML=`<div class="app-head"><span class="row" style="gap:7px"><img class="app-ico" width="18" height="18" alt="" hidden style="border-radius:4px"><b data-no-i18n></b></span><select></select></div><div class="app-level obs-lvl"><span>OBS</span><input type="range" min="0" max="200" step="0.5"><input type="number" min="0" max="200" step="0.5"><label class="switch"><input type="checkbox">ปิด</label></div><div class="app-level hp-lvl"><span>หูฟัง</span><input type="range" min="0" max="100" step="0.5"><input type="number" min="0" max="100" step="0.5"><label class="switch"><input type="checkbox">ปิด</label></div><div class="row-between"><label class="switch"><input class="lnk" type="checkbox">เชื่อมระดับ</label><label class="switch"><input class="plk" type="checkbox">กันส่วนตัว</label><button class="btn sm rst">คืน 100%</button></div>`;
+  row.innerHTML=`<div class="app-head"><span class="row" style="gap:7px"><img class="app-ico" width="18" height="18" alt="" hidden style="border-radius:4px;flex:none"><b data-no-i18n></b><span class="hint app-off" hidden>(ปิดอยู่)</span></span><select aria-label="ช่องเสียง ${name}"></select></div><div class="app-level obs-lvl"><span>OBS</span><input type="range" min="0" max="200" step="0.5" aria-label="ระดับเสียง OBS ${name}"><input type="number" min="0" max="200" step="0.5" aria-label="เปอร์เซ็นต์ OBS ${name}"><label class="switch mute-sw"><input type="checkbox" aria-label="ปิดเสียง OBS ${name}"><span>ปิดเสียง</span></label></div><div class="app-level hp-lvl"><span>หูฟัง</span><input type="range" min="0" max="100" step="0.5" aria-label="ระดับเสียง หูฟัง ${name}"><input type="number" min="0" max="100" step="0.5" aria-label="เปอร์เซ็นต์ หูฟัง ${name}"><label class="switch mute-sw"><input type="checkbox" aria-label="ปิดเสียงหูฟัง ${name}"><span>ปิดเสียง</span></label></div><div class="row-between"><label class="switch"><input class="lnk" type="checkbox"><span>เชื่อมระดับ</span></label><label class="switch"><input class="plk" type="checkbox"><span>กันส่วนตัว</span></label><button class="btn sm rst">คืน 100%</button></div>`;
   const ico=row.querySelector(".app-ico");if(app){ico.src="/api/icon?exe="+encodeURIComponent(key);ico.onload=()=>ico.hidden=false;ico.onerror=()=>ico.hidden=true}
-  row.querySelector("b").textContent=name+(app?"":" (ปิดอยู่)");
+  row.querySelector("b").textContent=name;
+  row.querySelector(".app-off").hidden=!!app;
   const sel=row.querySelector("select"),plk=row.querySelector(".plk"),lnk=row.querySelector(".lnk");
   const rt=routes[key]??(c.private_new_apps?"private":"game");plk.checked=sel.disabled=blocked.has(key);
   options(sel,[{value:"game",label:"เกม"},{value:"chat",label:"แชต"},{value:"music",label:"เพลง"},{value:"private",label:"ส่วนตัว"}],plk.checked?"private":rt);
@@ -691,28 +773,41 @@ function renderApps(s){
   lnk.checked=!!ctrl.linked;lnk.onchange=()=>chg("link",lnk.checked);row.querySelector(".rst").onclick=()=>chg("reset");
   box.append(row);
  }
- if(!keys.size)box.innerHTML='<p class="hint">เปิดเกมหรือเล่นเสียงจากแอป เพื่อให้ปรากฏในรายการนี้</p>';
+ if(!keys.size){const p=document.createElement("p");p.className="hint";p.textContent=t("เปิดเกมหรือเล่นเสียงจากแอป เพื่อให้ปรากฏในรายการนี้");box.append(p)}
 }
-function initMic(c){const m=c.mic_dsp,d=c.ducking;$("voicePreset").value=m.voice_preset;$("micMode").value=m.input_mode;const keys=Array.from({length:26},(_,i)=>({value:String(65+i),label:String.fromCharCode(65+i)}));if(!keys.some(k=>k.value===String(m.ptt_vk)))keys.push({value:String(m.ptt_vk),label:m.ptt_key_label||String(m.ptt_vk)});options($("pttKey"),keys,String(m.ptt_vk));$("micThreshold").value=m.threshold_db;$("noiseReduction").checked=m.rnnoise_enabled;$("highPass").checked=m.hpf_enabled;$("eqEnabled").checked=m.eq_enabled;$("eqLow").value=m.eq_low_db;$("eqMid").value=m.eq_mid_db;$("eqHigh").value=m.eq_high_db;$("compressor").checked=m.comp_enabled;$("limiter").checked=m.limiter_enabled;$("duckEnabled").checked=d.enabled;$("duckAmount").value=d.amount_db;$("duckTarget").value=d.target}
-function renderRules(c){const b=$("gameRules");b.replaceChildren();for(const r of c.game_profile_rules||[]){const row=document.createElement("div");row.className="app-row";const sp=document.createElement("span");sp.setAttribute("data-no-i18n","");sp.textContent=r.exe_name+" → "+r.profile_id;const del=document.createElement("button");del.className="btn sm";del.textContent="ลบ";del.onclick=()=>run(async()=>{await api("/api/game_rule/remove",{exe_name:r.exe_name});await refresh(true)});row.append(sp,del);b.append(row)}}
+function initMic(c){const m=c.mic_dsp,d=c.ducking;$("voicePreset").value=m.voice_preset;$("micMode").value=m.input_mode;const keys=Array.from({length:26},(_,i)=>({value:String(65+i),label:String.fromCharCode(65+i)}));if(!keys.some(k=>k.value===String(m.ptt_vk)))keys.push({value:String(m.ptt_vk),label:m.ptt_key_label||String(m.ptt_vk)});options($("pttKey"),keys,String(m.ptt_vk));$("micThreshold").value=m.threshold_db;$("noiseReduction").checked=m.rnnoise_enabled;$("highPass").checked=m.hpf_enabled;$("eqEnabled").checked=m.eq_enabled;$("eqLow").value=m.eq_low_db;$("eqMid").value=m.eq_mid_db;$("eqHigh").value=m.eq_high_db;$("compressor").checked=m.comp_enabled;$("limiter").checked=m.limiter_enabled;$("duckEnabled").checked=d.enabled;$("duckAmount").value=d.amount_db;$("duckTarget").value=d.target;dirty.mic=false}
+function renderRules(c){const b=$("gameRules");b.replaceChildren();for(const r of c.game_profile_rules||[]){const row=document.createElement("div");row.className="app-row";const sp=document.createElement("span");sp.setAttribute("data-no-i18n","");sp.textContent=r.exe_name+" → "+r.profile_id;const del=document.createElement("button");del.className="btn sm danger";del.textContent=t("ลบ");del.onclick=()=>run(async()=>{await api("/api/game_rule/remove",{exe_name:r.exe_name});await refresh(true)});row.append(sp,del);b.append(row)}}
 
-/* ---- Init & Render Status ---- */
+/* ---- Init & Render Status (Respects Dirty Sections!) ---- */
 function initForm(s){
  const c=s.config;if(window.PulseLocale)PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";
- const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||60);$("quality").value=sc.quality||85;$("qualityValue").textContent=$("quality").value;
- $("videoCodec").value=sc.codec||"auto";$("videoTransport").value=sc.video_transport||"auto";$("bitrateMbps").value=String(Math.round((Number(sc.bitrate_kbps)||0)/1000));
- $("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";if($("captureKind").value==="window")loadWindowSources();
- const ip=c.target_ip==="auto"?"":c.target_ip;$("target").value=ip;$("netTarget").value=ip;if(ip&&!$("obsPairHost").value)$("obsPairHost").value=ip;
+ const sc=c.screen||{};
+ if(!dirty.screen){
+  $("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||60);$("quality").value=sc.quality||85;$("qualityValue").textContent=$("quality").value;
+  $("videoCodec").value=sc.codec||"auto";$("videoTransport").value=sc.video_transport||"auto";$("bitrateMbps").value=String(Math.round((Number(sc.bitrate_kbps)||0)/1000));
+  $("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";if($("captureKind").value==="window")loadWindowSources();
+  const ip=c.target_ip==="auto"?"":c.target_ip;$("target").value=ip;if(ip&&!$("obsPairHost").value)$("obsPairHost").value=ip;
+ }
+ if(!dirty.network){
+  const ip=c.target_ip==="auto"?"":c.target_ip;$("netTarget").value=ip;
+  $("netMode").value=c.network_mode||"auto";$("fec").checked=c.fec_enabled;$("frameMs").value=String(c.frame_ms);
+ }
+ if(!dirty.system){
+  $("autoStart").checked=c.auto_start;$("standby").checked=c.obs_auto_standby;$("returnAudio").checked=c.return_enabled;
+ }
+ $("lite").checked=!!c.lite_mode;applyLiteMode(!!c.lite_mode);
+ if(!dirty.camera){
+  options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(s.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],c.camera.device_sym_link||"");
+  const cam=c.camera;$("cameraEnabled").checked=cam.enabled;$("cameraSize").value=cam.width+"x"+cam.height;$("cameraFps").value=String(cam.fps);$("mirror").checked=cam.mirror;$("privacy").checked=cam.privacy_muted;
+ }
+ if(!dirty.privacy){
+  const ps=c.privacy_shield||{};$("psEnabled").checked=ps.enabled!==false;$("psAutoSensitive").checked=ps.auto_detect_sensitive!==false;$("psKeywords").value=(ps.custom_keywords||[]).join(", ");
+ }
  const profiles=(c.profiles||[]).map(p=>({value:p.id,label:c.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)}));
  options($("profile"),profiles,c.active_profile);options($("gameProfile"),profiles,c.active_profile);
  options($("micDevice"),[{value:"",label:"ไม่เลือกไมค์"},...(s.mics||[]).map(m=>({value:m.id,label:m.name,userValue:true}))],c.mic_device_id||"");
- options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(s.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],c.camera.device_sym_link||"");
- const cam=c.camera;$("cameraEnabled").checked=cam.enabled;$("cameraSize").value=cam.width+"x"+cam.height;$("cameraFps").value=String(cam.fps);$("mirror").checked=cam.mirror;$("privacy").checked=cam.privacy_muted;
- $("netMode").value=c.network_mode||"auto";$("fec").checked=c.fec_enabled;$("frameMs").value=String(c.frame_ms);$("autoStart").checked=c.auto_start;$("standby").checked=c.obs_auto_standby;$("returnAudio").checked=c.return_enabled;
- $("lite").checked=!!c.lite_mode;applyLiteMode(!!c.lite_mode);
- const ps=c.privacy_shield||{};$("psEnabled").checked=ps.enabled!==false;$("psAutoSensitive").checked=ps.auto_detect_sensitive!==false;$("psKeywords").value=(ps.custom_keywords||[]).join(", ");
  renderMaskList();
- syncPreset();initMic(c);renderRules(c);renderAudio(s);renderApps(s);
+ syncPreset();if(!dirty.mic)initMic(c);renderRules(c);renderAudio(s);renderApps(s);
 }
 function renderStatus(s){
  const sc=s.screen,conn=!!sc.connected,live=!!(sc.active&&conn&&sc.frames>0&&!sc.error);
@@ -723,51 +818,57 @@ function renderStatus(s){
  $("pillCodec").textContent=(cMap[sc.video_codec]||"JPEG")+" · "+(sc.video_transport_active==="udp-fec"?"UDP+FEC":"TCP");
  $("pillFps").textContent=(live?sc.fps:0)+" fps";
  $("pillMbps").textContent=(live?(sc.kbps/1000).toFixed(1):"0.0")+" Mbps";
- $("ovTarget").textContent=tIp==="auto"?"ยังไม่เลือก":tIp;
- $("ovVideo").textContent=live?(sc.width+"×"+sc.height+" @ "+sc.fps):(sc.active?"รอ OBS…":"พักอยู่");
+ $("ovTarget").textContent=tIp==="auto"?t("ยังไม่เลือก"):tIp;
+ $("screenHostDisplay").textContent=tIp==="auto"?t("ยังไม่เลือก"):tIp;
+ $("ovVideo").textContent=live?(sc.width+"×"+sc.height+" @ "+sc.fps):t(sc.active?"รอ OBS…":"พักอยู่");
  $("ovTransport").textContent=(sc.video_transport_active==="udp-fec"?"UDP+FEC":"TCP")+" · "+(cMap[sc.video_codec]||"JPEG");
  $("ovSelfIp").textContent=ip||"—";
- $("ovSubtitle").textContent=live?("กำลังส่งภาพและเสียงไปที่ "+tIp):tIp==="auto"?"เลือกเครื่องสตรีมด้านล่างเพื่อเริ่มใช้งาน":"พร้อมเริ่มแชร์ไปยัง "+tIp;
+ $("ovSubtitle").textContent=live?t("กำลังส่งภาพและเสียงไปที่ "+tIp):tIp==="auto"?t("เลือกเครื่องสตรีมด้านล่างเพื่อเริ่มใช้งาน"):t("พร้อมเริ่มแชร์ไปยัง "+tIp);
  $("ovStartAllBtn").hidden=!!(sc.active||s.streaming);
  $("ovStopAllBtn").hidden=!(sc.active||s.streaming);
  $("start").hidden=sc.active;$("stop").hidden=!sc.active;$("start").disabled=changing||!displayReady;
- $("screenStatus").textContent=sc.error||(live?"กำลังส่งไปยัง "+tIp:sc.active?("รอ OBS ("+tIp+") ต่อเข้าที่ "+(ip||"IP")+":"+port):"เลือกจอและเริ่มส่งภาพเข้า OBS");
- $("captureTag").textContent=live?(sc.width+"×"+sc.height+" · "+sc.fps+" fps"):("สูงสุด "+$("width").value+"p · "+$("fps").value+" fps");
+ $("screenStatus").textContent=sc.error||(live?t("กำลังส่งไปยัง "+tIp):sc.active?t("รอ OBS ("+tIp+") ต่อเข้าที่ "+(ip||"IP")+":"+port):t("เลือกจอและเริ่มส่งภาพเข้า OBS"));
+ $("captureTag").textContent=live?(sc.width+"×"+sc.height+" · "+sc.fps+" fps"):t("สูงสุด "+$("width").value+"p · "+$("fps").value+" fps");
  $("modeTag").textContent=({lan:"LAN",wifi:"Wi-Fi"})[s.companion.detected_link_type]||"LAN/Wi-Fi";
- $("gameIp").textContent=$("netIp").textContent=ip||"—";$("port").textContent=port;$("hostName").textContent=s.companion.hostname||"—";
+ $("gameIp").textContent=$("netIp").textContent=$("ovGameIpInline").textContent=ip||"—";
+ $("port").textContent=port;$("hostName").textContent=s.companion.hostname||"—";
  $("deckUrl").textContent=ip?("http://"+ip+":"+port+"/deck"):"http://127.0.0.1:"+port+"/deck";
- $("version").textContent=$("railVer").textContent="v"+(s.version||"3.2.0");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"3.2.1");
  $("audioStream").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
  const heldPriv=!!s.audio_capabilities?.app_audio_held_for_privacy;
  $("audioCapability").hidden=!heldPriv;
  if(heldPriv)$("audioCapability").textContent=t("พักเสียงแอปเพื่อความเป็นส่วนตัว: แหล่งเสียง Windows รวมโปรเซสลูก จึงยังแยกสิทธิ์ไม่ได้ แบบจำลองมิกเซอร์ผ่านแล้ว แต่ยังไม่ใช่เสียงแอปจริง ไมค์ที่อนุญาตยังแยกได้");
  $("micTest").textContent=t(s.mic_test?"หยุดทดสอบไมค์":"ทดสอบไมค์");
- $("cameraHealth").textContent=s.camera_status?.last_error||(s.camera_status?.active?"กล้องทำงาน":"กล้องพักอยู่");
+ $("cameraHealth").textContent=s.camera_status?.last_error||t(s.camera_status?.active?"กล้องทำงาน":"กล้องพักอยู่");
  $("panic").hidden=!!s.config.panic_active;$("exitPanic").hidden=!s.config.panic_active;
  $("deckMute").disabled=!!s.config.mic_muted;$("deckUnmute").disabled=!!s.config.panic_active||!s.config.mic_muted;
- $("deckStatus").textContent=s.config.panic_active?"โหมดฉุกเฉิน BRB · หยุดส่งทั้งหมด":s.config.mic_muted?"ไมค์ปิดอยู่":"ไมค์พร้อมทำงาน";
+ $("deckStatus").textContent=t(s.config.panic_active?"โหมดฉุกเฉิน BRB · หยุดส่งทั้งหมด":s.config.mic_muted?"ไมค์ปิดอยู่":"ไมค์พร้อมทำงาน");
  $("barMicMeter").style.width=Math.min(100,(Number(s.mic_peak)||0)*100)+"%";
+ const busyNet=!!(s.streaming||sc.active);
+ $("preflightNetBtn").disabled=busyNet;
+ $("preflightNetBtn").title=busyNet?t("หยุดแชร์จอ/เสียงก่อนทดสอบความหน่วง"):"";
+ if(busyNet&&!$("netPreflightResult").textContent)$("netPreflightResult").textContent=t("หยุดแชร์จอ/เสียงก่อนทดสอบความหน่วง");
  if($("wizMicBar")&&!$("firstRunWizard").hidden){$("wizMicBar").style.width=Math.min(100,(Number(s.mic_peak)||0)*100)+"%";const v=Number(s.mic_peak)||0;$("wizMicDb").textContent=v>0.0005?(20*Math.log10(v)).toFixed(1)+" dB":"-∞ dB";renderWizardStep(false)}
  if(s.update_info){
-  const u=s.update_info;$("updateStatus").textContent=u.message||"พร้อมตรวจอัปเดต";$("installUpdateBtn").hidden=u.state!=="available";
+  const u=s.update_info;$("updateStatus").textContent=u.message||t("พร้อมตรวจอัปเดต");$("installUpdateBtn").hidden=u.state!=="available";
   const show=u.state==="available"||u.state==="downloading"||u.state==="installing"||u.state==="error";
   $("updateBanner").hidden=!show;
   if(show){
-   $("updateBannerText").textContent=u.state==="available"?("พบเวอร์ชันใหม่ "+u.latest_version+" — อัปเดตผ่านแอพได้เลย ไม่ต้องติดตั้งใหม่"):u.message;
+   $("updateBannerText").textContent=u.state==="available"?t("พบเวอร์ชันใหม่ "+u.latest_version+" — อัปเดตผ่านแอพได้เลย ไม่ต้องติดตั้งใหม่"):u.message;
    $("updateBannerBtn").hidden=u.state!=="available";
   }
  }
  // Discovered OBS Peers
- const peers=s.companion.discovered_obs||[],pk=JSON.stringify([tIp,peers.map(p=>[p.ip,p.hostname])]);
+ const peers=s.companion.discovered_obs||[],pk=JSON.stringify([tIp,peers.map(p=>[p.ip,p.hostname]),s.config.lang]);
  if($("obsPeers").dataset.key!==pk){
   $("obsPeers").dataset.key=pk;$("obsPeers").replaceChildren(...peers.map(p=>{const o=document.createElement("option");o.value=p.ip;o.label=p.hostname;return o}));
-  $("netPeerBadge").textContent=peers.length?("พบ "+peers.length+" เครื่อง"):"กำลังค้นหา";
+  $("netPeerBadge").textContent=t(peers.length?("พบ "+peers.length+" เครื่อง"):"กำลังค้นหา");
   const box=$("obsPeerCards");box.replaceChildren();
-  if(!peers.length)box.innerHTML='<p class="hint">ยังไม่พบ OBS อื่น — เปิด OBS ที่มีปลั๊กอิน PulseLune Studio (พอร์ต 48309) หรือกรอก IP ด้านล่าง</p>';
+  if(!peers.length){const p=document.createElement("p");p.className="hint";p.textContent=t("ยังไม่พบ OBS อื่น — เปิด OBS ที่มีปลั๊กอิน PulseLune Studio (พอร์ต 48309) หรือกรอก IP ด้านล่าง");box.append(p)}
   else for(const p of peers){
    const r=document.createElement("div");r.className="app-row"+(tIp===p.ip?" active":"");
-   const lbl=document.createElement("span");lbl.setAttribute("data-no-i18n","");lbl.textContent=p.hostname+" · "+p.ip+(tIp===p.ip?" (เชื่อมต่ออยู่)":"");
-   const b=document.createElement("button");b.className=tIp===p.ip?"btn sm":"btn sm primary";b.textContent=tIp===p.ip?"เลือกแล้ว":"เชื่อมต่อเครื่องนี้";
+   const lbl=document.createElement("span");lbl.setAttribute("data-no-i18n","");lbl.textContent=p.hostname+" · "+p.ip+(tIp===p.ip?" ("+t("เชื่อมต่อแล้ว")+")":"");
+   const b=document.createElement("button");b.className=tIp===p.ip?"btn sm":"btn sm primary";b.textContent=t(tIp===p.ip?"เลือกแล้ว":"เชื่อมต่อเครื่องนี้");
    b.onclick=()=>run(()=>connectObsHost(p.ip));r.append(lbl,b);box.append(r);
   }
  }
@@ -805,7 +906,7 @@ function syncAudioPanel(s){
    if(document.activeElement!==g){g.value=s.config[k+"_volume_pct"];row.querySelector("output").textContent=Math.round(g.value)+"%"}
   });
  }
- if(page==="audio"&&!$("appRows").contains(document.activeElement))renderApps(s);
+ if(page==="audio"&&!draggingApp&&!$("appRows").contains(document.activeElement))renderApps(s);
 }
 
 /* ---- OBS Bridge / Deck / System Actions ---- */
@@ -813,25 +914,25 @@ async function refreshObsBridge(){
  try{
   const r=await api("/api/obs/status");const liveOk=!!(r.paired&&r.reachable&&r.status);
   $("obsBridgeControls").hidden=!liveOk;$("obsBridgePairBox").hidden=liveOk;
-  if(!r.paired){$("obsBridgeSummary").textContent=r.reachable?("พบ OBS Bridge ที่ "+r.bridge_addr+" · กรอก PIN เพื่อเชื่อม"):"ยังไม่ได้จับคู่กับปลั๊กอิน OBS — ใช้งานเสียงและภาพได้ทันทีหลังเลือกเครื่องสตรีม";return}
-  if(!r.reachable||!r.status){$("obsBridgeSummary").textContent="ติดต่อ OBS ไม่ได้ ("+(r.error||r.bridge_addr)+")";return}
+  if(!r.paired){$("obsBridgeSummary").textContent=r.reachable?t("พบ OBS Bridge ที่ "+r.bridge_addr+" · กรอก PIN เพื่อเชื่อม"):t("ยังไม่ได้จับคู่กับปลั๊กอิน OBS — ใช้งานเสียงและภาพได้ทันทีหลังเลือกเครื่องสตรีม");return}
+  if(!r.reachable||!r.status){$("obsBridgeSummary").textContent=t("ติดต่อ OBS ไม่ได้ ("+(r.error||r.bridge_addr)+")");return}
   const st=r.status;const tags=[st.current_scene||"—"];if(st.recording)tags.push("REC");if(st.streaming)tags.push("LIVE");if(st.replay_active)tags.push("Replay ON");
-  $("obsBridgeSummary").textContent="เชื่อมต่อ OBS แล้ว · "+tags.join(" · ");
-  if(Array.isArray(st.scenes)){$("obsSceneSelect").replaceChildren(...st.scenes.map(n=>{const o=document.createElement("option");o.value=n;o.textContent=n;return o}));if(st.current_scene)$("obsSceneSelect").value=st.current_scene}
+  $("obsBridgeSummary").textContent=t("เชื่อมต่อ OBS แล้ว · "+tags.join(" · "));
+  if(Array.isArray(st.scenes)){$("obsSceneSelect").replaceChildren(...st.scenes.map(n=>{const o=document.createElement("option");o.value=n;o.textContent=n;o.setAttribute("data-no-i18n","");return o}));if(st.current_scene)$("obsSceneSelect").value=st.current_scene}
  }catch(_){}
 }
 function renderQrInto(el,url,size){el.replaceChildren();if(window.PulseQR){try{el.append(PulseQR.toSvgElement(url,size||164))}catch(_){el.textContent=url}}else el.textContent=url}
 async function loadDeckDevices(){
  try{
   const r=await api("/api/deck/devices");const box=$("deckDeviceList");box.replaceChildren();
-  for(const d of r.devices||[]){const row=document.createElement("div");row.className="app-row";const sp=document.createElement("span");sp.textContent=d.name;const b=document.createElement("button");b.className="btn sm danger";b.textContent="ยกเลิก";b.onclick=()=>run(async()=>{await api("/api/deck/revoke",{device_id:d.device_id});await loadDeckDevices()});row.append(sp,b);box.append(row)}
+  for(const d of r.devices||[]){const row=document.createElement("div");row.className="app-row";const sp=document.createElement("span");sp.setAttribute("data-no-i18n","");sp.textContent=d.name;const b=document.createElement("button");b.className="btn sm danger";b.textContent=t("ยกเลิกสิทธิ์");b.onclick=()=>run(async()=>{await api("/api/deck/revoke",{device_id:d.device_id});await loadDeckDevices()});row.append(sp,b);box.append(row)}
  }catch(_){}
 }
 $("obsRefreshBtn").onclick=refreshObsBridge;
 $("obsSwitchSceneBtn").onclick=()=>run(async()=>{await api("/api/obs/command",{action:"scene_switch",scene:$("obsSceneSelect").value});await refreshObsBridge();toast("สลับฉากแล้ว","ok")});
 $("obsReplaySaveBtn").onclick=()=>run(async()=>{await api("/api/obs/command",{action:"replay_save"});toast("บันทึก Replay แล้ว","ok")});
 $("obsRecStartBtn").onclick=()=>run(async()=>{await api("/api/obs/command",{action:"record_start"});await refreshObsBridge();toast("เริ่มอัดคลิปแล้ว","ok")});
-$("obsRecStopBtn").onclick=()=>run(async()=>{if(!confirm("ยืนยันหยุดบันทึกวิดีโอ?"))return;await api("/api/obs/command",{action:"record_stop",confirmed:true});await refreshObsBridge();toast("หยุดอัดแล้ว","ok")});
+$("obsRecStopBtn").onclick=()=>run(async()=>{if(!(await askConfirm("ยืนยันหยุดบันทึกวิดีโอ?",true)))return;await api("/api/obs/command",{action:"record_stop",confirmed:true});await refreshObsBridge();toast("หยุดอัดแล้ว","ok")});
 $("obsUnpairBtn").onclick=()=>run(async()=>{await api("/api/obs/unpair",{});await refreshObsBridge()});
 $("obsPairPinBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{host:$("obsPairHost").value.trim(),pin:$("obsPairPin").value.trim()});$("obsPairPin").value="";await refreshObsBridge();toast("จับคู่ OBS Bridge สำเร็จ","ok")});
 $("obsPairLocalBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{auto_local:true});await refreshObsBridge();toast("จับคู่เครื่องเดียวกันสำเร็จ","ok")});
@@ -842,23 +943,26 @@ $("genDeckPin").onclick=()=>run(async()=>{
 });
 $("openDeckLocal").onclick=()=>window.open("/deck","_blank","noopener");
 
+const DECK_ALLOWED=/^(toggle_mic_mute|set_mic_muted:(true|false)|toggle_cam_privacy|set_cam_privacy:(true|false)|set_bus_muted:(game|chat|music|mic):(true|false)|set_bus_vol:(game|chat|music|mic):\d{1,3}|obs_scene:.+|obs_replay_save|obs_record_start|obs_record_stop|live_start|live_stop|panic_on|panic_off)$/;
 let editLayout=null,editPageIdx=0;
 function renderDeckEd(){
  const b=$("deckEditorList"),sel=$("deckEdPage");if(!b||!editLayout)return;
  const pages=editLayout.pages||[];
  if(!pages.length)return;
  editPageIdx=Math.max(0,Math.min(pages.length-1,editPageIdx));
- sel.replaceChildren(...pages.map((p,idx)=>{const o=document.createElement("option");o.value=String(idx);o.textContent=(state?.config?.lang==="en"?p.title_en:p.title_th)||p.id;return o}));
+ sel.replaceChildren(...pages.map((p,idx)=>{const o=document.createElement("option");o.value=String(idx);o.textContent=(state?.config?.lang==="en"?p.title_en:p.title_th)||p.id;o.setAttribute("data-no-i18n","");return o}));
  sel.value=String(editPageIdx);
  b.replaceChildren();
  const pg=pages[editPageIdx];
  pg.buttons.forEach((btn,i)=>{
-  const r=document.createElement("div");r.className="row";
-  const lTh=document.createElement("input");lTh.value=btn.label_th;lTh.placeholder="TH";lTh.style.flex="1";lTh.setAttribute("data-no-i18n","");lTh.oninput=()=>{btn.label_th=lTh.value};
-  const lEn=document.createElement("input");lEn.value=btn.label_en||"";lEn.placeholder="EN";lEn.style.flex="1";lEn.setAttribute("data-no-i18n","");lEn.oninput=()=>{btn.label_en=lEn.value};
-  const c=document.createElement("input");c.type="color";c.value=/^#[0-9a-f]{6}$/i.test(btn.color)?btn.color:"#38bdf8";c.oninput=()=>btn.color=c.value;
-  const d=document.createElement("button");d.className="btn sm danger";d.textContent="ลบ";d.onclick=()=>{pg.buttons.splice(i,1);renderDeckEd()};
-  r.append(lTh,lEn,c,d);b.append(r);
+  const r=document.createElement("div");r.className="deck-ed-row";
+  const lTh=document.createElement("input");lTh.value=btn.label_th;lTh.placeholder="TH";lTh.setAttribute("aria-label",t("ชื่อปุ่ม (TH)"));lTh.setAttribute("data-no-i18n","");lTh.oninput=()=>{btn.label_th=lTh.value};
+  const lEn=document.createElement("input");lEn.value=btn.label_en||"";lEn.placeholder="EN";lEn.setAttribute("aria-label",t("ชื่อปุ่ม (EN)"));lEn.setAttribute("data-no-i18n","");lEn.oninput=()=>{btn.label_en=lEn.value};
+  const c=document.createElement("input");c.type="color";c.value=/^#[0-9a-f]{6}$/i.test(btn.color)?btn.color:"#38bdf8";c.setAttribute("aria-label",t("สีปุ่ม"));c.oninput=()=>btn.color=c.value;
+  const up=document.createElement("button");up.className="icon-btn";up.style.width="30px";up.style.height="30px";up.disabled=i===0;up.setAttribute("aria-label",t("ย้ายขึ้น"));up.innerHTML='<svg class="icon" style="width:14px;height:14px"><use href="#i-up"/></svg>';up.onclick=()=>{[pg.buttons[i-1],pg.buttons[i]]=[pg.buttons[i],pg.buttons[i-1]];renderDeckEd()};
+  const dn=document.createElement("button");dn.className="icon-btn";dn.style.width="30px";dn.style.height="30px";dn.disabled=i===pg.buttons.length-1;dn.setAttribute("aria-label",t("ย้ายลง"));dn.innerHTML='<svg class="icon" style="width:14px;height:14px"><use href="#i-down"/></svg>';dn.onclick=()=>{[pg.buttons[i+1],pg.buttons[i]]=[pg.buttons[i],pg.buttons[i+1]];renderDeckEd()};
+  const d=document.createElement("button");d.className="btn sm danger";d.textContent=t("ลบ");d.onclick=()=>{pg.buttons.splice(i,1);renderDeckEd()};
+  r.append(lTh,lEn,c,up,dn,d);b.append(r);
  });
 }
 $("deckEdPage").onchange=()=>{editPageIdx=Number($("deckEdPage").value)||0;renderDeckEd()};
@@ -867,28 +971,44 @@ $("addDeckCustomBtn").onclick=()=>{
  if(!editLayout)return toast("กดโหลดผังก่อน","bad");
  const l=$("newDeckBtnLabel").value.trim(),le=$("newDeckBtnLabelEn").value.trim()||l,a=$("newDeckBtnAction").value.trim(),perm=$("newDeckBtnPerm").value;
  if(!l||!a)return toast("กรอกชื่อและคำสั่ง","bad");
- const tgt=a.startsWith("obs_")||a==="live_start"||a==="live_stop"?"obs":a==="panic_on"?"both":"sender";
- editLayout.pages[editPageIdx].buttons.push({id:"c-"+Date.now(),label_th:l,label_en:le,icon:"star",color:"#38bdf8",target:tgt,action:a,required_perm:perm,confirm_required:$("newDeckBtnConfirm").checked||a==="obs_record_stop"||a==="live_start"||a==="live_stop"});
+ if(!DECK_ALLOWED.test(a))return toast("คำสั่งไม่ถูกต้อง","bad");
+ const tgt=a.startsWith("obs_")||a==="live_start"||a==="live_stop"?"obs":a==="panic_on"||a==="panic_off"?"both":"sender";
+ editLayout.pages[editPageIdx].buttons.push({id:"c-"+Date.now(),label_th:l,label_en:le,icon:$("newDeckBtnIcon").value||"bolt",color:$("newDeckBtnColor").value||"#38bdf8",target:tgt,action:a,required_perm:perm,confirm_required:$("newDeckBtnConfirm").checked||a==="obs_record_stop"||a==="live_start"||a==="live_stop"});
  $("newDeckBtnLabel").value="";$("newDeckBtnLabelEn").value="";$("newDeckBtnAction").value="";$("newDeckBtnConfirm").checked=false;renderDeckEd();
 };
 $("saveDeckLayoutBtn").onclick=()=>run(async()=>{if(!editLayout)return toast("กดโหลดผังก่อน","bad");await api("/api/deck/layout",editLayout);toast("บันทึกผัง Deck แล้ว","ok")});
 
+const FIELD_LABELS={game_volume_pct:"เกม → OBS",chat_volume_pct:"แชต → OBS",music_volume_pct:"เพลง → OBS",mic_volume_pct:"ไมค์ → OBS",app_routes:"ช่องเสียงรายแอป",app_volumes_pct:"ระดับเสียงรายแอป",mic_dsp:"การปรับแต่งไมโครโฟน",ducking:"ลดเสียงขณะพูด"};
 let profPreview=null;
-$("profile").onchange=()=>run(async()=>{const id=$("profile").value;const pv=await api("/api/profile/preview",{id});profPreview={id,expected_version:pv.version};const ul=$("profileChanges");ul.replaceChildren();for(const [k,v] of Object.entries(pv.changes||{})){const li=document.createElement("li");li.textContent=k+": "+(typeof v.after==="object"?"อัปเดตตามโปรไฟล์":v.before+" → "+v.after);ul.append(li)}$("profileConfirm").showModal();$("profile").value=state.config.active_profile});
+$("profile").onchange=()=>run(async()=>{
+ const id=$("profile").value;const pv=await api("/api/profile/preview",{id});profPreview={id,expected_version:pv.version};
+ const ul=$("profileChanges");ul.replaceChildren();
+ const entries=Object.entries(pv.changes||{});
+ $("applyProfile").disabled=entries.length===0;
+ if(!entries.length){const li=document.createElement("li");li.textContent=t("มิกซ์ตรงกับค่าปัจจุบัน");ul.append(li)}
+ else for(const [k,v] of entries){const li=document.createElement("li");li.textContent=t(FIELD_LABELS[k]||k)+": "+(typeof v.after==="object"?t("อัปเดตตามโปรไฟล์"):v.before+" → "+v.after);ul.append(li)}
+ $("profileConfirm").showModal();$("profile").value=state.config.active_profile;
+});
 $("cancelProfile").onclick=()=>{$("profileConfirm").close();profPreview=null};
 $("applyProfile").onclick=()=>run(async()=>{if(!profPreview)return;await api("/api/profile",profPreview);$("profileConfirm").close();await refresh(true);toast("เปลี่ยนโปรไฟล์แล้ว","ok")});
 $("undoProfile").onclick=()=>run(async()=>{await api("/api/profile/undo",{});await refresh(true);toast("ย้อนค่ามิกซ์แล้ว","ok")});
 $("createProfile").onclick=()=>run(async()=>{const n=$("profileName").value.trim();if(!n)throw Error("ระบุชื่อโปรไฟล์");await api("/api/profile/create",{name:n});$("profileName").value="";await refresh(true);toast("สร้างโปรไฟล์แล้ว","ok")});
-$("voicePreset").onchange=()=>run(async()=>{if($("voicePreset").value!=="custom"){await api("/api/voice_preset",{preset:$("voicePreset").value});await refresh(true);toast("เปลี่ยนโทนเสียงแล้ว","ok")}});
-$("saveMic").onclick=()=>run(async()=>{const c=state.config,k=$("pttKey").selectedOptions[0];await api("/api/config",{mic_dsp:{...c.mic_dsp,input_mode:$("micMode").value,ptt_vk:+k.value,ptt_key_label:k.textContent,threshold_db:+$("micThreshold").value,rnnoise_enabled:$("noiseReduction").checked,hpf_enabled:$("highPass").checked,eq_enabled:$("eqEnabled").checked,eq_low_db:+$("eqLow").value,eq_mid_db:+$("eqMid").value,eq_high_db:+$("eqHigh").value,comp_enabled:$("compressor").checked,limiter_enabled:$("limiter").checked,voice_preset:"custom"},ducking:{...c.ducking,enabled:$("duckEnabled").checked,target:$("duckTarget").value,amount_db:+$("duckAmount").value}});toast("บันทึกไมค์แล้ว","ok")});
+$("voicePreset").onchange=()=>run(async()=>{if($("voicePreset").value!=="custom"){await api("/api/voice_preset",{preset:$("voicePreset").value});dirty.mic=false;await refresh(true);toast("เปลี่ยนโทนเสียงแล้ว","ok")}});
+$("saveMic").onclick=()=>run(async()=>{
+ const c=state.config,k=$("pttKey").selectedOptions[0];
+ const pttVk=k?+k.value:(c.mic_dsp?.ptt_vk||78);
+ const pttLbl=k?k.textContent:(c.mic_dsp?.ptt_key_label||"N");
+ await api("/api/config",{mic_dsp:{...c.mic_dsp,input_mode:$("micMode").value,ptt_vk:pttVk,ptt_key_label:pttLbl,threshold_db:+$("micThreshold").value,rnnoise_enabled:$("noiseReduction").checked,hpf_enabled:$("highPass").checked,eq_enabled:$("eqEnabled").checked,eq_low_db:+$("eqLow").value,eq_mid_db:+$("eqMid").value,eq_high_db:+$("eqHigh").value,comp_enabled:$("compressor").checked,limiter_enabled:$("limiter").checked,voice_preset:"custom"},ducking:{...c.ducking,enabled:$("duckEnabled").checked,target:$("duckTarget").value,amount_db:+$("duckAmount").value}});
+ dirty.mic=false;await refresh(false);toast("บันทึกไมค์แล้ว","ok");
+});
 $("micDevice").onchange=()=>run(async()=>{await api("/api/config",{mic_device_id:$("micDevice").value});toast("เลือกไมค์แล้ว","ok")});
 $("micTest").onclick=()=>run(async()=>{await api("/api/mic_test",{enabled:!state.mic_test});await refresh()});
 $("audioStream").onclick=()=>run(async()=>{await api("/api/stream",{streaming:!state.streaming});await refresh()});
-$("saveCamera").onclick=()=>run(async()=>{const [w,h]=$("cameraSize").value.split("x").map(Number);await api("/api/config",{camera:{...state.config.camera,enabled:$("cameraEnabled").checked,device_sym_link:$("cameraDevice").value,width:w,height:h,fps:+$("cameraFps").value,mirror:$("mirror").checked,privacy_muted:$("privacy").checked}});toast("บันทึกกล้องแล้ว","ok")});
-function togglePreview(on){previewOn=on;$("preview").hidden=!on;if(on){$("preview").src="/api/cam/preview?t="+Date.now()}else{$("preview").removeAttribute("src")}$("previewButton").textContent=on?"ปิดตัวอย่าง":"เปิดตัวอย่าง"}
+$("saveCamera").onclick=()=>run(async()=>{const [w,h]=$("cameraSize").value.split("x").map(Number);await api("/api/config",{camera:{...state.config.camera,enabled:$("cameraEnabled").checked,device_sym_link:$("cameraDevice").value,width:w,height:h,fps:+$("cameraFps").value,mirror:$("mirror").checked,privacy_muted:$("privacy").checked}});dirty.camera=false;await refresh(false);toast("บันทึกกล้องแล้ว","ok")});
+function togglePreview(on){previewOn=on;$("preview").hidden=!on;$("camPreviewEmpty").hidden=on;if(on){$("preview").src="/api/cam/preview?t="+Date.now()}else{$("preview").removeAttribute("src")}$("previewButton").textContent=t(on?"ปิดตัวอย่าง":"เปิดตัวอย่าง")}
 $("previewButton").onclick=()=>togglePreview(!previewOn);
-$("saveNetwork").onclick=()=>run(async()=>{const ip=$("netTarget").value.trim();if(ip&&!validIp(ip))throw Error("ระบุ IPv4 ให้ถูกต้อง");await api("/api/config",{target_ip:ip||"auto",network_mode:$("netMode").value,fec_enabled:$("fec").checked,frame_ms:+$("frameMs").value});$("target").value=ip;toast("บันทึกเครือข่ายแล้ว","ok")});
-$("saveSystem").onclick=()=>run(async()=>{await api("/api/config",{auto_start:$("autoStart").checked,obs_auto_standby:$("standby").checked,return_enabled:$("returnAudio").checked});toast("บันทึกตั้งค่าแล้ว","ok")});
+$("saveNetwork").onclick=()=>run(async()=>{const ip=$("netTarget").value.trim();if(ip&&!validIp(ip))throw Error("ระบุ IPv4 ให้ถูกต้อง");await api("/api/config",{target_ip:ip||"auto",network_mode:$("netMode").value,fec_enabled:$("fec").checked,frame_ms:+$("frameMs").value});$("target").value=ip;dirty.network=false;dirty.screen=false;await refresh(false);toast("บันทึกเครือข่ายแล้ว","ok")});
+$("saveSystem").onclick=()=>run(async()=>{await api("/api/config",{auto_start:$("autoStart").checked,obs_auto_standby:$("standby").checked,return_enabled:$("returnAudio").checked});dirty.system=false;await refresh(false);toast("บันทึกตั้งค่าแล้ว","ok")});
 $("language").onchange=()=>run(async()=>{await api("/api/config",{lang:$("language").value});await refresh(true)});
 let pollTimer=null;
 function applyLiteMode(on){
@@ -900,10 +1020,10 @@ $("lite").onchange=()=>run(async()=>{const on=$("lite").checked;applyLiteMode(on
 $("savePrivacyShield").onclick=()=>run(async()=>{
  const kws=$("psKeywords").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,32);
  await api("/api/config",{privacy_shield:{enabled:$("psEnabled").checked,auto_detect_sensitive:$("psAutoSensitive").checked,custom_keywords:kws}});
- await refresh(true);toast("บันทึก Privacy Shield แล้ว","ok");
+ dirty.privacy=false;await refresh(false);toast("บันทึก Privacy Shield แล้ว","ok");
 });
 $("addRule").onclick=()=>run(async()=>{const e=$("gameExe").value.trim();if(!e)throw Error("ระบุชื่อไฟล์ .exe");await api("/api/game_rule/add",{exe_name:e,profile_id:$("gameProfile").value});$("gameExe").value="";await refresh(true)});
-$("checkUpdateBtn").onclick=()=>run(async()=>{await api("/api/check_update",{});setTimeout(()=>refresh(true),600);toast("กำลังตรวจอัปเดต…")});
+$("checkUpdateBtn").onclick=()=>run(async()=>{await api("/api/check_update",{});setTimeout(()=>refresh(false),600);toast("กำลังตรวจอัปเดต…")});
 $("installUpdateBtn").onclick=()=>run(async()=>{await api("/api/install_update",{});toast("กำลังดาวน์โหลดและติดตั้งอัตโนมัติ…")});
 $("updateBannerBtn").onclick=()=>$("installUpdateBtn").click();
 $("saveUpdateToken").onclick=()=>run(async()=>{await api("/api/update_token",{token:$("updateToken").value.trim()});$("updateToken").value="";toast("บันทึก Token แล้ว","ok")});
@@ -916,21 +1036,33 @@ $("preflightNetBtn").onclick=()=>run(async()=>{
 $("deckMute").onclick=()=>run(async()=>{await api("/api/config",{mic_muted:true});await refresh(true)});
 $("deckUnmute").onclick=()=>run(async()=>{await api("/api/config",{mic_muted:false});await refresh(true)});
 $("panic").onclick=()=>run(async()=>{await api("/api/panic",{active:true});if(previewOn)togglePreview(false);await refresh(true);toast("เปิดโหมดฉุกเฉิน BRB แล้ว","bad")});
-$("exitPanic").onclick=()=>run(async()=>{if(!confirm("ออกจากโหมดฉุกเฉิน?"))return;await api("/api/panic",{active:false,confirmed:true});await refresh(true)});
+$("exitPanic").onclick=()=>run(async()=>{if(!(await askConfirm("ออกจากโหมดฉุกเฉิน?",false)))return;await api("/api/panic",{active:false,confirmed:true});await refresh(true)});
 $("quitAppBtn").onclick=()=>run(async()=>{
- if(!confirm("ปิดโปรแกรม PulseLune Studio ทั้งหมด?"))return;
+ if(!(await askConfirm("ปิดโปรแกรม PulseLune Studio ทั้งหมด?",true)))return;
  const res=await fetch("/api/quit",{method:"POST"}).catch(()=>null);
  if(!res||!res.ok)throw Error("ส่งคำสั่งปิดโปรแกรมไม่สำเร็จ — ลองคลิกขวาไอคอนในถาดระบบแล้วเลือกออก");
  window.close();
- document.body.innerHTML="<div style='padding:48px;text-align:center;color:#94a3b8;font-family:sans-serif'>ปิด PulseLune Studio เรียบร้อยแล้ว</div>";
+ document.body.innerHTML=`<div style="display:grid;place-items:center;height:100vh;background:var(--canvas);color:var(--text-muted);font-family:var(--font);font-size:15px">${t("ปิด PulseLune Studio เรียบร้อยแล้ว")}</div>`;
 });
 
-/* Silent Audio Model Dialog */
+/* Silent Audio Model Dialog (uses real peaks[i].obs so Panic Mute shows 0%!) */
 let audioModel=null;
 async function renderAudioModel(panic){
- audioModel=await api("/api/audio/simulate",{apps:[{name:"Chat",obs_pct:100,control:{headphone_pct:100}},{name:"Game",obs_pct:100,control:{headphone_pct:100}}],panic:!!panic});
+ audioModel=await api("/api/audio/simulate",{apps:[{obs_pct:100,control:{headphone_pct:100}},{obs_pct:100,control:{headphone_pct:100}}],panic:!!panic});
  const b=$("modelRows");b.replaceChildren();
- (audioModel.apps||[]).forEach((a,i)=>{const c=document.createElement("div");c.className="panel";const bt=document.createElement("b");bt.textContent=["แชตจำลอง","เกมจำลอง"][i]||"แอป";const p=document.createElement("p");p.className="hint";p.style.marginTop="6px";p.textContent=`OBS ${a.obs_pct}% · หูฟัง ${a.control.headphone_pct}%`;c.append(bt,p);b.append(c)});
+ const peaks=audioModel.peaks||[];
+ (audioModel.apps||[]).forEach((a,i)=>{
+  const c=document.createElement("div");c.className="panel";
+  const bt=document.createElement("b");bt.textContent=t(["แชตจำลอง","เกมจำลอง"][i]||"แอปจำลอง");
+  const pk=peaks[i]||{};
+  const obsPct=typeof pk.obs==="number"?Math.round(pk.obs*100):(panic?0:a.obs_pct);
+  const hpPct=typeof pk.headphones==="number"?Math.round(pk.headphones*100):a.control.headphone_pct;
+  const p=document.createElement("p");p.className="hint num";p.style.marginTop="6px";
+  p.textContent=`OBS ${obsPct}% · ${t("หูฟัง")} ${hpPct}%`;
+  const bar=document.createElement("div");bar.className="meter";bar.style.marginTop="8px";
+  const fill=document.createElement("i");fill.style.width=Math.min(100,obsPct)+"%";bar.append(fill);
+  c.append(bt,p,bar);b.append(c);
+ });
 }
 $("openAudioModel").onclick=()=>run(async()=>{$("modelPanic").checked=false;await renderAudioModel(false);$("audioModelDialog").showModal()});
 $("modelPanic").onchange=()=>run(()=>renderAudioModel($("modelPanic").checked));
@@ -947,7 +1079,6 @@ document.addEventListener("keydown",e=>{
  if(map[e.key])setPage(map[e.key]);
 });
 
-/* Clean up object URLs & active camera preview when tab hidden / closing */
 window.addEventListener("pagehide",()=>{
  if(previewOn)togglePreview(false);
  if(wizPreviewUrl){URL.revokeObjectURL(wizPreviewUrl);wizPreviewUrl=null}
@@ -956,13 +1087,13 @@ window.addEventListener("pagehide",()=>{
 
 /* Adaptive Polling (pauses when hidden -> 0% idle CPU) */
 async function refresh(force=false){
- if(polling){pendingForce=true;return}polling=true;
+ if(polling){if(force)pendingForce=true;return}polling=true;
  try{
   const s=await api("/api/state");state=s;
   if(!initialized||force){initForm(s);initialized=true;if(!s.config.setup_completed)showWizard(1)}else syncAudioPanel(s);
   renderStatus(s);if(!displaysLoaded)await loadDisplays();
  }catch(_){
-  $("connectionPill").className="pill err";$("connectionText").textContent="ติดต่อไม่ได้";
+  $("connectionPill").className="pill err";$("connectionText").textContent=t("ติดต่อไม่ได้");
  }finally{polling=false;if(pendingForce){pendingForce=false;refresh(true)}}
 }
 refresh(true).then(refreshObsBridge);

@@ -162,7 +162,7 @@ impl Default for DeckLayout {
                     buttons: vec![
                         DeckButton {
                             id: "mic_mute".into(), label_th: "ปิดไมค์".into(), label_en: "Mute Mic".into(),
-                            icon: "mic-off".into(), color: "#ef4444".into(), target: DeckTarget::Sender,
+                            icon: "mic-off".into(), color: "#f87171".into(), target: DeckTarget::Sender,
                             action: "set_mic_muted:true".into(), required_perm: "audio".into(), confirm_required: false,
                         },
                         DeckButton {
@@ -177,7 +177,7 @@ impl Default for DeckLayout {
                         },
                         DeckButton {
                             id: "prof_chat".into(), label_th: "คุยกับแชท".into(), label_en: "Just Chatting".into(),
-                            icon: "chat".into(), color: "#a855f7".into(), target: DeckTarget::Sender,
+                            icon: "chat".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
                             action: "profile:chatting".into(), required_perm: "mixer".into(), confirm_required: false,
                         },
                     ],
@@ -199,28 +199,28 @@ impl Default for DeckLayout {
                         },
                         DeckButton {
                             id: "obs_rec_start".into(), label_th: "เริ่มอัดคลิป".into(), label_en: "Start Rec".into(),
-                            icon: "circle".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
+                            icon: "circle".into(), color: "#f87171".into(), target: DeckTarget::Obs,
                             action: "obs_record_start".into(), required_perm: "obs_control".into(), confirm_required: false,
                         },
                         DeckButton {
                             id: "obs_rec_stop".into(), label_th: "หยุดอัดคลิป".into(), label_en: "Stop Rec".into(),
-                            icon: "square".into(), color: "#f97316".into(), target: DeckTarget::Obs,
+                            icon: "square".into(), color: "#f87171".into(), target: DeckTarget::Obs,
                             action: "obs_record_stop".into(), required_perm: "obs_control".into(), confirm_required: true,
                         },
                         DeckButton {
                             id: "obs_brb_scene".into(), label_th: "ฉาก BRB".into(), label_en: "BRB Scene".into(),
-                            icon: "eye-off".into(), color: "#8b5cf6".into(), target: DeckTarget::Obs,
+                            icon: "eye-off".into(), color: "#f59e0b".into(), target: DeckTarget::Obs,
                             action: format!("obs_scene:{}", pulselink_proto::PANIC_BRB_SCENE_NAME),
                             required_perm: "scene".into(), confirm_required: false,
                         },
                         DeckButton {
                             id: "obs_live_start".into(), label_th: "เริ่มไลฟ์".into(), label_en: "Go Live".into(),
-                            icon: "radio".into(), color: "#ef4444".into(), target: DeckTarget::Obs,
+                            icon: "radio".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
                             action: "live_start".into(), required_perm: "broadcast".into(), confirm_required: true,
                         },
                         DeckButton {
                             id: "obs_live_stop".into(), label_th: "หยุดไลฟ์".into(), label_en: "End Live".into(),
-                            icon: "stop".into(), color: "#64748b".into(), target: DeckTarget::Obs,
+                            icon: "stop".into(), color: "#f59e0b".into(), target: DeckTarget::Obs,
                             action: "live_stop".into(), required_perm: "broadcast".into(), confirm_required: true,
                         },
                     ],
@@ -232,7 +232,7 @@ impl Default for DeckLayout {
                     buttons: vec![
                         DeckButton {
                             id: "panic_now".into(), label_th: "โหมดฉุกเฉิน (Panic)".into(), label_en: "Panic Mode".into(),
-                            icon: "shield-alert".into(), color: "#dc2626".into(), target: DeckTarget::Both,
+                            icon: "shield-alert".into(), color: "#f87171".into(), target: DeckTarget::Both,
                             action: "panic_on".into(), required_perm: "emergency".into(), confirm_required: false,
                         },
                     ],

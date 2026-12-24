@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v3.2.0 (Inno Setup 6.7.3)
+; PulseLune Studio Windows Installer v3.2.1 (Inno Setup 6.7.3)
 ; Obsidian Dark theme + 1-click visual Role Cards + OBS auto-detection + role-scoped Firewall
 
-#define AppVersion "3.2.0"
+#define AppVersion "3.2.1"
 #define Stage "..\dist\stage"
 #define ObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 

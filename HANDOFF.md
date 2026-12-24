@@ -1,6 +1,21 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v3.2.0`** (Full 6-Agent System Audit Fixes + GPU ClearView Privacy Masks + DPAPI Security + Resource Reduction + Deck Pro & Live Mask Editor)
+## สถานะล่าสุด · 2026-12-24 · **`v3.2.1`** (60:30:10 UI Redesign + 21 UI/UX Audit Fixes + Bilingual README/SEO/Assets)
+
+**PulseLune Studio `v3.2.1`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 87/87 tests passed, `libobs 33.0.3` PASS, 6-Viewport Headless Edge Audit PASS + Visual Screenshot Check PASS**):
+- **60:30:10 Obsidian + Electric Sky (`design-system/pulselune-studio/MASTER.md`, `ui/glass.css`, `ui/deck.html`, `deck.rs`):** ยุบสีเหลือชุดเดียวทั้ง Desktop และ Mobile Deck (`60%` `#090C12` / `#0C111A`, `30%` `#131A26` / `#1B2434` / `#2F3E56` / `#597193`, `10%` `#38BDF8` + `#22C55E` / `#F59E0B` / `#F87171`–`#DC2626`) ลบสีม่วง `#A855F7`/`#8B5CF6` ออกทั้งหมด และตรวจ WCAG จริง (`≥3.12:1` borders, `≥4.66:1` subtle text, `5.63–6.27:1` dark-surface danger icons)
+- **แก้ครบทั้ง 21 รายการจาก UI/UX Audit (`index.html`, `deck.html`, `glass.css`, `l10n.js`, `server.rs`):**
+  - Critical: `renderAudioModel()` อ่าน `peaks[i].obs` (Panic แสดง `OBS 0%`), แยกคำแปล `"ปิดเสียง"`/`"ปิดแอพ"`/`"เปิดอยู่"` ไม่ชน `"Close"`/`"Open"`, แก้ `.shell` ใน `deck.html` เป็น `flex-direction: column` (ไม่ยืดแถบล่างตอน `#healthBar` ซ่อน) + จัด `@media` ให้ `844×390` ชนะ `min-width:768px`, รองรับ Desktop ครบ 6 Viewports (`1280×800`, `1180×720`, `1024×768`, `781×720`, `390×844`, `844×390`), เพิ่ม `inFlight` + timeout `3 s` ให้ `deck.html` `sync()`
+  - Major/Minor: ส่ง `camera.privacy_muted` ใน `/api/deck/state`, สี active LED (REC/Mute/Privacy = แดง, Active Scene/Unmuted = เขียว), dirty-form guard กัน poll/เปลี่ยนแท็บเขียนทับฟอร์ม, รักษา `custom` preset ใน Wizard Step 3, รวมจุดแก้ IP หลักไว้ที่ Overview + แก้ `ovStartAllBtn` desync, ซ่อน `#pin=` ดิบใน Wizard Step 5, ปรับ Audio Tab เป็น 2 คอลัมน์สมดุล, ปุ่มสัมผัส Deck `≥44px`, `<dialog>` confirm ในแอพแทน `confirm()`, Deck editor เพิ่ม icon/color/up-down/action validation, `WEB_MANIFEST` `#090c12`, ขยาย `l10n.js` เป็น **590 unique keys (`0` dups)**, แก้ปุ่ม `"ยกเลิกสิทธิ์"` และข้อความตัวอย่างกล้องพักอยู่
+- **Documentation, Visual Assets & SEO:** แยก **`README.md` (EN)** + **`README.th.md` (TH)**, ย้ายประวัติรุ่นไป **`CHANGELOG.md`**, สร้าง **`assets/banner.svg`**, **`assets/social-preview.png` (`1280×640`)**, และถ่ายภาพหน้าจอสด **`v3.2.1`** ลง **`assets/screenshots/`** 7 ภาพ (Desktop 4 + Mobile Portrait 2 + Landscape `844×390` 1)
+- **ผลตรวจจริง:** `check_ui.js` PASS (`590` keys, `0` dups, `0` blur, `0` emoji, `255`/`55` unique IDs), `cargo test --workspace --offline` **87/87 (0 warnings)**, `scripts/build.ps1` + Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` **PASS**, `verify_ui_6vp.py` **`ALL_6VP_AND_SCREENSHOTS_PASSED`** (`MANIFEST_OK #090c12`, `DECK_CAMERA_PRIVACY_OK`, `SIMULATE_PANIC_OK`, `EN_LABELS Quit/Mute/Live`, `wakeH/langH/muteKey=44px`, `brbBottom=837/844` & `385/390`)
+- **SHA-256 (`v3.2.1`):** ดู `dist/stage/SHA256SUMS.txt` · source.zip `7611fabbfc65c893a17e73c3cbfe5fa23afda507e8fae0f0a0f5de0d5430422a`, Sender `1d4a55bd361891f907b1bf659dc97a24c0a469e99b0f81153f2d6d82d6d8ae70`, OBS DLL `b981ba0e16ffd14f0c1d5af69c232613769ed02e4459ae730c863ffc078b5e52`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **ดูรายละเอียด:** [docs/phases/3.3-ui-603010-audit-and-readme-seo.md](docs/phases/3.3-ui-603010-audit-and-readme-seo.md)
+- **ข้อจำกัดที่โปร่งใส:** ยังต้องทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`), ไมค์จริง, กล้องจริง, มือถือจริง (LAN plain HTTP); ไม่ได้ force-kill `PulseLune-Sender.exe` (PID `9652`) ที่เปิดอยู่; ไบนารียัง unsigned (ตรวจผ่าน `SHA256SUMS.txt`)
+
+---
+
+## ประวัติเดิม · 2026-12-24 · **`v3.2.0`** (Full 6-Agent System Audit Fixes + GPU ClearView Privacy Masks + DPAPI Security + Resource Reduction + Deck Pro & Live Mask Editor)
 
 **PulseLune Studio `v3.2.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 87/87 tests passed, `libobs 33.0.3` PASS, Sustained 3s `h264-gpu-0copy` `53.1 fps` / `10.49 Mbps` `gpu0c=True` E2E PASS, OBS DLL deployed on `192.168.1.41`, Headless Edge CDP 10/10 screenshots checked**):
 - **Privacy & GPU Zero-Copy (`h264_mf.rs`, `screen.rs`, `privacy_shield.rs`, `main.rs`, `camera.rs`):** วาดกรอบปิดบัง Obsidian `#070B12` บน GPU (`ID3D11DeviceContext1::ClearView`) ไม่หลุด Zero-Copy, Per-Monitor V2 DPI, ข้าม `DWMWA_CLOAKED`, ตรวจ `exe_name` ก่อน `title_len`, ASCII word-boundary matching, และ `clear_for_privacy()` ฝั่งกล้อง
