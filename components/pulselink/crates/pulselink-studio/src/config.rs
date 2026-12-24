@@ -332,6 +332,15 @@ impl Default for ScreenConfig {
 
 impl ScreenConfig {
     pub fn valid(&self) -> bool {
+        let mut seen_ids = std::collections::HashSet::new();
+        let slots_ok = self.secondary_sources.iter().all(|s| {
+            s.valid() && seen_ids.insert(pulselink_proto::normalize_source_id(&s.source_id))
+        });
+        let exe_safe = |s: &str| !s.contains(['/', '\\', '<', '>', '"', '\'']);
+        let region_ok = self
+            .region
+            .as_ref()
+            .is_none_or(|r| r.valid() && r.x <= 8192 && r.y <= 4320);
         matches!(self.fps, 15 | 24 | 30 | 60 | 90 | 120)
             && matches!(self.max_width, 1280 | 1920 | 2560 | 3840)
             && (50..=95).contains(&self.quality)
@@ -339,14 +348,20 @@ impl ScreenConfig {
             && matches!(self.video_transport.as_str(), "auto" | "udp_fec" | "tcp")
             && (self.bitrate_kbps == 0 || (2_000..=100_000).contains(&self.bitrate_kbps))
             && self.display.len() <= 128
+            && self.source_id.len() <= 24
             && self.target_exe.len() <= 260
+            && exe_safe(&self.target_exe)
+            && self.linked_audio_exe.as_deref().is_none_or(|e| e.len() <= 260 && exe_safe(e))
             && self.target_title.len() <= 512
-            && self.region.as_ref().is_none_or(|r| r.valid())
+            && region_ok
             && (self.source_kind != CaptureSourceKind::Region || self.region.is_some())
             && self.privacy_masks.len() <= 16
-            && self.privacy_masks.iter().all(|m| m.valid())
+            && self
+                .privacy_masks
+                .iter()
+                .all(|m| m.valid() && m.x <= 8192 && m.y <= 4320)
             && self.secondary_sources.len() < pulselink_proto::MAX_MULTI_SCREEN_SLOTS
-            && self.secondary_sources.iter().all(|s| s.valid())
+            && slots_ok
     }
 }
 
@@ -373,9 +388,15 @@ pub struct StudioConfig {
     pub lang: String,        // "th" | "en"
     pub volume_unit: String, // "pct" | "db"
     #[serde(default)]
+    pub lite_mode: bool,
+    #[serde(default)]
     pub advanced_mode: bool,
     #[serde(default)]
     pub setup_completed: bool,
+    #[serde(default)]
+    pub privacy_shield: crate::privacy_shield::PrivacyShieldConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paired_deck_devices: Vec<crate::deck::PairedDevice>,
     pub target_ip: String, // "auto" or explicit IPv4
     pub game_port: u16,
     pub chat_port: u16,
@@ -518,8 +539,11 @@ impl Default for StudioConfig {
             max_queue_mb: default_queue_mb(),
             lang: "th".to_string(),
             volume_unit: "pct".to_string(),
+            lite_mode: false,
             advanced_mode: false,
             setup_completed: false,
+            privacy_shield: crate::privacy_shield::PrivacyShieldConfig::default(),
+            paired_deck_devices: Vec::new(),
             target_ip: "auto".to_string(),
             game_port: DEFAULT_GAME_PORT,
             chat_port: DEFAULT_CHAT_PORT,
@@ -567,6 +591,123 @@ impl Default for StudioConfig {
     }
 }
 
+#[repr(C)]
+struct DpapiBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+}
+
+#[link(name = "crypt32")]
+extern "system" {
+    fn CryptProtectData(
+        p_in: *const DpapiBlob,
+        sz_descr: *const u16,
+        p_ent: *const DpapiBlob,
+        p_res: *mut std::ffi::c_void,
+        p_prompt: *mut std::ffi::c_void,
+        dw_flags: u32,
+        p_out: *mut DpapiBlob,
+    ) -> i32;
+    fn CryptUnprotectData(
+        p_in: *const DpapiBlob,
+        ppsz_descr: *mut *mut u16,
+        p_ent: *const DpapiBlob,
+        p_res: *mut std::ffi::c_void,
+        p_prompt: *mut std::ffi::c_void,
+        dw_flags: u32,
+        p_out: *mut DpapiBlob,
+    ) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn LocalFree(hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+const DPAPI_STR_PREFIX: &str = "PLDP1:";
+
+fn protect_secret(plain: &str) -> String {
+    if plain.is_empty() || plain.starts_with(DPAPI_STR_PREFIX) {
+        return plain.to_string();
+    }
+    unsafe {
+        let mut inp = DpapiBlob {
+            cb_data: plain.len() as u32,
+            pb_data: plain.as_ptr() as *mut u8,
+        };
+        let mut out = DpapiBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        if CryptProtectData(
+            &mut inp,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0x01,
+            &mut out,
+        ) == 0
+        {
+            return plain.to_string();
+        }
+        let slice = std::slice::from_raw_parts(out.pb_data, out.cb_data as usize);
+        let mut hex = String::with_capacity(DPAPI_STR_PREFIX.len() + slice.len() * 2);
+        hex.push_str(DPAPI_STR_PREFIX);
+        for b in slice {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        let _ = LocalFree(out.pb_data as *mut std::ffi::c_void);
+        hex
+    }
+}
+
+fn unprotect_secret(stored: &str) -> String {
+    let Some(hex) = stored.strip_prefix(DPAPI_STR_PREFIX) else {
+        return stored.to_string();
+    };
+    if hex.len() % 2 != 0 {
+        return String::new();
+    }
+    let mut raw = Vec::with_capacity(hex.len() / 2);
+    for i in (0..hex.len()).step_by(2) {
+        let Ok(b) = u8::from_str_radix(&hex[i..i + 2], 16) else {
+            return String::new();
+        };
+        raw.push(b);
+    }
+    unsafe {
+        let mut inp = DpapiBlob {
+            cb_data: raw.len() as u32,
+            pb_data: raw.as_mut_ptr(),
+        };
+        let mut out = DpapiBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        if CryptUnprotectData(
+            &mut inp,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0x01,
+            &mut out,
+        ) == 0
+        {
+            return String::new();
+        }
+        let plain = String::from_utf8_lossy(std::slice::from_raw_parts(
+            out.pb_data,
+            out.cb_data as usize,
+        ))
+        .into_owned();
+        let _ = LocalFree(out.pb_data as *mut std::ffi::c_void);
+        plain
+    }
+}
+
 impl StudioConfig {
     pub fn config_path() -> PathBuf {
         // Keep writable user data out of the installation directory, which is
@@ -598,43 +739,61 @@ impl StudioConfig {
                 .and_then(|legacy| std::fs::read_to_string(legacy).ok())
         });
         if let Some(text) = text {
-            if let Ok(mut cfg) = serde_json::from_str::<StudioConfig>(&text) {
-                if cfg.profiles.is_empty() {
-                    cfg.profiles = default_profiles();
-                }
-                if !cfg.profiles.iter().any(|p| p.id == cfg.active_profile) {
-                    cfg.active_profile = cfg.profiles[0].id.clone();
-                }
-                if !cfg.profiles.iter().any(|p| p.id == cfg.default_profile_id) {
-                    cfg.default_profile_id = cfg.active_profile.clone();
-                }
-                if !cfg.screen.valid() { cfg.screen = ScreenConfig::default(); }
-                // Schema 4: migrate legacy PulseLink-colliding ports (48200-48204) to dedicated PulseLune range (48300-48304).
-                if cfg.settings_schema < 4 {
-                    if let Some(parent) = path.parent() {
-                        let bak = parent.join("settings.pre-v2.3.1.json");
-                        if !bak.exists() {
-                            let _ = std::fs::write(&bak, &text);
-                        }
+            match serde_json::from_str::<StudioConfig>(&text) {
+                Ok(mut cfg) => {
+                    // Transparently unprotect DPAPI-sealed tokens (backward-compatible with plaintext).
+                    cfg.update_token = unprotect_secret(&cfg.update_token);
+                    cfg.obs_bridge_token = unprotect_secret(&cfg.obs_bridge_token);
+                    for dev in &mut cfg.paired_deck_devices {
+                        dev.token = unprotect_secret(&dev.token);
                     }
-                    if cfg.game_port == 48200 { cfg.game_port = DEFAULT_GAME_PORT; }
-                    if cfg.chat_port == 48201 { cfg.chat_port = DEFAULT_CHAT_PORT; }
-                    if cfg.mic_port == 48202 { cfg.mic_port = DEFAULT_MIC_PORT; }
-                    if cfg.return_port == 48203 { cfg.return_port = DEFAULT_RETURN_PORT; }
-                    if cfg.music_port == 48204 { cfg.music_port = DEFAULT_MUSIC_PORT; }
-                    cfg.settings_schema = SETTINGS_SCHEMA;
-                    let _ = cfg.save();
-                } else if cfg.settings_schema < SETTINGS_SCHEMA {
-                    cfg.settings_schema = SETTINGS_SCHEMA;
+                    if cfg.profiles.is_empty() {
+                        cfg.profiles = default_profiles();
+                    }
+                    if !cfg.profiles.iter().any(|p| p.id == cfg.active_profile) {
+                        cfg.active_profile = cfg.profiles[0].id.clone();
+                    }
+                    if !cfg.profiles.iter().any(|p| p.id == cfg.default_profile_id) {
+                        cfg.default_profile_id = cfg.active_profile.clone();
+                    }
+                    if !cfg.screen.valid() { cfg.screen = ScreenConfig::default(); }
+                    // Schema 4: migrate legacy PulseLink-colliding ports (48200-48204) to dedicated PulseLune range (48300-48304).
+                    if cfg.settings_schema < 4 {
+                        if let Some(parent) = path.parent() {
+                            let bak = parent.join("settings.pre-v2.3.1.json");
+                            if !bak.exists() {
+                                let tmp = parent.join("settings.pre-v2.3.1.tmp");
+                                if std::fs::write(&tmp, &text).is_ok() {
+                                    let _ = std::fs::rename(&tmp, &bak);
+                                }
+                            }
+                        }
+                        if cfg.game_port == 48200 { cfg.game_port = DEFAULT_GAME_PORT; }
+                        if cfg.chat_port == 48201 { cfg.chat_port = DEFAULT_CHAT_PORT; }
+                        if cfg.mic_port == 48202 { cfg.mic_port = DEFAULT_MIC_PORT; }
+                        if cfg.return_port == 48203 { cfg.return_port = DEFAULT_RETURN_PORT; }
+                        if cfg.music_port == 48204 { cfg.music_port = DEFAULT_MUSIC_PORT; }
+                        cfg.settings_schema = SETTINGS_SCHEMA;
+                        let _ = cfg.save();
+                    }
+                    return cfg;
                 }
-                return cfg;
+                Err(_) => {
+                    // Fail closed when existing settings.json is unreadable/corrupt: never unmute silently!
+                    let mut safe = Self::default();
+                    safe.panic_active = true;
+                    safe.mic_muted = true;
+                    safe.camera.privacy_muted = true;
+                    safe.camera.enabled = false;
+                    return safe;
+                }
             }
         }
         Self::default()
     }
 
     pub fn route_for(&self, key: &str) -> AppRoute {
-        if self.private_audio_apps.contains(key) {
+        if self.private_audio_apps.iter().any(|p| p.eq_ignore_ascii_case(key)) {
             return AppRoute::Private;
         }
         self.app_routes.get(key).copied().unwrap_or(if self.private_new_apps {
@@ -678,15 +837,11 @@ impl StudioConfig {
             || self.app_controls.values().any(|control| control.obs_muted)
     }
 
-    pub fn has_custom_obs_mix(&self, apps: &[AudioAppInfo]) -> bool {
+    pub fn has_custom_obs_mix(&self, _apps: &[AudioAppInfo]) -> bool {
+        // Check ALL configured custom volumes (not just currently open apps!) so a 0%-muted app
+        // launched later can never leak at 100% through whole-desktop loopback!
         self.app_controls.values().any(|control| control.obs_muted)
-            || apps.iter().any(|a| {
-                let k = a.exe_name.to_lowercase();
-                self.app_volumes_pct
-                    .get(&k)
-                    .map(|&v| (v - 100.0).abs() > 0.2)
-                    .unwrap_or(false)
-            })
+            || self.app_volumes_pct.values().any(|&v| (v - 100.0).abs() > 0.2)
     }
 
     pub fn effective_camera(&self) -> CameraConfig {
@@ -754,7 +909,10 @@ impl StudioConfig {
                 next.game_intent = defaults.game_intent;
                 next.max_queue_mb = defaults.max_queue_mb;
             }
-            _ => return Err("Unknown reset category (use display, audio, or network)".into()),
+            "deck" => {
+                next.deck_layout_json = None;
+            }
+            _ => return Err("Unknown reset category (use display, audio, network, or deck)".into()),
         }
         // Explicitly preserve global privacy lists and Panic state across every reset.
         next.private_audio_apps = self.private_audio_apps.clone();
@@ -804,6 +962,12 @@ impl StudioConfig {
         }
         let mut next = self.clone();
         next.settings_schema = SETTINGS_SCHEMA;
+        // Seal credentials with Windows DPAPI on disk while keeping runtime plaintext in memory.
+        next.update_token = protect_secret(&next.update_token);
+        next.obs_bridge_token = protect_secret(&next.obs_bridge_token);
+        for dev in &mut next.paired_deck_devices {
+            dev.token = protect_secret(&dev.token);
+        }
         let json =
             serde_json::to_vec_pretty(&next).map_err(|e| format!("serialize settings: {e}"))?;
         if let Some(parent) = path.parent() {
@@ -816,9 +980,20 @@ impl StudioConfig {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)
             .map_err(|e| format!("create temporary settings {}: {e}", temp.display()))?;
         use std::io::Write;
-        let result = file.write_all(&json).and_then(|_| file.sync_all());
+        let write_res = file.write_all(&json).and_then(|_| file.sync_all());
         drop(file);
-        let result = result.and_then(|_| std::fs::rename(&temp, path));
+        let mut result = write_res.and_then(|_| std::fs::rename(&temp, path));
+        if let Err(ref e) = result {
+            if matches!(e.raw_os_error(), Some(5) | Some(32)) {
+                for _ in 0..3 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    result = std::fs::rename(&temp, path);
+                    if result.is_ok() {
+                        break;
+                    }
+                }
+            }
+        }
         if let Err(e) = result {
             let _ = std::fs::remove_file(&temp);
             return Err(format!("write settings file {}: {e}", path.display()));
@@ -986,10 +1161,17 @@ impl StudioConfig {
 
     pub fn upsert_game_rule(&mut self, exe_name: &str, profile_id: &str) -> Result<bool, String> {
         let mut next = self.clone();
-        let mut key = exe_name.trim().to_lowercase();
-        if key.is_empty() || !next.profiles.iter().any(|p| p.id == profile_id) {
+        let trimmed = exe_name.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 64
+            || trimmed.contains(['<', '>', '"', '\'', '&', '/', '\\'])
+            || trimmed.chars().any(|c| c.is_control())
+            || next.game_profile_rules.len() >= 64
+            || !next.profiles.iter().any(|p| p.id == profile_id)
+        {
             return Ok(false);
         }
+        let mut key = trimmed.to_lowercase();
         if !key.ends_with(".exe") {
             key.push_str(".exe");
         }
@@ -1174,6 +1356,7 @@ impl SharedState {
         let cam_vk = cfg.camera.privacy_hotkey_vk;
         let has_rules = !cfg.game_profile_rules.is_empty();
         let saved_deck = cfg.deck_layout_json.clone();
+        let saved_deck_devices = cfg.paired_deck_devices.clone();
         Arc::new(Self {
             config: Mutex::new(cfg),
             deck: {
@@ -1184,6 +1367,9 @@ impl SharedState {
                             d.layout = saved;
                         }
                     }
+                }
+                if !saved_deck_devices.is_empty() {
+                    d.load_persisted_devices(saved_deck_devices);
                 }
                 Mutex::new(d)
             },

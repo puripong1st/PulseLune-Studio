@@ -13,12 +13,13 @@ use windows::core::Interface;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
-    ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
-    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-    ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11DeviceContext1, ID3D11Multithread,
+    ID3D11RenderTargetView, ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoContext1,
+    ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
@@ -30,17 +31,17 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, ICodecAPI, IMFActivate,
-    IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
-    MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
-    MFCreateSample, MFMediaType_Video, MFNominalRange_16_235, MFShutdown, MFStartup, MFTEnumEx,
-    MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-    MFVideoPrimaries_BT709, MFVideoTransFunc_709, MFVideoTransferMatrix_BT709,
-    CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonLowLatency,
-    CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncCommonRealTime, CODECAPI_AVEncH264CABACEnable,
-    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-    CODECAPI_AVEncVideoForceKeyFrame, METransformHaveOutput,
+    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, eAVEncH264VProfile_Main, ICodecAPI,
+    IMFActivate, IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType,
+    IMFSample, IMFTransform, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+    MFNominalRange_16_235, MFShutdown, MFStartup, MFTEnumEx, MFVideoFormat_H264,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
+    MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, CODECAPI_AVEncCommonBufferSize,
+    CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonQualityVsSpeed,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncCommonRealTime,
+    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncMPVDefaultBPictureCount,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, MEError, METransformHaveOutput,
     METransformNeedInput, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
@@ -91,6 +92,10 @@ pub fn bgra_to_nv12(bgra: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     let y_size = w_even * h_even;
     let uv_size = y_size / 2;
     out.resize(y_size + uv_size, 0);
+    if bgra.len() < w.saturating_mul(h).saturating_mul(4) {
+        out.fill(16);
+        return;
+    }
     let (y_plane, uv_plane) = out.split_at_mut(y_size);
 
     for y in 0..h_even {
@@ -134,6 +139,8 @@ struct GpuColorConverter {
     vp: ID3D11VideoProcessor,
     bgra_copy_tex: Option<ID3D11Texture2D>,
     bgra_copy_view: Option<ID3D11VideoProcessorInputView>,
+    bgra_copy_rtv: Option<ID3D11RenderTargetView>,
+    direct_input_supported: Option<bool>,
     nv12_ring: [ID3D11Texture2D; 3],
     ov_ring: [ID3D11VideoProcessorOutputView; 3],
     ring_idx: usize,
@@ -243,6 +250,8 @@ impl GpuColorConverter {
                 vp,
                 bgra_copy_tex: None,
                 bgra_copy_view: None,
+                bgra_copy_rtv: None,
+                direct_input_supported: None,
                 nv12_ring,
                 ov_ring,
                 ring_idx: 0,
@@ -261,7 +270,10 @@ impl GpuColorConverter {
             && self.out_h == (out_h & !1).max(16)
     }
 
-    pub fn convert(&mut self, bgra_tex: &ID3D11Texture2D) -> Result<&ID3D11Texture2D, String> {
+    /// Convert DXGI BGRA texture -> NV12 on GPU, optionally painting opaque Obsidian `#070B12`
+    /// privacy rectangles directly on GPU via `ID3D11DeviceContext1::ClearView` so Privacy Shield
+    /// and manual Privacy Masks NEVER drop off zero-copy onto slow CPU readback!
+    pub fn convert(&mut self, bgra_tex: &ID3D11Texture2D, mask_rects: &[RECT]) -> Result<&ID3D11Texture2D, String> {
         unsafe {
             let iv_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
                 FourCC: 0,
@@ -275,19 +287,32 @@ impl GpuColorConverter {
             };
             let mut src_desc = D3D11_TEXTURE2D_DESC::default();
             bgra_tex.GetDesc(&mut src_desc);
+
+            // Use direct view ONLY when no privacy masks are needed and driver supports it.
             let mut direct_view: Option<ID3D11VideoProcessorInputView> = None;
-            if (src_desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32) != 0 {
-                let _ = self.video_dev.CreateVideoProcessorInputView(
-                    bgra_tex,
-                    &self.vp_enum,
-                    &iv_desc,
-                    Some(&mut direct_view),
-                );
+            if mask_rects.is_empty()
+                && self.direct_input_supported != Some(false)
+                && (src_desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32) != 0
+            {
+                if self
+                    .video_dev
+                    .CreateVideoProcessorInputView(
+                        bgra_tex,
+                        &self.vp_enum,
+                        &iv_desc,
+                        Some(&mut direct_view),
+                    )
+                    .is_ok()
+                {
+                    self.direct_input_supported = Some(true);
+                } else {
+                    self.direct_input_supported = Some(false);
+                }
             }
             let in_view: ID3D11VideoProcessorInputView = if let Some(v) = direct_view {
                 v
             } else {
-                // Reuse persistent GPU copy texture + cached input view (zero per-frame view churn!).
+                // Reuse persistent GPU copy texture + cached input view + RTV (zero per-frame alloc!).
                 if self.bgra_copy_tex.is_none() || self.bgra_copy_view.is_none() {
                     let copy_desc = D3D11_TEXTURE2D_DESC {
                         Width: src_desc.Width,
@@ -310,11 +335,27 @@ impl GpuColorConverter {
                     self.video_dev
                         .CreateVideoProcessorInputView(&copy_tex, &self.vp_enum, &iv_desc, Some(&mut cv))
                         .map_err(|e| format!("CreateVideoProcessorInputView (GPU copy): {e}"))?;
+                    let mut rtv: Option<ID3D11RenderTargetView> = None;
+                    let _ = self.device.CreateRenderTargetView(&copy_tex, None, Some(&mut rtv));
                     self.bgra_copy_tex = Some(copy_tex);
                     self.bgra_copy_view = cv;
+                    self.bgra_copy_rtv = rtv;
                 }
                 let copy_tex = self.bgra_copy_tex.as_ref().ok_or("Missing BGRA GPU copy")?;
                 self.context.CopyResource(copy_tex, bgra_tex);
+                if !mask_rects.is_empty() {
+                    // Paint opaque Obsidian #070B12 directly on GPU (fail closed to Err if ClearView unavailable!).
+                    let ctx1: ID3D11DeviceContext1 = self
+                        .context
+                        .cast()
+                        .map_err(|_| "ID3D11DeviceContext1 unavailable for GPU mask".to_string())?;
+                    let rtv = self
+                        .bgra_copy_rtv
+                        .as_ref()
+                        .ok_or_else(|| "Missing RTV for GPU mask".to_string())?;
+                    let obsidian: [f32; 4] = [7.0 / 255.0, 11.0 / 255.0, 18.0 / 255.0, 1.0];
+                    ctx1.ClearView(rtv, &obsidian, Some(mask_rects));
+                }
                 self.bgra_copy_view.clone().ok_or("Missing cached BGRA input view")?
             };
 
@@ -402,6 +443,13 @@ pub struct HwH264Encoder {
     fps: u32,
     frame_idx: u64,
     nv12: Vec<u8>,
+    bgra_in_sample: Option<IMFSample>,
+    bgra_in_buf: Option<IMFMediaBuffer>,
+    bgra_in_cap: u32,
+    out_sample: Option<IMFSample>,
+    out_buf: Option<IMFMediaBuffer>,
+    out_buf_cap: u32,
+    need_input_tokens: u32,
     out_buf_size: u32,
     out_provides_samples: bool,
     // Must stay LAST so all COM/MF/D3D interfaces release BEFORE `MFShutdown()`.
@@ -511,7 +559,14 @@ impl HwH264Encoder {
                 if codec == HwCodec::H264 {
                     let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
                 }
-                mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType: {e}"))?;
+                if let Err(first_err) = mft.SetOutputType(0, &out_type, 0) {
+                    if codec == HwCodec::H264 {
+                        let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
+                        mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType: {e}"))?;
+                    } else {
+                        return Err(format!("SetOutputType ({}): {first_err}", codec.as_str(false)));
+                    }
+                }
 
                 let in_type: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
                 in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
@@ -571,12 +626,24 @@ impl HwH264Encoder {
                         fps,
                         frame_idx: 0,
                         nv12: Vec::new(),
+                        bgra_in_sample: None,
+                        bgra_in_buf: None,
+                        bgra_in_cap: 0,
+                        out_sample: None,
+                        out_buf: None,
+                        out_buf_cap: 0,
+                        need_input_tokens: 0,
                         out_buf_size,
                         out_provides_samples,
                         _mf_guard: MfGuard(true),
                     })
                 }
                 Err(e) => {
+                    // Release all COM/MF/D3D interfaces BEFORE tearing down Media Foundation!
+                    drop(mft);
+                    drop(dxgi_mgr);
+                    drop(d3d_context);
+                    drop(d3d_device);
                     let _ = MFShutdown();
                     Err(e)
                 }
@@ -599,13 +666,24 @@ impl HwH264Encoder {
         }
     }
 
-    /// True zero-copy GPU encode: converts DXGI BGRA texture -> NV12 on D3D11 VideoProcessor,
-    /// then submits the GPU NV12 surface directly to the hardware encoder via `MFCreateDXGISurfaceBuffer`.
+    /// True zero-copy GPU encode helper used by unit tests/benchmarks.
+    #[cfg(test)]
     pub fn encode_d3d11_texture(
         &mut self,
         bgra_tex: &ID3D11Texture2D,
         in_w: u32,
         in_h: u32,
+        out_nal: &mut Vec<u8>,
+    ) -> Result<bool, String> {
+        self.encode_d3d11_texture_masked(bgra_tex, in_w, in_h, &[], out_nal)
+    }
+
+    pub fn encode_d3d11_texture_masked(
+        &mut self,
+        bgra_tex: &ID3D11Texture2D,
+        in_w: u32,
+        in_h: u32,
+        mask_rects: &[RECT],
         out_nal: &mut Vec<u8>,
     ) -> Result<bool, String> {
         if !self.d3d_bound {
@@ -629,7 +707,7 @@ impl HwH264Encoder {
                 self.fps,
             )?);
         }
-        let nv12_tex = self.gpu_conv.as_mut().unwrap().convert(bgra_tex)?.clone();
+        let nv12_tex = self.gpu_conv.as_mut().unwrap().convert(bgra_tex, mask_rects)?.clone();
 
         out_nal.clear();
         let dur_100ns = 10_000_000i64 / (self.fps.max(1) as i64);
@@ -647,7 +725,7 @@ impl HwH264Encoder {
         }
     }
 
-    /// CPU-masked fallback path (when Privacy Shield or user Privacy Masks overlap the frame).
+    /// CPU-masked fallback path (reuses persistent MF input/output buffers).
     pub fn encode_bgra(&mut self, bgra: &[u8], out_nal: &mut Vec<u8>) -> Result<bool, String> {
         out_nal.clear();
         bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12);
@@ -656,15 +734,22 @@ impl HwH264Encoder {
         self.frame_idx += 1;
 
         unsafe {
-            let mem = MFCreateMemoryBuffer(self.nv12.len() as u32).map_err(|e| e.to_string())?;
+            let need = self.nv12.len() as u32;
+            if self.bgra_in_buf.is_none() || self.bgra_in_cap < need {
+                let mem = MFCreateMemoryBuffer(need).map_err(|e| e.to_string())?;
+                let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
+                sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
+                self.bgra_in_buf = Some(mem);
+                self.bgra_in_sample = Some(sample);
+                self.bgra_in_cap = need;
+            }
+            let mem = self.bgra_in_buf.as_ref().unwrap();
+            let sample = self.bgra_in_sample.as_ref().unwrap().clone();
             let mut ptr: *mut u8 = std::ptr::null_mut();
             mem.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
             std::ptr::copy_nonoverlapping(self.nv12.as_ptr(), ptr, self.nv12.len());
             mem.Unlock().map_err(|e| e.to_string())?;
-            mem.SetCurrentLength(self.nv12.len() as u32).map_err(|e| e.to_string())?;
-
-            let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
-            sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
+            mem.SetCurrentLength(need).map_err(|e| e.to_string())?;
             sample.SetSampleTime(ts_100ns).map_err(|e| e.to_string())?;
             sample.SetSampleDuration(dur_100ns).map_err(|e| e.to_string())?;
             self.submit_sample(&sample, out_nal)
@@ -674,6 +759,11 @@ impl HwH264Encoder {
     unsafe fn submit_sample(&mut self, sample: &IMFSample, out_nal: &mut Vec<u8>) -> Result<bool, String> {
         if let Some(ev_gen) = self.event_gen.clone() {
             let mut fed = false;
+            if self.need_input_tokens > 0 {
+                self.need_input_tokens -= 1;
+                self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
+                fed = true;
+            }
             let mut produced = false;
             let deadline = Instant::now() + std::time::Duration::from_millis(45);
             let mut spins = 0u32;
@@ -687,7 +777,11 @@ impl HwH264Encoder {
                                 self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
                                 fed = true;
                             } else {
-                                return Ok(produced);
+                                // Retain extra input token per async MFT contract instead of dropping!
+                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(8);
+                                if produced {
+                                    return Ok(true);
+                                }
                             }
                         } else if ev_type == METransformHaveOutput.0 as u32 {
                             if self.pull_output(out_nal)? {
@@ -696,25 +790,25 @@ impl HwH264Encoder {
                             if fed && produced {
                                 return Ok(true);
                             }
+                        } else if ev_type == MEError.0 as u32 {
+                            return Err("Hardware encoder reported MEError".into());
                         }
                     }
                     Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
                         if fed && produced {
                             return Ok(true);
                         }
-                        if spins < 200 {
+                        if spins < 16 {
                             spins += 1;
                             std::hint::spin_loop();
-                        } else {
+                        } else if spins < 28 {
+                            spins += 1;
                             std::thread::yield_now();
-                            if spins < 260 {
-                                spins += 1;
-                            } else {
-                                std::thread::sleep(std::time::Duration::from_millis(1));
-                            }
+                        } else {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
                         }
                     }
-                    Err(_) => break,
+                    Err(e) => return Err(format!("GetEvent failed: {e}")),
                 }
             }
             return Ok(produced);
@@ -735,9 +829,18 @@ impl HwH264Encoder {
     unsafe fn pull_output(&mut self, out_nal: &mut Vec<u8>) -> Result<bool, String> {
         let mut odb = MFT_OUTPUT_DATA_BUFFER::default();
         let manual_sample = if !self.out_provides_samples {
-            let s = MFCreateSample().map_err(|e| e.to_string())?;
-            let b = MFCreateMemoryBuffer(self.out_buf_size).map_err(|e| e.to_string())?;
-            s.AddBuffer(&b).map_err(|e| e.to_string())?;
+            if self.out_buf.is_none() || self.out_buf_cap < self.out_buf_size {
+                let s = MFCreateSample().map_err(|e| e.to_string())?;
+                let b = MFCreateMemoryBuffer(self.out_buf_size).map_err(|e| e.to_string())?;
+                s.AddBuffer(&b).map_err(|e| e.to_string())?;
+                self.out_buf_cap = self.out_buf_size;
+                self.out_buf = Some(b);
+                self.out_sample = Some(s);
+            }
+            let s = self.out_sample.as_ref().unwrap().clone();
+            if let Some(ref b) = self.out_buf {
+                let _ = b.SetCurrentLength(0);
+            }
             odb.pSample = std::mem::ManuallyDrop::new(Some(s));
             true
         } else {
@@ -745,6 +848,7 @@ impl HwH264Encoder {
         };
         let mut status = 0u32;
         let hr = self.mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status);
+        let _events = std::mem::ManuallyDrop::into_inner(odb.pEvents);
         if let Err(e) = hr {
             if manual_sample {
                 let _ = std::mem::ManuallyDrop::into_inner(odb.pSample);
@@ -809,7 +913,6 @@ impl HwH264Encoder {
 }
 
 pub fn probe_and_benchmark_h264() -> (bool, Option<f32>, Option<usize>, Option<String>) {
-    let t0 = Instant::now();
     let mut enc = match HwH264Encoder::open(640, 360, 30, 2_000_000) {
         Ok(e) => e,
         Err(err) => return (false, None, None, Some(err)),
@@ -817,6 +920,7 @@ pub fn probe_and_benchmark_h264() -> (bool, Option<f32>, Option<usize>, Option<S
     let d3d_note = if enc.d3d_bound { "d3d11=true" } else { "d3d11=false" };
     let mut bgra = vec![0x40u8; 640 * 360 * 4];
     let mut nal = Vec::new();
+    let t0 = Instant::now();
     for i in 0..10u8 {
         bgra[0] = i.wrapping_mul(23);
         match enc.encode_bgra(&bgra, &mut nal) {

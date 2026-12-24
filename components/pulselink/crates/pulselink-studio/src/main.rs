@@ -124,6 +124,7 @@ fn perform_graceful_stop() {
         st.mic_test_enabled.store(false, Ordering::Release);
         crate::screen::set_active(false);
         crate::camera::notify_camera_config_changed();
+        crate::companion::stop_discovery();
     }
     // Give active audio/screen/camera loops a short window to stop WASAPI & send final DTX/BYE.
     std::thread::sleep(std::time::Duration::from_millis(220));
@@ -339,34 +340,43 @@ unsafe extern "system" fn tray_wnd_proc(
                         if let Err(error) = st.set_audio_streaming(next) { eprintln!("[PulseLune] {error}"); }
                     }
                     ID_MUTE_GAME => {
-                        let mut c = st.config.lock().unwrap();
+                        let mut c = st.config.lock().unwrap_or_else(|e| e.into_inner());
+                        if c.panic_active && c.game_muted {
+                            return LRESULT(0);
+                        }
                         c.game_muted = !c.game_muted;
                         if let Err(error) = c.save() {
-                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                            eprintln!("[PulseLune] Failed to save settings: {error}");
                         }
                         st.bump_config_version();
                     }
                     ID_MUTE_CHAT => {
-                        let mut c = st.config.lock().unwrap();
+                        let mut c = st.config.lock().unwrap_or_else(|e| e.into_inner());
+                        if c.panic_active && c.chat_muted {
+                            return LRESULT(0);
+                        }
                         c.chat_muted = !c.chat_muted;
                         if let Err(error) = c.save() {
-                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                            eprintln!("[PulseLune] Failed to save settings: {error}");
                         }
                         st.bump_config_version();
                     }
                     ID_MUTE_MUSIC => {
-                        let mut c = st.config.lock().unwrap();
+                        let mut c = st.config.lock().unwrap_or_else(|e| e.into_inner());
+                        if c.panic_active && c.music_muted {
+                            return LRESULT(0);
+                        }
                         c.music_muted = !c.music_muted;
                         if let Err(error) = c.save() {
-                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                            eprintln!("[PulseLune] Failed to save settings: {error}");
                         }
                         st.bump_config_version();
                     }
                     ID_MUTE_RETURN => {
-                        let mut c = st.config.lock().unwrap();
+                        let mut c = st.config.lock().unwrap_or_else(|e| e.into_inner());
                         c.return_muted = !c.return_muted;
                         if let Err(error) = c.save() {
-                            eprintln!("[PulseLink] Failed to save settings: {error}");
+                            eprintln!("[PulseLune] Failed to save settings: {error}");
                         }
                         st.bump_config_version();
                     }
@@ -380,10 +390,13 @@ unsafe extern "system" fn tray_wnd_proc(
                     }
                     ID_MUTE_CAM => {
                         let muted = {
-                            let mut c = st.config.lock().unwrap();
+                            let mut c = st.config.lock().unwrap_or_else(|e| e.into_inner());
+                            if c.panic_active && c.camera.privacy_muted {
+                                return LRESULT(0);
+                            }
                             c.camera.privacy_muted = !c.camera.privacy_muted;
                             if let Err(error) = c.save() {
-                                eprintln!("[PulseLink] Failed to save settings: {error}");
+                                eprintln!("[PulseLune] Failed to save settings: {error}");
                             }
                             st.bump_config_version();
                             c.camera.privacy_muted
@@ -398,12 +411,12 @@ unsafe extern "system" fn tray_wnd_proc(
                     }
                     id if (ID_PROF_BASE..=ID_PROF_MAX).contains(&id) => {
                         let idx = id - ID_PROF_BASE;
-                        let mut c = st.config.lock().unwrap();
+                        let mut c = st.config.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(pid) = c.profiles.get(idx).map(|p| p.id.clone()) {
                             let before = c.mix_snapshot();
                             match c.apply_profile(&pid) {
-                                Ok(true) => { *st.previous_mix.lock().unwrap() = Some(before); }
-                                Err(error) => eprintln!("[PulseLink] Failed to apply profile: {error}"),
+                                Ok(true) => { *st.previous_mix.lock().unwrap_or_else(|e| e.into_inner()) = Some(before); }
+                                Err(error) => eprintln!("[PulseLune] Failed to apply profile: {error}"),
                                 _ => {}
                             }
                             st.sync_hot_atomics_from_cfg(&c);
@@ -439,27 +452,41 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
+fn enable_per_monitor_dpi_v2() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetProcessDpiAwarenessContext(value: isize) -> i32;
+    }
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(-4);
+    }
+}
+
 fn main() {
+    enable_per_monitor_dpi_v2();
     let args: Vec<String> = std::env::args().collect();
     let silent_tray = args.iter().any(|a| a == "--minimized" || a == "--tray");
 
-    let cfg = StudioConfig::load();
-    let auto_start = cfg.auto_start && !cfg.panic_active;
-    let web_port = cfg.web_port;
-
-    // Named single-instance mutex (also respected by Inno Setup AppMutex!).
+    // Acquire single-instance mutex BEFORE StudioConfig::load() so concurrent upgrades
+    // never race schema migrations or config writes!
     let _instance_mutex = unsafe {
         use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
         use windows::Win32::System::Threading::CreateMutexW;
         let h = CreateMutexW(None, false, w!("Local\\PulseLuneStudioSingleInstance")).ok();
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            let port = StudioConfig::load().web_port;
             if !silent_tray {
-                launch_studio_window(web_port);
+                launch_studio_window(port);
             }
             return;
         }
         h
     };
+
+    let cfg = StudioConfig::load();
+    let auto_start = cfg.auto_start && !cfg.panic_active;
+    let web_port = cfg.web_port;
 
     let state = SharedState::new(cfg);
     if auto_start {

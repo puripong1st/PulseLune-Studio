@@ -9,15 +9,16 @@
 <link rel="icon" type="image/png" href="/icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/fonts/sarabun.css">
+<script src="/l10n.js"></script>
 <style>
 :root{
  color-scheme:dark;
  --canvas:#090c12;--surface:#10151e;--key:#151c28;--key-press:#1e293b;
  --border:#232e42;--border-hi:#34445f;
- --text:#f1f5f9;--muted:#94a3b8;--subtle:#64748b;
+ --text:#f1f5f9;--muted:#a3b2c6;--subtle:#8594a8;
  --accent:#38bdf8;--accent-dim:rgba(56,189,248,.16);--accent-ink:#041522;
  --live:#22c55e;--live-dim:rgba(34,197,94,.16);
- --danger:#ef4444;--danger-dim:rgba(239,68,68,.18);
+ --danger:#dc2626;--danger-dim:rgba(220,38,38,.2);
  --warn:#f59e0b;
  --font:"Sarabun","Segoe UI",Tahoma,sans-serif;
 }
@@ -63,7 +64,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 #pairMsg{min-height:18px;font-size:12.5px;color:#fca5a5}
 
 /* Hardware Keycap Grid (Elgato Stream Deck inspired) */
-.keys-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;min-width:0;height:100%;align-content:start;overflow-y:auto;padding:2px}
+.keys-wrap{display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;height:100%;overflow:hidden}
+.page-pills{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:none;padding:1px}
+.page-pills::-webkit-scrollbar{display:none}
+.page-pill{padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:11.5px;font-weight:600;white-space:nowrap;flex:none}
+.page-pill.on{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
+.keys-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;min-width:0;flex:1;min-height:0;align-content:start;overflow-y:auto;padding:2px}
 .keycap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:94px;padding:10px 6px;border-radius:14px;border:1.5px solid var(--border-hi);background:linear-gradient(180deg,#1a2232,#121824);color:var(--text);font-weight:600;font-size:12px;line-height:1.25;text-align:center;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.07);transition:transform .08s,border-color .12s,background .12s}
 .keycap:active{transform:scale(.95);background:var(--key-press)}
 .keycap .key-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:rgba(255,255,255,.06);color:var(--kcol,var(--accent))}
@@ -95,7 +101,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 /* OBS Scenes View */
 .scenes-wrap{display:flex;flex-direction:column;gap:10px;width:100%;overflow-y:auto}
 .scene-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
-.scene-btn{min-height:64px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--border-hi);background:var(--key);color:var(--text);font-weight:600;font-size:13.5px;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center}
+.scene-btn{min-height:64px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--border-hi);background:var(--key);color:var(--text);font-weight:600;font-size:13.5px;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;overflow-wrap:anywhere;word-break:break-word}
 .scene-btn.current{border-color:var(--live);background:var(--live-dim);color:#bbf7d0}
 .obs-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:4px}
 
@@ -150,6 +156,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
  <header class="topbar">
   <div class="brand"><img src="/icon.png" alt=""><span>PulseLune Deck</span></div>
   <div class="status-row">
+   <button id="langBtn" class="chip" title="สลับภาษา TH/EN" data-no-i18n>TH</button>
    <button id="wakeBtn" class="chip" title="กันจอมือถือดับ"><svg class="icon icon-sm"><use href="#i-sun"/></svg><span id="wakeTxt">จอ</span></button>
    <span id="senderBadge" class="chip"><i></i>Sender</span>
    <span id="obsBadge" class="chip"><i></i>OBS</span>
@@ -165,16 +172,19 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <span>Shield <b id="hbShield">0</b></span>
  </div>
  <main class="workspace">
-  <section id="pairView" class="pair-card">
+  <section id="pairView" class="pair-card" hidden>
    <img src="/icon.png" alt="">
    <h1>จับคู่อุปกรณ์</h1>
    <p>สแกน QR จาก PulseLune Studio บนคอม หรือกรอกรหัส PIN 6 หลัก</p>
-   <input id="pinInput" class="pair-input" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="PIN 6 หลัก">
+   <input id="pinInput" class="pair-input" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="PIN 6 หลัก" data-no-i18n>
    <input id="devName" class="pair-input" maxlength="48" placeholder="ชื่ออุปกรณ์ เช่น มือถือข้างคีย์บอร์ด" aria-label="ชื่ออุปกรณ์">
    <button id="pairBtn" class="primary-btn">เชื่อมต่อ Deck</button>
    <div id="pairMsg" role="status"></div>
   </section>
-  <section id="keysView" class="keys-grid" hidden></section>
+  <section id="keysWrap" class="keys-wrap" hidden>
+   <div id="pagePills" class="page-pills" hidden></div>
+   <div id="keysView" class="keys-grid"></div>
+  </section>
   <section id="mixerView" class="mixer-rack" hidden></section>
   <section id="scenesView" class="scenes-wrap" hidden>
    <div id="sceneGrid" class="scene-grid"></div>
@@ -196,11 +206,27 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 <div id="toast" class="toast-line" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
-let token=localStorage.getItem("pl_deck_token")||"",layout=null,obsBridge=null,lastState=null,activeTab="keys",reqSeq=1,wakeLock=null,draggingBus=null,pollTimer=null,toastTimer=null;
-const urlPin=new URLSearchParams(location.search).get("pin");
-if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){$("pinInput").value=urlPin;$("pairMsg").style.color="#86efac";$("pairMsg").textContent="สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย"}
+const dt=m=>window.PulseLocale?PulseLocale.text(m):m;
+let token=localStorage.getItem("pl_deck_token")||"",lang=localStorage.getItem("pl_deck_lang")||((navigator.language||"").startsWith("en")?"en":"th"),layout=null,obsBridge=null,lastState=null,activeTab="keys",selectedPage="all",reqSeq=1,wakeLock=null,draggingBus=null,pollTimer=null,toastTimer=null;
+function applyDeckLang(next){
+ lang=next==="en"?"en":"th";
+ localStorage.setItem("pl_deck_lang",lang);
+ $("langBtn").textContent=lang==="en"?"EN":"TH";
+ if(window.PulseLocale)PulseLocale.set(lang);
+ lastKeysSig="";lastScenesSig="";
+ if(token&&activeTab==="keys")renderKeys();
+ if(token&&activeTab==="scenes")renderScenes();
+}
+$("langBtn").onclick=()=>{buzz();applyDeckLang(lang==="en"?"th":"en")};
+const hashPin=new URLSearchParams((location.hash||"").replace(/^#/,"")).get("pin");
+const queryPin=new URLSearchParams(location.search).get("pin");
+const urlPin=hashPin||queryPin;
+if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){
+ $("pinInput").value=urlPin;$("pairMsg").style.color="#86efac";$("pairMsg").textContent=dt("สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย");
+ try{history.replaceState(null,"",location.pathname)}catch(_){}
+}
 function buzz(){try{navigator.vibrate?.(16)}catch(_){}}
-function notify(msg){const el=$("toast");el.textContent=msg;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2200)}
+function notify(msg){const el=$("toast");el.textContent=dt(msg);el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2200)}
 function headers(){return {"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})}}
 function reqId(){return Date.now()+"-"+(reqSeq++)+"-"+Math.random().toString(16).slice(2,8)}
 async function call(path,body){
@@ -217,17 +243,17 @@ function iconFor(action,icon){
  if(a.includes("replay"))return "replay";
  if(a.includes("record"))return "rec";
  if(a.includes("scene")||a.includes("brb"))return "layers";
- if(icon==="shield")return "shield";
+ if(icon==="shield"||icon==="shield-alert")return "shield";
  return "bolt";
 }
 async function toggleWake(){
  buzz();
  try{
-  if(wakeLock){await wakeLock.release();wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent="จอ";return}
+  if(wakeLock){await wakeLock.release();wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent=dt("จอ");return}
   if(navigator.wakeLock){
    wakeLock=await navigator.wakeLock.request("screen");
-   $("wakeBtn").classList.add("on");$("wakeTxt").textContent="ไม่ดับ";
-   wakeLock.addEventListener("release",()=>{wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent="จอ"});
+   $("wakeBtn").classList.add("on");$("wakeTxt").textContent=dt("ไม่ดับ");
+   wakeLock.addEventListener("release",()=>{wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent=dt("จอ")});
   }else notify("เบราว์เซอร์ไม่รองรับ Wake Lock");
  }catch(_){$("wakeBtn").classList.remove("on")}
 }
@@ -236,14 +262,14 @@ async function sendCmd(action,confirmed=false,label=""){
  buzz();
  try{
   const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action,confirmed});
-  notify((label?label+" · ":"")+(res.sender.ok&&res.obs.ok?"เรียบร้อย":res.sender.ok?res.obs.detail:res.sender.detail));
+  notify((label?label+" · ":"")+(res.sender.ok&&res.obs.ok?dt("เรียบร้อย"):res.sender.ok?res.obs.detail:res.sender.detail));
   setTimeout(sync,120);
  }catch(e){notify(e.message)}
 }
 function setTab(t){
  activeTab=t;
  document.querySelectorAll("#deckTabs .tab").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.tab===t)));
- $("keysView").hidden=!token||t!=="keys";
+ $("keysWrap").hidden=!token||t!=="keys";
  $("mixerView").hidden=!token||t!=="mixer";
  $("scenesView").hidden=!token||t!=="scenes";
  if(token&&t==="keys"){renderKeys();$("bottomBar").hidden=false}
@@ -251,22 +277,29 @@ function setTab(t){
  if(token&&t==="scenes")renderScenes();
 }
 document.querySelectorAll("#deckTabs .tab").forEach(b=>b.onclick=()=>{buzz();setTab(b.dataset.tab)});
-let lastKeysSig="",lastScenesSig="";
+let lastKeysSig="",lastScenesSig="",lastLayoutJson="";
 function renderKeys(){
- const g=$("keysView");
+ const g=$("keysView"),pills=$("pagePills");
+ const pages=Array.isArray(layout?.pages)?layout.pages:[];
+ if(pages.length>1){
+  pills.hidden=false;pills.replaceChildren();
+  const addPill=(id,lbl)=>{const p=document.createElement("button");p.className="page-pill"+(selectedPage===id?" on":"");p.textContent=lbl;p.onclick=()=>{buzz();selectedPage=id;lastKeysSig="";renderKeys()};pills.append(p)};
+  addPill("all",lang==="en"?"All":"ทั้งหมด");
+  for(const pg of pages)addPill(pg.id,lang==="en"?(pg.title_en||pg.title_th):(pg.title_th||pg.title_en));
+ }else{pills.hidden=true;selectedPage="all"}
  const buttons=[];
- (layout?.pages||[]).forEach(p=>(p.buttons||[]).forEach(b=>buttons.push(b)));
+ pages.forEach(p=>{if(selectedPage==="all"||selectedPage===p.id)(p.buttons||[]).forEach(b=>buttons.push(b))});
  if(!buttons.length){
   buttons.push(
-   {label_th:"ปิด/เปิดไมค์",action:"toggle_mic_mute",color:"#38bdf8"},
-   {label_th:"ปิด/เปิดกล้อง",action:"toggle_cam_privacy",color:"#a855f7"},
-   {label_th:"บันทึก Replay",action:"obs_replay_save",color:"#22c55e"},
-   {label_th:"เริ่ม/หยุดอัด",action:"obs_record_start",color:"#ef4444"},
-   {label_th:"ฉาก PulseLune BRB",action:"obs_scene:PulseLune BRB",color:"#f59e0b"},
-   {label_th:"ปิดเสียงเกม",action:"set_bus_muted:game:true",color:"#38bdf8"}
+   {label_th:"ปิด/เปิดไมค์",label_en:"Toggle Mic",action:"toggle_mic_mute",color:"#38bdf8"},
+   {label_th:"ปิด/เปิดกล้อง",label_en:"Toggle Cam",action:"toggle_cam_privacy",color:"#a855f7"},
+   {label_th:"บันทึก Replay",label_en:"Save Replay",action:"obs_replay_save",color:"#22c55e"},
+   {label_th:"เริ่มอัดคลิป",label_en:"Start Rec",action:"obs_record_start",color:"#dc2626"},
+   {label_th:"ฉาก PulseLune BRB",label_en:"BRB Scene",action:"obs_scene:PulseLune BRB",color:"#f59e0b"},
+   {label_th:"ปิดเสียงเกม",label_en:"Mute Game",action:"set_bus_muted:game:true",color:"#38bdf8"}
   );
  }
- const sig=JSON.stringify([buttons,!!lastState?.mixer?.mic?.muted,!!obsBridge?.status?.recording,obsBridge?.status?.current_scene||""]);
+ const sig=JSON.stringify([lang,selectedPage,buttons,!!lastState?.mixer?.mic?.muted,!!lastState?.config?.camera?.privacy_muted,!!obsBridge?.status?.recording,obsBridge?.status?.current_scene||""]);
  if(sig===lastKeysSig)return;
  lastKeysSig=sig;
  g.replaceChildren();
@@ -277,16 +310,17 @@ function renderKeys(){
   const col=/^#[0-9a-f]{6}$/i.test(b.color)?b.color:"#38bdf8";
   el.style.setProperty("--kcol",col);
   if(lastState){
-   if(b.action==="toggle_mic_mute"&&lastState.mixer?.mic?.muted)el.classList.add("is-active");
+   if((b.action==="toggle_mic_mute"||b.action==="set_mic_muted:true")&&lastState.mixer?.mic?.muted)el.classList.add("is-active");
    if(b.action==="obs_record_start"&&obsBridge?.status?.recording)el.classList.add("is-active");
    if(b.action==="obs_scene:"+obsBridge?.status?.current_scene)el.classList.add("is-active");
   }
+  const lbl=lang==="en"?(b.label_en||b.label_th||b.action):(b.label_th||b.label_en||b.action);
   el.innerHTML=`<span class="key-ico"><svg class="icon"><use href="#i-${iconFor(b.action,b.icon)}"/></svg></span><span></span><span class="key-led"></span>`;
-  el.querySelector("span:nth-child(2)").textContent=b.label_th||b.label_en||b.action;
+  el.querySelector("span:nth-child(2)").textContent=lbl;
   el.onclick=()=>{
    const act=b.action;
-   if(b.confirm_required&&!confirm("ยืนยัน: "+(b.label_th||act)+"?"))return;
-   sendCmd(act,!!b.confirm_required,b.label_th);
+   if(b.confirm_required&&!confirm(dt("ยืนยัน")+": "+lbl+"?"))return;
+   sendCmd(act,!!b.confirm_required,lbl);
   };
   g.append(el);
  }
@@ -296,7 +330,7 @@ const BUSES=[["game","เกม"],["chat","แชต"],["music","เพลง"],
 function sizeVerticalFaders(){
  document.querySelectorAll(".v-range-wrap").forEach(w=>{
   const inp=w.querySelector(".v-range");
-  if(inp&&w.clientHeight>60)inp.style.width=(w.clientHeight-10)+"px";
+  if(inp&&w.clientHeight>=32)inp.style.width=Math.max(48,w.clientHeight-10)+"px";
  });
 }
 const faderRo=typeof ResizeObserver!=="undefined"?new ResizeObserver(sizeVerticalFaders):null;
@@ -307,11 +341,12 @@ function ensureMixerDom(){
   const s=document.createElement("div");s.className="strip";s.dataset.bus=k;
   s.innerHTML=`<div class="strip-title">${label}</div><div class="strip-val num">100%</div><div class="fader-well"><div class="v-meter"><i class="m-fill"></i></div><div class="v-range-wrap"><input class="v-range" type="range" min="0" max="200" step="1" aria-label="ระดับเสียง ${label}"></div></div><button class="mute-key">เปิด</button>`;
   const r=s.querySelector("input[type=range]"),val=s.querySelector(".strip-val"),m=s.querySelector(".mute-key");
+  const endDrag=()=>{draggingBus=null};
   r.onpointerdown=()=>{draggingBus=k};
-  r.onpointerup=()=>{draggingBus=null};
+  r.onpointerup=endDrag;r.onpointercancel=endDrag;r.addEventListener("lostpointercapture",endDrag);
   r.oninput=()=>{val.textContent=r.value+"%"};
-  r.onchange=async()=>{draggingBus=null;await sendCmd(`set_bus_vol:${k}:${r.value}`,false,label)};
-  m.onclick=async()=>{const cur=!!lastState?.mixer?.[k]?.muted;await sendCmd(`set_bus_muted:${k}:${!cur}`,false,label)};
+  r.onchange=async()=>{draggingBus=null;await sendCmd(`set_bus_vol:${k}:${r.value}`,false,dt(label))};
+  m.onclick=async()=>{const cur=!!lastState?.mixer?.[k]?.muted;await sendCmd(`set_bus_muted:${k}:${!cur}`,false,dt(label))};
   rack.append(s);
   if(faderRo)faderRo.observe(s.querySelector(".v-range-wrap"));
  }
@@ -324,7 +359,7 @@ function updateMixer(s){
   const st=$("mixerView").querySelector(`[data-bus="${k}"]`);if(!st||!s.mixer[k])continue;
   const m=s.mixer[k],r=st.querySelector("input"),val=st.querySelector(".strip-val"),btn=st.querySelector(".mute-key"),fill=st.querySelector(".m-fill");
   if(draggingBus!==k){r.value=Math.round(m.volume_pct);val.textContent=Math.round(m.volume_pct)+"%"}
-  btn.textContent=m.muted?"ปิดเสียง":"เปิด";btn.classList.toggle("is-muted",!!m.muted);
+  btn.textContent=dt(m.muted?"ปิดเสียง":"เปิด");btn.classList.toggle("is-muted",!!m.muted);
   fill.style.height=Math.min(100,Math.max(0,(m.peak||0)*100))+"%";
  }
 }
@@ -332,13 +367,13 @@ function renderScenes(){
  const g=$("sceneGrid");
  const st=obsBridge?.status;
  const scenes=Array.isArray(st?.scenes)?st.scenes:[];
- const sig=JSON.stringify([scenes,st?.current_scene||"",!!st?.recording]);
+ const sig=JSON.stringify([lang,scenes,st?.current_scene||"",!!st?.recording]);
  if(sig===lastScenesSig)return;
  lastScenesSig=sig;
  g.replaceChildren();
  if(!scenes.length){
-  const p=document.createElement("p");p.style.cssText="color:#94a3b8;font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";
-  p.textContent="ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้า กล้อง & Deck บนคอมก่อน";
+  const p=document.createElement("p");p.style.cssText="color:#a3b2c6;font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";
+  p.textContent=dt("ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้าแรกบนคอมก่อน");
   g.append(p);
  }else{
   for(const name of scenes){
@@ -349,24 +384,30 @@ function renderScenes(){
    g.append(b);
   }
  }
- $("recToggleTxt").textContent=st?.recording?"หยุดอัดคลิป":"เริ่มอัดคลิป";
+ $("recToggleTxt").textContent=dt(st?.recording?"หยุดอัดคลิป":"เริ่มอัดคลิป");
  $("recToggleBtn").classList.toggle("is-active",!!st?.recording);
 }
 $("replayBtn").onclick=()=>sendCmd("obs_replay_save",false,"Replay");
 $("recToggleBtn").onclick=()=>{
- if(obsBridge?.status?.recording){if(confirm("ยืนยันหยุดบันทึกวิดีโอใน OBS?"))sendCmd("obs_record_stop",true,"Stop REC")}
+ if(obsBridge?.status?.recording){if(confirm(dt("ยืนยันหยุดบันทึกวิดีโอใน OBS?")))sendCmd("obs_record_stop",true,"Stop REC")}
  else sendCmd("obs_record_start",false,"Start REC");
 };
-$("panicBtn").onclick=()=>{if(confirm("เปิดโหมดฉุกเฉิน BRB ทันที?"))sendCmd("panic_on",true,"BRB")};
+$("panicBtn").onclick=()=>{if(confirm(dt("เปิดโหมดฉุกเฉิน BRB ทันที?")))sendCmd("panic_on",true,"BRB")};
 async function sync(){
  if(!token||document.hidden)return;
  try{
   const s=await call("/api/deck/state");lastState=s;obsBridge=s.obs_bridge||null;
+  if(s.layout){
+   const lj=JSON.stringify(s.layout);
+   if(lj!==lastLayoutJson){lastLayoutJson=lj;layout=s.layout;lastKeysSig=""}
+  }
   $("pairView").hidden=true;$("healthBar").hidden=false;$("deckTabs").hidden=false;$("bottomBar").hidden=false;
-  if($("keysView").hidden&&$("mixerView").hidden&&$("scenesView").hidden)setTab(activeTab);
+  if($("keysWrap").hidden&&$("mixerView").hidden&&$("scenesView").hidden)setTab(activeTab);
   $("senderBadge").className="chip ok";$("senderBadge").innerHTML="<i></i>Sender";
   const okObs=!!obsBridge?.reachable;
-  $("obsBadge").className="chip "+(okObs?"ok":"bad");$("obsBadge").innerHTML="<i></i>"+(okObs?"OBS":"OBS ✕");
+  const obsLbl=okObs?"OBS":s.obs_connected?"OBS (A/V)":"OBS —";
+  $("obsBadge").className="chip "+(okObs?"ok":s.obs_connected?"on":"bad");
+  $("obsBadge").innerHTML="<i></i>"+obsLbl;
   $("recBadge").hidden=!obsBridge?.status?.recording;
   $("liveBadge").hidden=!obsBridge?.status?.streaming;
   if(s.screen){
@@ -384,24 +425,26 @@ async function sync(){
   $("senderBadge").className="chip bad";$("senderBadge").innerHTML="<i></i>Offline";
   if(/unauthorized|401|revoked/i.test(e.message)){
    token="";localStorage.removeItem("pl_deck_token");
-   $("pairView").hidden=false;$("keysView").hidden=true;$("mixerView").hidden=true;$("scenesView").hidden=true;$("healthBar").hidden=true;$("bottomBar").hidden=true;
+   $("pairView").hidden=false;$("keysWrap").hidden=true;$("mixerView").hidden=true;$("scenesView").hidden=true;$("healthBar").hidden=true;$("bottomBar").hidden=true;
   }
  }
 }
 async function loadLayout(){
  if(!token)return;
- try{const r=await call("/api/deck/layout");layout=r.layout||r;if(activeTab==="keys")renderKeys()}catch(_){}
+ try{const r=await call("/api/deck/layout");layout=r.layout||r;lastLayoutJson=JSON.stringify(layout);if(activeTab==="keys")renderKeys()}catch(_){}
 }
 $("pairBtn").onclick=async()=>{
  buzz();$("pairMsg").style.color="#fca5a5";$("pairMsg").textContent="";
+ const dname=$("devName").value.trim()||"Mobile Deck";
  try{
-  const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),name:$("devName").value.trim()||"Mobile Deck"});
+  const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),device_name:dname,name:dname});
   token=r.token;localStorage.setItem("pl_deck_token",token);
   await loadLayout();setTab("keys");await sync();startPoll();
  }catch(e){$("pairMsg").textContent=e.message}
 };
 function startPoll(){clearInterval(pollTimer);pollTimer=setInterval(sync,750)}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&token)sync()});
+applyDeckLang(lang);
 if(token){loadLayout().then(()=>{setTab("keys");$("bottomBar").hidden=false;sync();startPoll()})}
 else{$("pairView").hidden=false;$("deckTabs").hidden=true;$("bottomBar").hidden=true}
 </script>

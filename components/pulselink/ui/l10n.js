@@ -49,7 +49,29 @@ window.PulseLocale=(()=>{
   "ตรวจสอบการแชร์":"Check sharing","กำลังส่งภาพ":"Sending video","กำลังเตรียมภาพ":"Preparing video","กำลังรอ OBS":"Waiting for OBS","เชื่อมต่อแล้ว":"Connected","ยังไม่เชื่อมต่อ OBS":"OBS disconnected","กำลังเริ่มจับภาพ":"Starting capture","เชื่อมต่อแล้ว กดเริ่มเพื่อแชร์ทั้งจอ":"Connected. Start to share the whole display.","เลือกจอและระบุ IP เครื่องสตรีมเพื่อส่งภาพเข้า OBS":"Choose a display and streaming PC IP to send video to OBS","เลือกจอที่ต้องการแชร์":"Choose a display to share","จอเดิมไม่พร้อม กรุณาเลือกจอใหม่":"Previous display unavailable. Choose another display.","ไม่พบจอภาพ":"No displays found","เครือข่ายภายใน":"Local network",
   "ค่าเริ่มต้น":"Default","· ปิดอยู่":"· not running","ไม่ส่งออก":"Not sent","กำลังบันทึก…":"Saving…","บันทึกแล้ว":"Saved","บันทึกไม่สำเร็จ":"Save failed","ยังไม่บันทึก":"Unsaved","คัดลอก IP แล้ว":"IP copied","ยังไม่พบ IP":"No IP found yet","เปลี่ยนมิกซ์แล้ว":"Mix changed","คืนมิกซ์แล้ว โดยรักษา Mute และรายการส่วนตัว":"Mix restored; mutes and privacy preserved","สร้างโปรไฟล์แล้ว":"Profile created","บันทึกไมค์แล้ว":"Microphone saved","บันทึกลักษณะเสียงแล้ว":"Voice preset saved","เพิ่มรายการแล้ว":"Rule added","ลบรายการแล้ว":"Rule removed","บันทึกกล้องแล้ว":"Camera saved","บันทึกเครือข่ายแล้ว":"Network settings saved","บันทึกการตั้งค่าแล้ว":"Settings saved","บันทึกระดับเสียงแล้ว":"Level saved","เปลี่ยนสถานะเสียงแล้ว":"Audio state changed","เปิดใช้งานกล้องและปิดโหมดความเป็นส่วนตัวก่อน":"Enable the camera and turn off camera privacy first",
   "กรุณาระบุชื่อโปรไฟล์":"Enter a profile name","กรุณาระบุชื่อไฟล์เกม":"Enter the game executable name","กรุณาระบุ IPv4 ที่ถูกต้อง":"Enter a valid IPv4 address","กรุณาระบุ IPv4 ของเครื่อง OBS ก่อน":"Enter the OBS PC IPv4 address first","กรุณาเลือกจอที่พร้อมใช้งาน":"Choose an available display","ตรวจสอบ IPv4 ของเครื่อง OBS":"Check the OBS PC IPv4 address","เปิด PulseLune Screen Receiver ใน OBS เพื่อรับภาพ":"Open PulseLune Screen Receiver in OBS to receive video","ตรวจสอบ Sender ในถาดระบบก่อนแชร์":"Check Sender in the system tray before sharing","ติดต่อ Sender ไม่ได้":"Cannot reach Sender","เชื่อมต่อไม่ได้":"Cannot connect","เกิดข้อผิดพลาด":"An error occurred",
-  "หยุดแหล่งจริงก่อนเปิดแบบจำลอง":"Stop live sources before opening the simulation","ปิดแบบจำลองเพราะเริ่มแหล่งจริงแล้ว":"Simulation closed because a live source started","หยุดแหล่ง PulseLune แล้ว · แหล่งที่ต่อ OBS โดยตรงต้องตรวจแยก":"PulseLune sources stopped. Check sources connected directly to OBS separately.","ออกจากโหมดฉุกเฉิน? ภาพและเสียงยังหยุดอยู่ ต้องเริ่มแชร์อีกครั้งเอง":"Exit Panic Mode? Video and audio stay stopped. Start sharing again explicitly."
+  "หยุดแหล่งจริงก่อนเปิดแบบจำลอง":"Stop live sources before opening the simulation","ปิดแบบจำลองเพราะเริ่มแหล่งจริงแล้ว":"Simulation closed because a live source started","หยุดแหล่ง PulseLune แล้ว · แหล่งที่ต่อ OBS โดยตรงต้องตรวจแยก":"PulseLune sources stopped. Check sources connected directly to OBS separately.","ออกจากโหมดฉุกเฉิน? ภาพและเสียงยังหยุดอยู่ ต้องเริ่มแชร์อีกครั้งเอง":"Exit Panic Mode? Video and audio stay stopped. Start sharing again explicitly.",
+  "เปิดโหมดประหยัดสุดแล้ว":"Ultra-low resource mode enabled","ปิดโหมดประหยัดสุดแล้ว":"Ultra-low resource mode disabled",
+  "เกราะบังข้อมูลส่วนตัว (Privacy Shield)":"Privacy Shield","เปิด Privacy Shield (GPU ClearView 0-Copy)":"Enable Privacy Shield (GPU ClearView 0-Copy)",
+  "ตรวจจับรหัสผ่าน ธนาคาร แชต และ 2FA อัตโนมัติ":"Auto-detect passwords, banking, chat & 2FA","คำค้นหน้าต่างเพิ่มเติม (คั่นด้วยจุลภาค)":"Extra window keywords (comma-separated)",
+  "บันทึก Privacy Shield":"Save Privacy Shield","บันทึก Privacy Shield แล้ว":"Privacy Shield saved",
+  "คุมเสียง/ไมค์":"Audio / Mic","สลับฉาก OBS":"OBS Scenes","อัดคลิป / Replay":"Record / Replay","เริ่ม/หยุดไลฟ์":"Go Live / End",
+  "ถามยืนยันก่อนกด":"Confirm before firing","หน้า Deck":"Deck page","ทั้งหมด":"All",
+  "จับคู่อุปกรณ์":"Pair Device","สแกน QR จาก PulseLune Studio บนคอม หรือกรอกรหัส PIN 6 หลัก":"Scan the QR from PulseLune Studio on your PC or enter the 6-digit PIN",
+  "ชื่ออุปกรณ์ เช่น มือถือข้างคีย์บอร์ด":"Device name, e.g. Desk Phone","เชื่อมต่อ Deck":"Connect Deck","สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย":"QR scanned — tap Connect Deck",
+  "ปุ่มคุม":"Keys","กันจอมือถือดับ":"Keep screen awake","จอ":"Awake","ไม่ดับ":"On",
+  "ปิด/เปิดไมค์":"Toggle Mic","ปิด/เปิดกล้อง":"Toggle Camera","ฉาก PulseLune BRB":"BRB Scene","ปิดเสียงเกม":"Mute Game",
+  "เบราว์เซอร์ไม่รองรับ Wake Lock":"Browser does not support Wake Lock","เรียบร้อย":"Done","ยืนยัน":"Confirm",
+  "ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้าแรกบนคอมก่อน":"OBS Control Bridge is not paired yet — pair it from Home on your PC first",
+  "เปิดโหมดฉุกเฉิน BRB ทันที?":"Engage Panic BRB immediately?","ปิดโปรแกรม PulseLune Studio ทั้งหมด?":"Quit PulseLune Studio completely?",
+  "เปิดโหมดฉุกเฉิน BRB แล้ว":"Panic BRB engaged","เปลี่ยนโปรไฟล์แล้ว":"Profile applied","ย้อนค่ามิกซ์แล้ว":"Mix restored","เปลี่ยนโทนเสียงแล้ว":"Voice preset applied",
+  "เลือกไมค์แล้ว":"Microphone selected","บันทึกตั้งค่าแล้ว":"Settings saved","บันทึก Token แล้ว":"Token saved",
+  "กรอกชื่อและคำสั่ง":"Enter both label and action","กดโหลดผังก่อน":"Load layout first","ตั้งกรอบ Crop แล้ว":"Crop region saved",
+  "เริ่มแชร์หน้าจอ + เสียงแล้ว":"Started screen + audio sharing","ระบุ IPv4 เครื่องสตรีมก่อน":"Enter the streaming PC IPv4 first",
+  "ระบุ IPv4 ให้ถูกต้อง":"Enter a valid IPv4 address","กรุณากรอก IPv4 ที่ถูกต้อง":"Enter a valid IPv4 address",
+  "ยังไม่พบหน้าจอ":"No display detected","เลือกหน้าจอก่อน":"Choose a display first","ดูตัวอย่างไม่สำเร็จ":"Preview failed",
+  "IP นี้คือเครื่องเกมตัวเอง — ใช้ IP ของเครื่องสตรีมแทน":"This IP belongs to the gaming PC — enter the streaming PC IP instead",
+  "เลือกเครื่องเดียวกันแล้ว":"Selected same PC","สลับฉากแล้ว":"Scene switched","เริ่มอัดคลิปแล้ว":"Recording started","หยุดอัดแล้ว":"Recording stopped",
+  "ยืนยันหยุดบันทึกวิดีโอ?":"Confirm stopping recording?","กำลังดาวน์โหลดและติดตั้งอัตโนมัติ…":"Downloading and installing update…"
  };
  let language="th",observer=null;
  const originals=new WeakMap(),attributes=new WeakMap();

@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use windows::core::GUID;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::Media::MediaFoundation::{
-    MFShutdown, MFStartup, MFTEnumEx, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
-    MFT_ENUM_FLAG_SORTANDFILTER, MFT_REGISTER_TYPE_INFO, MF_VERSION,
+    MFShutdown, MFStartup, MFTEnumEx, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_REGISTER_TYPE_INFO, MF_VERSION,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED};
 
 const MF_VIDEO_FORMAT_H264: GUID = GUID::from_u128(0x34363248_0000_0010_8000_00aa00389b71);
 const MF_VIDEO_FORMAT_HEVC: GUID = GUID::from_u128(0x43564548_0000_0010_8000_00aa00389b71);
@@ -99,7 +99,7 @@ fn count_hw_mft(subtype: &GUID) -> usize {
         let mut count: u32 = 0;
         let hr = MFTEnumEx(
             MFT_CATEGORY_VIDEO_ENCODER,
-            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
             None,
             Some(&out_type),
             &mut activate_ptrs,
@@ -145,6 +145,7 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
         }
     }
 
+    let com_inited = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
     let mf_ok = unsafe { MFStartup(MF_VERSION, 0).is_ok() };
     let (h264_n, hevc_n, av1_n) = if mf_ok {
         let res = (
@@ -157,6 +158,9 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
     } else {
         (0, 0, 0)
     };
+    if com_inited {
+        unsafe { CoUninitialize(); }
+    }
 
     let primary_vendor = adapters
         .iter()
@@ -209,7 +213,7 @@ pub fn probe_hardware_encoders() -> EncoderProbeReport {
         ],
         active_transport: if h264_open && h264_ms.is_some() { "h264_hw_ready_jpeg_compat" } else { "cpu_jpeg" },
         recommended_vendor_api: primary_vendor,
-        note: "H.264 hardware encoder MFT is opened and benchmarked directly on this PC. Screen stream sends H.264 when OBS receiver advertises X-PulseLune-H264: 1, otherwise falls back seamlessly to CPU JPEG.",
+        note: "True zero-copy GPU D3D11 VideoProcessor -> H.264/HEVC Media Foundation encoder with UDP+XOR-FEC+PLI transport and automatic JPEG fallback.",
     }
 }
 
@@ -235,9 +239,12 @@ pub fn run_preflight_network_test(target_ip: &str, port: u16, link_type: &str, c
     if ip.is_empty() || ip.eq_ignore_ascii_case("auto") {
         return Err("Specify streaming PC IPv4 before running readiness test".into());
     }
-    let addr = format!("{ip}:{port}");
+    let target_ip_parsed: std::net::IpAddr = ip
+        .parse()
+        .map_err(|_| "Enter a valid IPv4/IPv6 address for streaming PC".to_string())?;
+    let addr = std::net::SocketAddr::new(target_ip_parsed, port);
     let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    sock.set_read_timeout(Some(Duration::from_millis(250)))
+    sock.set_read_timeout(Some(Duration::from_millis(200)))
         .map_err(|e| e.to_string())?;
     let probes = count.clamp(1, 10);
     let flags = if link_type == "wifi" { HELLO_FLAG_WIFI } else { 0 };
@@ -248,15 +255,26 @@ pub fn run_preflight_network_test(target_ip: &str, port: u16, link_type: &str, c
     for _ in 0..probes {
         let ts_us = origin.elapsed().as_micros() as u64;
         let pkt = encode_hello_with_flags(0xFE, flags, ts_us);
-        let _ = sock.send_to(&pkt, &addr);
-        if let Ok((n, _)) = sock.recv_from(&mut buf) {
-            if let Some((_bus, echoed)) = decode_pong(&buf[..n]) {
-                if echoed == ts_us {
-                    rtts_ms.push((origin.elapsed().as_micros().saturating_sub(ts_us as u128)) as f32 / 1000.0);
+        let _ = sock.send_to(&pkt, addr);
+        let deadline = Instant::now() + Duration::from_millis(250);
+        // Drain any late pongs until matching `ts_us` from `target_ip_parsed` arrives.
+        while Instant::now() < deadline {
+            match sock.recv_from(&mut buf) {
+                Ok((n, src)) => {
+                    if src.ip() != target_ip_parsed {
+                        continue;
+                    }
+                    if let Some((_bus, echoed)) = decode_pong(&buf[..n]) {
+                        if echoed == ts_us {
+                            rtts_ms.push((origin.elapsed().as_micros().saturating_sub(ts_us as u128)) as f32 / 1000.0);
+                            break;
+                        }
+                    }
                 }
+                Err(_) => break,
             }
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(20));
     }
 
     Ok(summarize_network_probe(ip, link_type, probes, rtts_ms))

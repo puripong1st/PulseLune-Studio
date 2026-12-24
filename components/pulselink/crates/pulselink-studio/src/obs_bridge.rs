@@ -8,19 +8,29 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-const IO_TIMEOUT: Duration = Duration::from_secs(3);
+const IO_TIMEOUT: Duration = Duration::from_millis(1800);
 static REQ_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn resolve_addr(clean_host: &str, port: u16) -> Result<std::net::SocketAddr, String> {
+    if let Ok(ip) = clean_host.parse::<std::net::IpAddr>() {
+        return Ok(std::net::SocketAddr::new(ip, port));
+    }
+    let addrs: Vec<_> = (clean_host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("Invalid OBS bridge address: {e}"))?
+        .collect();
+    addrs
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Unable to resolve OBS bridge address".to_string())
+}
 
 pub fn call_bridge(host: &str, port: u16, payload: serde_json::Value) -> Result<serde_json::Value, String> {
     let clean_host = host.trim();
     if clean_host.is_empty() || clean_host.eq_ignore_ascii_case("auto") {
         return Err("No OBS host IP configured for Control Bridge".into());
     }
-    let addr = format!("{clean_host}:{port}")
-        .to_socket_addrs()
-        .map_err(|e| format!("Invalid OBS bridge address: {e}"))?
-        .next()
-        .ok_or_else(|| "Unable to resolve OBS bridge address".to_string())?;
+    let addr = resolve_addr(clean_host, port)?;
     let mut stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT)
         .map_err(|e| format!("Cannot reach OBS Control Bridge ({addr}): {e}"))?;
     let _ = stream.set_nodelay(true);

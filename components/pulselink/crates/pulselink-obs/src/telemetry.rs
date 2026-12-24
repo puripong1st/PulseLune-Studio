@@ -347,6 +347,7 @@ pub struct AudioSourceSnapshot {
     pub packets_recovered: u64,
     pub packets_lost: u64,
     pub loss_pct: f32,
+    pub asrc_ppm: i32,
 }
 
 #[derive(Clone, Serialize)]
@@ -358,6 +359,9 @@ pub struct CamSourceSnapshot {
     pub height: u32,
     pub fps: f32,
     pub frames_total: u64,
+    pub udp_fec_recovered: u64,
+    pub pli_sent: u64,
+    pub decode_us: u32,
 }
 
 #[derive(Clone, Serialize)]
@@ -450,6 +454,7 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                         packets_recovered: rec,
                         packets_lost: lost,
                         loss_pct: (loss_pct * 100.0).round() / 100.0,
+                        asrc_ppm: m.asrc_ppm.load(Ordering::Relaxed),
                     }
                 })
                 .collect()
@@ -469,6 +474,9 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                     height: m.height.load(Ordering::Relaxed),
                     fps: (m.fps_x10.load(Ordering::Relaxed) as f32) / 10.0,
                     frames_total: m.frames_total.load(Ordering::Relaxed),
+                    udp_fec_recovered: m.udp_fec_recovered.load(Ordering::Relaxed),
+                    pli_sent: m.pli_sent.load(Ordering::Relaxed),
+                    decode_us: m.decode_us.load(Ordering::Relaxed),
                 })
                 .collect()
         })
@@ -572,9 +580,26 @@ fn default_diagnostic_loss_threshold() -> f32 {
 fn diagnostic_history_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|root| {
         PathBuf::from(root)
-            .join("PulseLink")
+            .join("PulseLuneStudio")
             .join("diagnostics.json")
     })
+}
+
+static EVENT_TIMELINE: OnceLock<Mutex<crate::recovery::EventTimeline>> = OnceLock::new();
+
+pub fn record_timeline_event(node: &'static str, category: &'static str, summary: &str) {
+    let tl = EVENT_TIMELINE.get_or_init(|| Mutex::new(crate::recovery::EventTimeline::default()));
+    if let Ok(mut guard) = tl.lock() {
+        guard.record(uptime_ms(), node, category, summary);
+    }
+}
+
+pub fn export_timeline_json() -> String {
+    EVENT_TIMELINE
+        .get()
+        .and_then(|tl| tl.lock().ok())
+        .map(|g| g.export_preview_json())
+        .unwrap_or_else(|| "[]".to_string())
 }
 
 fn read_diagnostic_history() -> DiagnosticHistory {
@@ -585,14 +610,20 @@ fn read_diagnostic_history() -> DiagnosticHistory {
             entries: Vec::new(),
         };
     };
-    std::fs::read(path)
+    let mut h: DiagnosticHistory = std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(DiagnosticHistory {
             enabled: true,
             loss_warning_threshold_pct: default_diagnostic_loss_threshold(),
             entries: Vec::new(),
-        })
+        });
+    if !h.loss_warning_threshold_pct.is_finite() || h.loss_warning_threshold_pct < 0.0 {
+        h.loss_warning_threshold_pct = default_diagnostic_loss_threshold();
+    } else {
+        h.loss_warning_threshold_pct = h.loss_warning_threshold_pct.min(50.0);
+    }
+    h
 }
 
 fn write_diagnostic_history(history: &DiagnosticHistory) -> bool {
@@ -608,7 +639,11 @@ fn write_diagnostic_history(history: &DiagnosticHistory) -> bool {
     let Ok(bytes) = serde_json::to_vec_pretty(history) else {
         return false;
     };
-    std::fs::write(path, bytes).is_ok()
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, bytes).is_err() {
+        return false;
+    }
+    std::fs::rename(&tmp, &path).is_ok()
 }
 
 pub fn diagnostic_history_enabled() -> bool {
@@ -788,16 +823,16 @@ pub fn record_diagnostic_history(report: &DiagnosticsReport) {
 fn diagnosis_recommendation(code: &str) -> (&'static str, &'static str) {
     match code {
         "sender_offline" => (
-            "ไม่พบ PulseLink Studio: ตรวจว่าเปิดอยู่ทั้งสองเครื่องและอยู่เครือข่ายเดียวกัน",
-            "PulseLink Studio was not found. Check that it is running on the other PC and both PCs share a network.",
+            "ไม่พบ PulseLune Studio: ตรวจว่าเปิดอยู่ทั้งสองเครื่องและอยู่เครือข่ายเดียวกัน",
+            "PulseLune Studio was not found. Check that it is running on the other PC and both PCs share a network.",
         ),
         "firewall_udp" => (
-            "พบเครื่องแล้วแต่ UDP ไม่ตอบ: ตรวจ Windows Firewall และกฎพอร์ต PulseLink บน Gaming PC",
-            "The PC was found but UDP did not respond. Check Windows Firewall and PulseLink UDP rules on the Gaming PC.",
+            "พบเครื่องแล้วแต่ UDP ไม่ตอบ: ตรวจ Windows Firewall และกฎพอร์ต PulseLune (48300-48309) บน Gaming PC",
+            "The PC was found but UDP did not respond. Check Windows Firewall and PulseLune UDP rules (48300-48309) on the Gaming PC.",
         ),
         "no_sources" => (
-            "เครือข่ายตอบสนอง แต่ยังไม่มี PulseLink Source ใน OBS: ใช้ Auto-Setup แล้วตรวจซ้ำ",
-            "The network responded, but OBS has no PulseLink sources. Run Auto-Setup, then test again.",
+            "เครือข่ายตอบสนอง แต่ยังไม่มี PulseLune Source ใน OBS: ใช้ Auto-Setup แล้วตรวจซ้ำ",
+            "The network responded, but OBS has no PulseLune sources. Run Auto-Setup, then test again.",
         ),
         "ok" => (
             "การเชื่อมต่อหลักผ่านแล้ว หากยังไม่มีเสียง ให้ตรวจระดับเสียงและสถานะ Source ใน OBS",
@@ -1008,6 +1043,7 @@ pub fn run_diagnostics() -> DiagnosticsReport {
     }
 
     let (audio_snaps, cam_snaps) = snapshot_sources();
+    let return_snaps = snapshot_return_filters();
     let targets = [
         ("Game Bus", sender.game_port),
         ("Chat Bus", sender.chat_port),
@@ -1018,11 +1054,19 @@ pub fn run_diagnostics() -> DiagnosticsReport {
 
     let mut buses = Vec::with_capacity(5);
     let mut udp_ok_count = 0usize;
+    let mut game_bus_ok = false;
 
     for (name, port) in targets {
+        let is_return = port == sender.return_port;
         let matched = audio_snaps.iter().find(|s| s.port == port);
-        let source_present = matched.is_some();
-        let bound_ok = matched.map(|s| s.bound_ok).unwrap_or(false);
+        let ret_matched = if is_return {
+            return_snaps.iter().find(|s| s.port == port)
+        } else {
+            None
+        };
+        let source_present = matched.is_some() || ret_matched.is_some();
+        let bound_ok = matched.map(|s| s.bound_ok).unwrap_or(false)
+            || ret_matched.map(|r| r.active || r.port == port).unwrap_or(false);
 
         // Reuse live RTT if active source already measured a fresh pong (<5s); else run direct probe.
         let rtt = matched.and_then(|s| s.rtt_ms).or_else(|| {
@@ -1032,9 +1076,14 @@ pub fn run_diagnostics() -> DiagnosticsReport {
                 None
             }
         });
-        let reachable = rtt.is_some() || matched.map(|s| s.active).unwrap_or(false);
+        let reachable = rtt.is_some()
+            || matched.map(|s| s.active).unwrap_or(false)
+            || ret_matched.map(|r| r.active).unwrap_or(false);
         if reachable {
             udp_ok_count += 1;
+            if port == sender.game_port {
+                game_bus_ok = true;
+            }
         }
         buses.push(BusProbeResult {
             name,
@@ -1061,9 +1110,9 @@ pub fn run_diagnostics() -> DiagnosticsReport {
         "firewall_udp"
     } else if audio_snaps.is_empty() && cam_snaps.is_empty() {
         "no_sources"
-    } else if tcp_ok && udp_ok_count >= 4 && excessive_loss {
+    } else if tcp_ok && game_bus_ok && udp_ok_count >= 4 && excessive_loss {
         "quality_warning"
-    } else if tcp_ok && udp_ok_count >= 4 {
+    } else if tcp_ok && game_bus_ok && udp_ok_count >= 4 {
         "ok"
     } else {
         "partial"

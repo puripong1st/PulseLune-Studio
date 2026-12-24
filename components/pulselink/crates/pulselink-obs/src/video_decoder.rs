@@ -14,7 +14,7 @@ use windows::Win32::Media::MediaFoundation::{
     IMF2DBuffer, IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFShutdown,
     MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ASYNCMFT,
+    MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_DECODER,
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
     MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO,
@@ -115,8 +115,8 @@ pub fn nv12_planes_to_rgba(
     }
 }
 
-/// Extract display dimensions (aperture), coded dimensions, and default stride from an MF NV12 type.
-unsafe fn read_nv12_geometry(mt: &IMFMediaType, fallback_w: usize, fallback_h: usize) -> (usize, usize, usize, usize) {
+/// Extract display dimensions (aperture), coded dimensions, and default stride (signed) from an MF NV12 type.
+unsafe fn read_nv12_geometry(mt: &IMFMediaType, fallback_w: usize, fallback_h: usize) -> (usize, usize, usize, usize, bool) {
     let (cw, ch) = mt
         .GetUINT64(&MF_MT_FRAME_SIZE)
         .map(unpack_u32_pair)
@@ -136,13 +136,13 @@ unsafe fn read_nv12_geometry(mt: &IMFMediaType, fallback_w: usize, fallback_h: u
             disp_h = ah as usize;
         }
     }
-    let stride = mt
-        .GetUINT32(&MF_MT_DEFAULT_STRIDE)
-        .ok()
-        .map(|raw| (raw as i32).unsigned_abs() as usize)
+    let raw_stride = mt.GetUINT32(&MF_MT_DEFAULT_STRIDE).ok().map(|v| v as i32);
+    let bottom_up = raw_stride.map(|s| s < 0).unwrap_or(false);
+    let stride = raw_stride
+        .map(|raw| raw.unsigned_abs() as usize)
         .filter(|&s| s >= coded_w)
         .unwrap_or(coded_w);
-    (disp_w, disp_h, coded_h, stride)
+    (disp_w, disp_h, coded_h, stride, bottom_up)
 }
 
 struct MfComGuard {
@@ -168,20 +168,35 @@ pub struct MfVideoDecoder {
     pub codec: VideoCodec,
     pub display_width: usize,
     pub display_height: usize,
+    pub is_hardware: bool,
+    req_width: usize,
+    req_height: usize,
     coded_height: usize,
     stride: usize,
+    bottom_up: bool,
     out_buf_size: u32,
     out_provides_samples: bool,
+    in_sample: Option<IMFSample>,
+    in_buf: Option<IMFMediaBuffer>,
+    in_buf_cap: u32,
+    out_sample: Option<IMFSample>,
+    out_buf: Option<IMFMediaBuffer>,
+    out_buf_cap: u32,
     frame_idx: u64,
     fps_hint: u32,
-    // Must stay LAST so `mft` releases BEFORE `MFShutdown()` / `CoUninitialize()`!
+    // Must stay LAST so all MF/COM interfaces release BEFORE `MFShutdown()` / `CoUninitialize()`!
     _teardown: MfComGuard,
 }
 
 impl MfVideoDecoder {
     pub fn open(codec: VideoCodec, width: u32, height: u32) -> Result<Self, String> {
+        Self::open_with_fps(codec, width, height, 60)
+    }
+
+    pub fn open_with_fps(codec: VideoCodec, width: u32, height: u32, fps: u32) -> Result<Self, String> {
         let w = (width & !1).max(16);
         let h = (height & !1).max(16);
+        let fps_hint = fps.clamp(1, 240);
         let subtype = match codec {
             VideoCodec::H264 => MFVideoFormat_H264,
             VideoCodec::Hevc => MFVideoFormat_HEVC,
@@ -201,19 +216,27 @@ impl MfVideoDecoder {
             };
             let mut activates: *mut Option<IMFActivate> = std::ptr::null_mut();
             let mut count: u32 = 0;
-            // Enumerate synchronous HW/SW decoders first (predictable single-thread pull, zero async deadlock).
-            let hr = MFTEnumEx(
+            // Try sync hardware decoder first (lowest CPU, single-thread pull); fall back to sync SW.
+            let mut is_hardware = false;
+            let hw_hr = MFTEnumEx(
                 MFT_CATEGORY_VIDEO_DECODER,
-                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
                 Some(&in_info),
                 None,
                 &mut activates,
                 &mut count,
             );
-            if hr.is_err() || activates.is_null() || count == 0 {
+            if hw_hr.is_ok() && !activates.is_null() && count > 0 {
+                is_hardware = true;
+            } else {
+                if !activates.is_null() {
+                    CoTaskMemFree(Some(activates as *const _));
+                    activates = std::ptr::null_mut();
+                    count = 0;
+                }
                 let _ = MFTEnumEx(
                     MFT_CATEGORY_VIDEO_DECODER,
-                    MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                    MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
                     Some(&in_info),
                     None,
                     &mut activates,
@@ -221,6 +244,9 @@ impl MfVideoDecoder {
                 );
             }
             if activates.is_null() || count == 0 {
+                if !activates.is_null() {
+                    CoTaskMemFree(Some(activates as *const _));
+                }
                 let _ = MFShutdown();
                 if com_inited {
                     CoUninitialize();
@@ -248,7 +274,7 @@ impl MfVideoDecoder {
                 return Err(format!("Failed to activate {codec:?} decoder MFT"));
             };
 
-            let init_res: Result<(u32, bool, usize, usize, usize, usize), String> = (|| {
+            let init_res: Result<(u32, bool, usize, usize, usize, usize, bool), String> = (|| {
                 if let Ok(attrs) = mft.GetAttributes() {
                     let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
                 }
@@ -256,12 +282,12 @@ impl MfVideoDecoder {
                 in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
                 in_type.SetGUID(&MF_MT_SUBTYPE, &subtype).map_err(|e| e.to_string())?;
                 in_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
-                in_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(60, 1)).map_err(|e| e.to_string())?;
+                in_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps_hint, 1)).map_err(|e| e.to_string())?;
                 in_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
                 in_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
                 mft.SetInputType(0, &in_type, 0).map_err(|e| format!("SetInputType: {e}"))?;
 
-                let mut geom = (w as usize, h as usize, h as usize, w as usize);
+                let mut geom = (w as usize, h as usize, h as usize, w as usize, false);
                 let mut nv12_set = false;
                 for i in 0..16u32 {
                     let Ok(avail) = mft.GetOutputAvailableType(0, i) else { break };
@@ -283,27 +309,39 @@ impl MfVideoDecoder {
                 let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
                 let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
                 let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-                Ok((buf_size, provides, geom.0, geom.1, geom.2, geom.3))
+                Ok((buf_size, provides, geom.0, geom.1, geom.2, geom.3, geom.4))
             })();
 
             match init_res {
-                Ok((out_buf_size, out_provides_samples, dw, dh, ch, stride)) => Ok(Self {
+                Ok((out_buf_size, out_provides_samples, dw, dh, ch, stride, bottom_up)) => Ok(Self {
                     mft,
                     codec,
                     display_width: dw,
                     display_height: dh,
+                    is_hardware,
+                    req_width: w as usize,
+                    req_height: h as usize,
                     coded_height: ch,
                     stride,
+                    bottom_up,
                     out_buf_size,
                     out_provides_samples,
+                    in_sample: None,
+                    in_buf: None,
+                    in_buf_cap: 0,
+                    out_sample: None,
+                    out_buf: None,
+                    out_buf_cap: 0,
                     frame_idx: 0,
-                    fps_hint: 60,
+                    fps_hint,
                     _teardown: MfComGuard {
                         mf_started: true,
                         com_inited,
                     },
                 }),
                 Err(e) => {
+                    // Release COM MFT BEFORE tearing down Media Foundation / COM!
+                    drop(mft);
                     let _ = MFShutdown();
                     if com_inited {
                         CoUninitialize();
@@ -317,7 +355,16 @@ impl MfVideoDecoder {
     pub fn matches(&self, codec: VideoCodec, width: u32, height: u32) -> bool {
         let w = (width & !1).max(16) as usize;
         let h = (height & !1).max(16) as usize;
-        self.codec == codec && self.display_width == w && self.display_height == h
+        // Compare against requested resolution too so 1088 coded height vs 1080 aperture never loops reopen!
+        self.codec == codec
+            && ((self.req_width == w && self.req_height == h)
+                || (self.display_width == w && self.display_height == h))
+    }
+
+    pub fn flush(&mut self) {
+        unsafe {
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+        }
     }
 
     /// Feeds Annex-B NAL payload and writes tightly-packed display-cropped NV12 into `y_out` / `uv_out`.
@@ -332,15 +379,24 @@ impl MfVideoDecoder {
             return Ok(None);
         }
         unsafe {
-            let mem = MFCreateMemoryBuffer(nal.len() as u32).map_err(|e| e.to_string())?;
+            let need = nal.len() as u32;
+            if self.in_buf.is_none() || self.in_buf_cap < need {
+                let cap = need.max(64 * 1024).next_power_of_two().min(16 * 1024 * 1024);
+                let mem = MFCreateMemoryBuffer(cap).map_err(|e| e.to_string())?;
+                let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
+                sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
+                self.in_buf = Some(mem);
+                self.in_sample = Some(sample);
+                self.in_buf_cap = cap;
+            }
+            let mem = self.in_buf.as_ref().unwrap().clone();
+            let sample = self.in_sample.as_ref().unwrap().clone();
             let mut ptr: *mut u8 = std::ptr::null_mut();
             mem.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
             std::ptr::copy_nonoverlapping(nal.as_ptr(), ptr, nal.len());
             mem.Unlock().map_err(|e| e.to_string())?;
-            mem.SetCurrentLength(nal.len() as u32).map_err(|e| e.to_string())?;
+            mem.SetCurrentLength(need).map_err(|e| e.to_string())?;
 
-            let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
-            sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
             let dur = 10_000_000i64 / (self.fps_hint.max(1) as i64);
             let _ = sample.SetSampleTime((self.frame_idx as i64) * dur);
             let _ = sample.SetSampleDuration(dur);
@@ -398,11 +454,13 @@ impl MfVideoDecoder {
                 let uv_off = s.saturating_mul(self.coded_height);
                 if !p.is_null() && (cur_len as usize) >= uv_off + s.saturating_mul(uv_h) {
                     for row in 0..dh {
-                        std::ptr::copy_nonoverlapping(p.add(row * s), y_out.as_mut_ptr().add(row * dw), dw);
+                        let src_row = if self.bottom_up { dh - 1 - row } else { row };
+                        std::ptr::copy_nonoverlapping(p.add(src_row * s), y_out.as_mut_ptr().add(row * dw), dw);
                     }
                     let uv_base = p.add(uv_off);
                     for row in 0..uv_h {
-                        std::ptr::copy_nonoverlapping(uv_base.add(row * s), uv_out.as_mut_ptr().add(row * dw), dw);
+                        let src_row = if self.bottom_up { uv_h - 1 - row } else { row };
+                        std::ptr::copy_nonoverlapping(uv_base.add(src_row * s), uv_out.as_mut_ptr().add(row * dw), dw);
                     }
                     let _ = buf.Unlock();
                     return Ok(Some((dw, dh)));
@@ -429,16 +487,27 @@ impl MfVideoDecoder {
         for _ in 0..8 {
             let mut odb = MFT_OUTPUT_DATA_BUFFER::default();
             let manual = if !self.out_provides_samples {
-                let s = MFCreateSample().map_err(|e| e.to_string())?;
-                let b = MFCreateMemoryBuffer(self.out_buf_size).map_err(|e| e.to_string())?;
-                s.AddBuffer(&b).map_err(|e| e.to_string())?;
+                if self.out_buf.is_none() || self.out_buf_cap < self.out_buf_size {
+                    let s = MFCreateSample().map_err(|e| e.to_string())?;
+                    let b = MFCreateMemoryBuffer(self.out_buf_size).map_err(|e| e.to_string())?;
+                    s.AddBuffer(&b).map_err(|e| e.to_string())?;
+                    self.out_buf_cap = self.out_buf_size;
+                    self.out_buf = Some(b);
+                    self.out_sample = Some(s);
+                }
+                let s = self.out_sample.as_ref().unwrap().clone();
+                if let Some(ref b) = self.out_buf {
+                    let _ = b.SetCurrentLength(0);
+                }
                 odb.pSample = std::mem::ManuallyDrop::new(Some(s));
                 true
             } else {
                 false
             };
             let mut status = 0u32;
-            match self.mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status) {
+            let res = self.mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status);
+            let _events = std::mem::ManuallyDrop::into_inner(odb.pEvents);
+            match res {
                 Ok(()) => {
                     let out_sample = std::mem::ManuallyDrop::into_inner(odb.pSample);
                     if let Some(os) = out_sample {
@@ -471,11 +540,12 @@ impl MfVideoDecoder {
             if avail.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFVideoFormat_NV12) {
                 if self.mft.SetOutputType(0, &avail, 0).is_ok() {
                     let cur = self.mft.GetOutputCurrentType(0).unwrap_or(avail);
-                    let (dw, dh, ch, stride) = read_nv12_geometry(&cur, self.display_width, self.display_height);
+                    let (dw, dh, ch, stride, bottom_up) = read_nv12_geometry(&cur, self.display_width, self.display_height);
                     self.display_width = dw;
                     self.display_height = dh;
                     self.coded_height = ch;
                     self.stride = stride;
+                    self.bottom_up = bottom_up;
                     if let Ok(info) = self.mft.GetOutputStreamInfo(0) {
                         self.out_provides_samples = (info.dwFlags & 0x100) != 0;
                         self.out_buf_size = info.cbSize.max((self.stride * self.coded_height * 3 / 2) as u32);

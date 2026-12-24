@@ -90,6 +90,12 @@ impl CameraHub {
         self.wake_cv.notify_all();
     }
 
+    pub fn clear_for_privacy(&self) {
+        if let Ok(mut slot) = self.latest.lock() {
+            *slot = None;
+        }
+    }
+
     pub fn publish(&self, mut frame: PublishedCamFrame) {
         let s = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         frame.seq = s;
@@ -166,21 +172,28 @@ pub fn open_windows_camera_settings() {
     });
 }
 
-struct ComMfGuard;
+struct ComMfGuard {
+    com_inited: bool,
+    mf_started: bool,
+}
 impl ComMfGuard {
     fn enter() -> Self {
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let _ = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+            let com_inited = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let mf_started = MFStartup(MF_VERSION, MFSTARTUP_LITE).is_ok();
+            Self { com_inited, mf_started }
         }
-        Self
     }
 }
 impl Drop for ComMfGuard {
     fn drop(&mut self) {
         unsafe {
-            let _ = MFShutdown();
-            CoUninitialize();
+            if self.mf_started {
+                let _ = MFShutdown();
+            }
+            if self.com_inited {
+                CoUninitialize();
+            }
         }
     }
 }
@@ -289,9 +302,12 @@ unsafe fn open_media_source(sym_link: &str) -> Result<IMFMediaSource, String> {
     }
     CoTaskMemFree(Some(devices_ptr as *const _));
 
-    let act = chosen
-        .or(first)
-        .ok_or_else(|| "Selected webcam not found".to_string())?;
+    // Never silently broadcast a DIFFERENT webcam if the user explicitly picked one that was unplugged!
+    let act = if !sym_link.is_empty() {
+        chosen.ok_or_else(|| "Selected webcam is currently disconnected".to_string())?
+    } else {
+        first.ok_or_else(|| "No webcam available".to_string())?
+    };
     act.ActivateObject::<IMFMediaSource>()
         .map_err(|e| format!("Activate webcam failed (may be in use by another app): {e}"))
 }
@@ -547,11 +563,17 @@ fn encode_fallback_jpeg(
             if raw.len() < w * h * 3 {
                 return None;
             }
-            // Windows MF RGB24 is typically BGR bottom-up; swap B/R
-            for i in 0..(w * h) {
-                rgb_scratch[i * 3] = raw[i * 3 + 2];
-                rgb_scratch[i * 3 + 1] = raw[i * 3 + 1];
-                rgb_scratch[i * 3 + 2] = raw[i * 3];
+            // Windows MF RGB24 is BGR bottom-up; flip vertically and swap B/R.
+            for y in 0..h {
+                let src_row = (h - 1 - y) * w * 3;
+                let dst_row = y * w * 3;
+                for x in 0..w {
+                    let s = src_row + x * 3;
+                    let d = dst_row + x * 3;
+                    rgb_scratch[d] = raw[s + 2];
+                    rgb_scratch[d + 1] = raw[s + 1];
+                    rgb_scratch[d + 2] = raw[s];
+                }
             }
         }
         RawPixFmt::Yuy2 => {
@@ -600,25 +622,28 @@ fn encode_fallback_jpeg(
 }
 
 pub fn start_camera_engine(state: Arc<SharedState>) {
-    // 1. UI-activity-gated camera device scanner (0% PnP/MF wakeups during Sleep-to-Tray!)
+    // 1. UI-activity-gated camera device scanner (TRUE 0% PnP/MF wakeups during Sleep-to-Tray!)
     {
         let st = state.clone();
         thread::spawn(move || {
             let _guard = ComMfGuard::enter();
-            let mut last_scan = Instant::now() - Duration::from_secs(60);
+            let mut last_scan: Option<Instant> = None;
             loop {
                 let cam_enabled = st.config.lock().map(|c| c.camera.enabled).unwrap_or(false);
-                // Only hit MFEnumDeviceSources when camera is enabled OR first cold scan (avoids USB/PnP stutter!).
-                if (cam_enabled && st.is_ui_active() && last_scan.elapsed() >= Duration::from_secs(8))
-                    || last_scan.elapsed() >= Duration::from_secs(60)
-                {
+                let ui_open = st.is_ui_active();
+                let need_scan = match last_scan {
+                    None => cam_enabled || ui_open,
+                    Some(ts) => (cam_enabled && ui_open && ts.elapsed() >= Duration::from_secs(8))
+                        || (ui_open && ts.elapsed() >= Duration::from_secs(30)),
+                };
+                if need_scan {
                     let cams = enumerate_cameras();
                     if let Ok(mut g) = st.cameras.lock() {
                         *g = cams;
                     }
-                    last_scan = Instant::now();
+                    last_scan = Some(Instant::now());
                 }
-                thread::sleep(Duration::from_secs(3));
+                thread::sleep(Duration::from_secs(if ui_open || cam_enabled { 3 } else { 10 }));
             }
         });
     }
@@ -634,11 +659,19 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
     let _guard = ComMfGuard::enter();
     let h = hub();
     let mut rgb_scratch = Vec::<u8>::new();
+    let mut backoff_ms: u64 = 500;
+    let mut sent_privacy_blank = false;
+    let mut cached_ver = u64::MAX;
+    let mut cfg = state.config.lock().unwrap_or_else(|e| e.into_inner()).effective_camera();
 
     loop {
+        let ver = state.config_version.load(Ordering::Acquire);
+        if ver != cached_ver {
+            cached_ver = ver;
+            cfg = state.config.lock().unwrap_or_else(|e| e.into_inner()).effective_camera();
+        }
         let viewers = h.total_viewers();
         let obs_v = h.obs_viewers();
-        let cfg = state.config.lock().unwrap().effective_camera();
 
         if let Ok(mut cs) = state.camera_status.lock() {
             cs.viewers = viewers;
@@ -646,31 +679,40 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
         }
 
         // If no viewers OR disabled OR privacy muted -> keep webcam hardware closed (LED OFF!)
+        // and immediately purge `hub.latest` so stale unmuted frames can NEVER leak!
         if viewers == 0 || !cfg.enabled || cfg.privacy_muted {
+            h.clear_for_privacy();
+            rgb_scratch = Vec::new();
             if let Ok(mut cs) = state.camera_status.lock() {
                 cs.active = false;
                 cs.actual_fps = 0.0;
-                if viewers == 0 || !cfg.enabled || cfg.privacy_muted {
-                    cs.last_error.clear();
-                }
+                cs.last_error.clear();
             }
-            // If OBS is connected while privacy-muted or disabled, push an empty privacy header so OBS clears frame
             if viewers > 0 && (cfg.privacy_muted || !cfg.enabled) {
-                h.publish(PublishedCamFrame {
-                    seq: 0,
-                    width: cfg.width.min(3840) as u16,
-                    height: cfg.height.min(2160) as u16,
-                    fps: cfg.fps.min(120) as u16,
-                    mirror: cfg.mirror,
-                    privacy_muted: true,
-                    lip_sync_ms: cfg.lip_sync_ms.clamp(-500, 500) as i16,
-                    jpeg: Arc::new(Vec::new()),
-                });
+                if !sent_privacy_blank {
+                    sent_privacy_blank = true;
+                    h.publish(PublishedCamFrame {
+                        seq: 0,
+                        width: cfg.width.min(3840) as u16,
+                        height: cfg.height.min(2160) as u16,
+                        fps: cfg.fps.min(120) as u16,
+                        mirror: cfg.mirror,
+                        privacy_muted: true,
+                        lip_sync_ms: cfg.lip_sync_ms.clamp(-500, 500) as i16,
+                        jpeg: Arc::new(Vec::new()),
+                    });
+                }
+                let g = h.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = h.wake_cv.wait_timeout(g, Duration::from_secs(1));
+            } else {
+                sent_privacy_blank = false;
+                let g = h.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+                // True 0 wakeups/s when no viewer is connected!
+                drop(h.wake_cv.wait(g));
             }
-            let g = h.wake_mu.lock().unwrap();
-            let _ = h.wake_cv.wait_timeout(g, Duration::from_millis(300));
             continue;
         }
+        sent_privacy_blank = false;
 
         // Open Media Foundation webcam source + reader
         let opened = unsafe {
@@ -685,13 +727,18 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
         };
 
         let (source, reader, (act_w, act_h, act_fps, pix_fmt), (br, er, fr)) = match opened {
-            Ok(v) => v,
+            Ok(v) => {
+                backoff_ms = 500;
+                v
+            }
             Err(e) => {
                 if let Ok(mut cs) = state.camera_status.lock() {
                     cs.active = false;
                     cs.last_error = e;
                 }
-                thread::sleep(Duration::from_millis(900));
+                let g = h.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = h.wake_cv.wait_timeout(g, Duration::from_millis(backoff_ms));
+                backoff_ms = (backoff_ms * 2).min(5000);
                 continue;
             }
         };
@@ -713,25 +760,30 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
         let open_fps = cfg.fps;
         let mut fps_window_start = Instant::now();
         let mut fps_frames = 0u32;
+        let mut stream_failed = false;
 
         loop {
             let viewers_now = h.total_viewers();
             let obs_now = h.obs_viewers();
-            let cur_cfg = state.config.lock().unwrap().effective_camera();
-            if viewers_now == 0 || !cur_cfg.enabled || cur_cfg.privacy_muted {
+            let ver_now = state.config_version.load(Ordering::Acquire);
+            if ver_now != cached_ver {
+                cached_ver = ver_now;
+                cfg = state.config.lock().unwrap_or_else(|e| e.into_inner()).effective_camera();
+            }
+            if viewers_now == 0 || !cfg.enabled || cfg.privacy_muted {
+                h.clear_for_privacy();
                 break;
             }
-            if cur_cfg.device_sym_link != open_sym
-                || cur_cfg.width != open_w
-                || cur_cfg.height != open_h
-                || cur_cfg.fps != open_fps
+            if cfg.device_sym_link != open_sym
+                || cfg.width != open_w
+                || cfg.height != open_h
+                || cfg.fps != open_fps
             {
-                // Re-open camera with new device / resolution / FPS
                 break;
             }
             if state.camera_dirty.swap(false, Ordering::Relaxed) {
                 unsafe {
-                    apply_camera_props(&source, &cur_cfg, &br, &er, &fr);
+                    apply_camera_props(&source, &cfg, &br, &er, &fr);
                 }
             }
 
@@ -756,11 +808,12 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
                 if let Ok(mut cs) = state.camera_status.lock() {
                     cs.last_error = "Webcam disconnected or stream interrupted".to_string();
                 }
+                stream_failed = true;
                 break;
             }
 
             let Some(sample) = sample else {
-                thread::sleep(Duration::from_millis(2));
+                thread::sleep(Duration::from_millis(5));
                 continue;
             };
 
@@ -777,8 +830,11 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
                     {
                         let raw = std::slice::from_raw_parts(ptr, cur_len as usize);
                         let res = if pix_fmt == RawPixFmt::Mjpg {
-                            // Verify JPEG SOI (FF D8)
-                            if raw.len() >= 4 && raw[0] == 0xFF && raw[1] == 0xD8 {
+                            // Verify JPEG SOI (FF D8) and EOI (FF D9) in tail.
+                            let has_soi = raw.len() >= 4 && raw[0] == 0xFF && raw[1] == 0xD8;
+                            let tail = &raw[raw.len().saturating_sub(16)..];
+                            let has_eoi = tail.windows(2).any(|w| w == [0xFF, 0xD9]);
+                            if has_soi && has_eoi {
                                 Some(raw.to_vec())
                             } else {
                                 None
@@ -821,9 +877,9 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
                     width: act_w,
                     height: act_h,
                     fps: act_fps,
-                    mirror: cur_cfg.mirror,
+                    mirror: cfg.mirror,
                     privacy_muted: false,
-                    lip_sync_ms: cur_cfg.lip_sync_ms.clamp(-500, 500) as i16,
+                    lip_sync_ms: cfg.lip_sync_ms.clamp(-500, 500) as i16,
                     jpeg: Arc::new(jpeg),
                 });
             }
@@ -839,6 +895,11 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
         if let Ok(mut cs) = state.camera_status.lock() {
             cs.active = false;
             cs.actual_fps = 0.0;
+        }
+        if stream_failed {
+            let g = h.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = h.wake_cv.wait_timeout(g, Duration::from_millis(backoff_ms));
+            backoff_ms = (backoff_ms * 2).min(5000);
         }
     }
 }

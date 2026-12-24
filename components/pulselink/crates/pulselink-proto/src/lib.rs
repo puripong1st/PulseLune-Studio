@@ -171,16 +171,12 @@ pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
             let _ = closesocket(raw);
         }
     }
-    std::net::UdpSocket::bind(("0.0.0.0", port))
-        .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))
-        .ok()
+    std::net::UdpSocket::bind(("0.0.0.0", port)).ok()
 }
 
 #[cfg(not(windows))]
 pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
-    std::net::UdpSocket::bind(("0.0.0.0", port))
-        .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))
-        .ok()
+    std::net::UdpSocket::bind(("0.0.0.0", port)).ok()
 }
 
 /// Enlarge UDP kernel socket send/receive buffers (critical for 1080p/1440p IDR keyframes
@@ -240,12 +236,19 @@ impl PacketHeader {
         if channels != 1 && channels != 2 {
             return None;
         }
+        let flags = buf[6];
+        if flags > FLAG_DTX_SILENCE || buf[7] != 0 {
+            return None;
+        }
         let sample_rate = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+        if sample_rate != SAMPLE_RATE {
+            return None;
+        }
         let seq = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
         Some(Self {
             bus_id: buf[4],
             channels,
-            flags: buf[6],
+            flags,
             sample_rate,
             seq,
         })
@@ -343,6 +346,13 @@ pub fn encode_discovery_beacon(
     )
 }
 
+fn sanitize_beacon_field(s: &str, max_len: usize) -> String {
+    s.chars()
+        .filter(|c| *c != '|' && !c.is_control())
+        .take(max_len)
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn encode_discovery_beacon_v2(
     role: &str,
@@ -355,8 +365,15 @@ pub fn encode_discovery_beacon_v2(
     return_port: u16,
     link_type: &str,
 ) -> Vec<u8> {
+    let role_c = if matches!(role, "sender" | "obs") { role } else { "sender" };
+    let host_c = sanitize_beacon_field(hostname, 64);
+    let link_c = if matches!(link_type, "lan" | "wifi" | "unknown") {
+        link_type
+    } else {
+        "unknown"
+    };
     format!(
-        "PLKD|{role}|{hostname}|{game_port}|{chat_port}|{mic_port}|{web_port}|{music_port}|{return_port}|{link_type}"
+        "PLKD|{role_c}|{host_c}|{game_port}|{chat_port}|{mic_port}|{web_port}|{music_port}|{return_port}|{link_c}"
     )
     .into_bytes()
 }
@@ -375,7 +392,7 @@ pub struct DiscoveryBeacon {
 }
 
 pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
-    if buf.len() < 8 || &buf[0..4] != MAGIC_DISCOVER {
+    if buf.len() < 8 || buf.len() > 256 || &buf[0..4] != MAGIC_DISCOVER {
         return None;
     }
     let text = std::str::from_utf8(buf).ok()?;
@@ -383,8 +400,11 @@ pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
     if p.next()? != "PLKD" {
         return None;
     }
-    let role = p.next()?.to_string();
-    let hostname = p.next()?.to_string();
+    let role = p.next()?;
+    if role != "sender" && role != "obs" {
+        return None;
+    }
+    let hostname = sanitize_beacon_field(p.next()?, 64);
     let game_port = p.next()?.parse().ok()?;
     let chat_port = p.next()?.parse().ok()?;
     let mic_port = p.next()?.parse().ok()?;
@@ -397,9 +417,13 @@ pub fn decode_discovery_beacon(buf: &[u8]) -> Option<DiscoveryBeacon> {
         .next()
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_RETURN_PORT);
-    let link_type = p.next().unwrap_or("unknown").to_string();
+    let link_raw = p.next().unwrap_or("unknown");
+    let link_type = match link_raw {
+        "lan" | "wifi" | "unknown" => link_raw.to_string(),
+        _ => "unknown".to_string(),
+    };
     Some(DiscoveryBeacon {
-        role,
+        role: role.to_string(),
         hostname,
         game_port,
         chat_port,
@@ -547,18 +571,31 @@ impl JitterFecReceiver {
 
     pub fn push_packet(&mut self, hdr: PacketHeader, payload: &[u8]) {
         if hdr.flags == FLAG_DTX_SILENCE {
-            // Sender entered DTX silence: cleanly reset playhead so next real audio resumes with 0 stutter!
+            // Reject stale/reordered DTX so old keepalives cannot wipe a live jitter buffer.
+            if let Some(play) = self.next_play_seq {
+                let diff = hdr.seq.wrapping_sub(play) as i32;
+                if diff < -2 {
+                    return;
+                }
+            }
             self.reset();
             return;
         }
-        if payload.is_empty() || payload.len() > MAX_FRAME_SAMPLES * 4 {
+        let bpf = (hdr.channels as usize) * 2;
+        if payload.is_empty() || payload.len() > MAX_FRAME_SAMPLES * 4 || bpf == 0 || payload.len() % bpf != 0 {
             return;
         }
         if hdr.flags == FLAG_PCM {
+            // Do not resurrect already-played slots for late duplicates inside the replay window.
+            if let Some(play) = self.next_play_seq {
+                let ahead = hdr.seq.wrapping_sub(play) as i32;
+                if (-40..0).contains(&ahead) {
+                    return;
+                }
+            }
             // Dynamically adapt jitter frame count to 5 / 10 / 20 ms packets
-            let bpf = (hdr.channels as usize) * 2;
-            if bpf > 0 {
-                let samples = payload.len() / bpf;
+            let samples = payload.len() / bpf;
+            if samples >= 120 {
                 let detected_ms = ((samples as u32 * 1000) / SAMPLE_RATE).clamp(5, 20);
                 if detected_ms != self.frame_ms {
                     self.frame_ms = detected_ms;
@@ -615,10 +652,13 @@ impl JitterFecReceiver {
         let oidx = (odd_seq as usize) & 63;
         let has_even = self.slots[eidx].valid && self.slots[eidx].seq == even_seq;
         let has_odd = self.slots[oidx].valid && self.slots[oidx].seq == odd_seq;
+        let pch = self.parities[pidx].channels;
+        let plen = self.parities[pidx].data.len();
 
         if has_even && !has_odd {
-            let len = self.parities[pidx].data.len().min(self.slots[eidx].data.len());
-            let ch = self.parities[pidx].channels;
+            if self.slots[eidx].channels != pch || self.slots[eidx].data.len() != plen {
+                return;
+            }
             let (left, right) = if oidx > eidx {
                 let (a, b) = self.slots.split_at_mut(oidx);
                 (&a[eidx].data, &mut b[0])
@@ -628,17 +668,18 @@ impl JitterFecReceiver {
             };
             let pdata = &self.parities[pidx].data;
             right.data.clear();
-            right.data.reserve(len.saturating_sub(right.data.capacity()));
-            for i in 0..len {
+            right.data.reserve(plen.saturating_sub(right.data.capacity()));
+            for i in 0..plen {
                 right.data.push(pdata[i] ^ left[i]);
             }
             right.seq = odd_seq;
             right.valid = true;
-            right.channels = ch;
+            right.channels = pch;
             self.packets_recovered += 1;
         } else if !has_even && has_odd {
-            let len = self.parities[pidx].data.len().min(self.slots[oidx].data.len());
-            let ch = self.parities[pidx].channels;
+            if self.slots[oidx].channels != pch || self.slots[oidx].data.len() != plen {
+                return;
+            }
             let (left, right) = if eidx > oidx {
                 let (a, b) = self.slots.split_at_mut(eidx);
                 (&a[oidx].data, &mut b[0])
@@ -648,13 +689,13 @@ impl JitterFecReceiver {
             };
             let pdata = &self.parities[pidx].data;
             right.data.clear();
-            right.data.reserve(len.saturating_sub(right.data.capacity()));
-            for i in 0..len {
+            right.data.reserve(plen.saturating_sub(right.data.capacity()));
+            for i in 0..plen {
                 right.data.push(pdata[i] ^ left[i]);
             }
             right.seq = even_seq;
             right.valid = true;
-            right.channels = ch;
+            right.channels = pch;
             self.packets_recovered += 1;
         }
     }
@@ -807,22 +848,33 @@ impl VideoShardHeader {
         if buf.len() < VIDEO_SHARD_HEADER_SIZE || buf[0..4] != MAGIC_VIDEO_SHARD {
             return None;
         }
-        let fec_group_k = buf[5].clamp(1, 32);
+        let fec_raw = buf[5];
+        if fec_raw == 0 {
+            return None;
+        }
+        let fec_group_k = fec_raw.clamp(2, 32);
+        let data_shards = u16::from_le_bytes([buf[8], buf[9]]);
         let payload_len = u16::from_le_bytes([buf[10], buf[11]]);
-        if payload_len as usize > VIDEO_SHARD_MAX_PAYLOAD {
+        let last_shard_len = u16::from_le_bytes([buf[22], buf[23]]);
+        if payload_len as usize > VIDEO_SHARD_MAX_PAYLOAD
+            || last_shard_len as usize > VIDEO_SHARD_MAX_PAYLOAD
+        {
+            return None;
+        }
+        if (data_shards == 0 && payload_len != 0) || (data_shards > 0 && last_shard_len == 0) {
             return None;
         }
         Some(Self {
             flags: buf[4],
             fec_group_k,
             shard_idx: u16::from_le_bytes([buf[6], buf[7]]),
-            data_shards: u16::from_le_bytes([buf[8], buf[9]]),
+            data_shards,
             payload_len,
             frame_id: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
             width: u16::from_le_bytes([buf[16], buf[17]]),
             height: u16::from_le_bytes([buf[18], buf[19]]),
             fps: u16::from_le_bytes([buf[20], buf[21]]),
-            last_shard_len: u16::from_le_bytes([buf[22], buf[23]]),
+            last_shard_len,
         })
     }
 
@@ -859,8 +911,12 @@ impl VideoCtrlPacket {
         if buf.len() < VIDEO_CTRL_SIZE || buf[0..4] != MAGIC_VIDEO_CTRL {
             return None;
         }
+        let kind = buf[4];
+        if !matches!(kind, VKIND_HELLO | VKIND_PLI | VKIND_BYE) {
+            return None;
+        }
         Some(Self {
-            kind: buf[4],
+            kind,
             flags: u16::from_le_bytes([buf[6], buf[7]]),
             last_frame_id: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
             ts_us: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
@@ -1051,6 +1107,10 @@ impl InFlightFrame {
             }
         }
         let Some(miss_idx) = missing else { return };
+        let exact = self.expected_len(miss_idx);
+        if pbuf.len() < exact {
+            return; // Guard against truncated/spoofed parity shards
+        }
         let mut recovered = pool.pop().unwrap_or_else(|| Vec::with_capacity(VIDEO_SHARD_MAX_PAYLOAD));
         recovered.clear();
         recovered.extend_from_slice(pbuf);
@@ -1066,7 +1126,6 @@ impl InFlightFrame {
                 }
             }
         }
-        let exact = self.expected_len(miss_idx);
         recovered.truncate(exact);
         self.data[miss_idx] = Some(recovered);
         self.present_data += 1;
@@ -1138,6 +1197,13 @@ impl UdpVideoFecAssembler {
         std::mem::replace(&mut self.needs_pli, false)
     }
 
+    pub fn release_buffers(&mut self) {
+        self.frames.clear();
+        self.shard_pool.clear();
+        self.shard_pool.shrink_to_fit();
+        self.last_completed_id = None;
+    }
+
     pub fn push_shard(
         &mut self,
         pkt: &[u8],
@@ -1148,8 +1214,10 @@ impl UdpVideoFecAssembler {
 
         if let Some(last) = self.last_completed_id {
             let diff = hdr.frame_id.wrapping_sub(last) as i32;
-            if diff <= 0 && diff > -10_000 {
-                return None; // late shard for already-completed/dropped frame
+            // Allow genuine sender restart (frame_id restarts near 1); block all other old/reordered shards.
+            let restart = hdr.frame_id < 16 && last > 1000;
+            if diff <= 0 && !restart {
+                return None;
             }
         }
 
@@ -1176,14 +1244,26 @@ impl UdpVideoFecAssembler {
             });
         }
 
-        // Guard memory against malicious/corrupted shard_total
-        if hdr.data_shards as usize > 16_384 {
+        // Guard memory against malicious/corrupted shard_total (8192 * 1200 ~= 9.8 MB max frame)
+        if hdr.data_shards as usize > 8_192 {
             return None;
         }
 
         // Locate or insert bounded in-flight frame (max 4).
+        let base_flags = hdr.flags & !VSHARD_FLAG_PARITY;
         let pos = match self.frames.iter().position(|f| f.frame_id == hdr.frame_id) {
-            Some(i) => i,
+            Some(i) => {
+                let existing = &self.frames[i];
+                // Consistency check across shards of the same frame_id.
+                if existing.data_shards != hdr.data_shards as usize
+                    || existing.k != hdr.fec_group_k.clamp(2, 32) as usize
+                    || existing.last_shard_len != hdr.last_shard_len as usize
+                    || existing.flags != base_flags
+                {
+                    return None;
+                }
+                i
+            }
             None => {
                 if self.frames.len() >= 4 {
                     if let Some((min_i, _)) = self
@@ -1209,6 +1289,16 @@ impl UdpVideoFecAssembler {
             if g >= frame.parity.len() {
                 return None;
             }
+            let g_start = g * frame.k;
+            let g_end = (g_start + frame.k).min(frame.data_shards);
+            let expected_plen = if g_end - g_start == 1 {
+                frame.expected_len(g_start)
+            } else {
+                VIDEO_SHARD_MAX_PAYLOAD
+            };
+            if body.len() != expected_plen {
+                return None;
+            }
             if frame.parity[g].is_none() {
                 let mut buf = self.shard_pool.pop().unwrap_or_else(|| Vec::with_capacity(VIDEO_SHARD_MAX_PAYLOAD));
                 buf.clear();
@@ -1218,7 +1308,7 @@ impl UdpVideoFecAssembler {
             }
         } else {
             let si = hdr.shard_idx as usize;
-            if si >= frame.data_shards {
+            if si >= frame.data_shards || body.len() != frame.expected_len(si) {
                 return None;
             }
             if frame.data[si].is_none() {
@@ -1298,13 +1388,17 @@ impl CamFrameHeader {
         if buf.len() < CAM_HEADER_SIZE || buf[0..4] != MAGIC_CAM {
             return None;
         }
+        let payload_len = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
+        if payload_len > 16 * 1024 * 1024 {
+            return None;
+        }
         Some(Self {
             flags: buf[4],
             width: u16::from_le_bytes([buf[6], buf[7]]),
             height: u16::from_le_bytes([buf[8], buf[9]]),
             fps: u16::from_le_bytes([buf[10], buf[11]]),
             sync_offset_ms: i16::from_le_bytes([buf[12], buf[13]]),
-            payload_len: u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]),
+            payload_len,
         })
     }
 

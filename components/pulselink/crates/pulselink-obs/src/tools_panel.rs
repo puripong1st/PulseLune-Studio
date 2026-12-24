@@ -62,6 +62,9 @@ const BASE_H: i32 = 720;
 
 static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 static DIALOG_HWND: AtomicIsize = AtomicIsize::new(0);
+static PANEL_SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static MODAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static DIALOG_THREAD: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
 #[inline]
 fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -81,16 +84,31 @@ pub fn is_panel_open() -> bool {
 
 /// Close dialog cleanly on `obs_module_unload()`.
 pub fn close_panel() {
+    PANEL_SHUTTING_DOWN.store(true, Ordering::Release);
     let hwnd = DIALOG_HWND.load(Ordering::Acquire) as HWND;
     if hwnd != 0 {
         unsafe {
             let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
     }
+    if let Ok(mut slot) = DIALOG_THREAD.lock() {
+        if let Some(h) = slot.take() {
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !h.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(15));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            }
+        }
+    }
 }
 
 /// Open (or focus) the native OBS-owned dark settings dialog. Returns immediately so OBS UI never blocks.
 pub fn open_panel() {
+    if PANEL_SHUTTING_DOWN.load(Ordering::Acquire) {
+        return;
+    }
     let existing = DIALOG_HWND.load(Ordering::Acquire) as HWND;
     if DIALOG_OPEN.load(Ordering::Acquire) && existing != 0 {
         unsafe {
@@ -105,11 +123,14 @@ pub fn open_panel() {
     }
 
     let owner_hwnd = crate::get_obs_main_hwnd();
-    thread::spawn(move || {
+    let handle = thread::spawn(move || {
         run_native_dialog(owner_hwnd as HWND);
         DIALOG_HWND.store(0, Ordering::Release);
         DIALOG_OPEN.store(false, Ordering::Release);
     });
+    if let Ok(mut slot) = DIALOG_THREAD.lock() {
+        *slot = Some(handle);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -625,6 +646,17 @@ fn draw_button(
             rgb(74, 222, 128),
             rgb(5, 46, 22),
         ),
+        3 => (
+            if pressed {
+                rgb(153, 27, 27)
+            } else if hovered {
+                rgb(220, 38, 38)
+            } else {
+                rgb(185, 28, 28)
+            },
+            rgb(248, 113, 113),
+            rgb(255, 255, 255),
+        ),
         _ => (
             if pressed {
                 rgb(38, 43, 56)
@@ -799,12 +831,12 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             RECT {
                 left: card_x1 + st.sc(12),
                 top: c1_top + st.sc(8),
-                right: card_x2 - st.sc(130),
+                right: card_x2 - st.sc(198),
                 bottom: c1_top + st.sc(30),
             },
             st.font_title,
             c_text,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         let obs_link_badge = match obs_link {
             "wifi" => "OBS PC: Wi-Fi (Auto-FEC)",
@@ -1082,9 +1114,9 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
                 )
             }
         } else if th {
-            "กด \"ทดสอบการเชื่อมต่อ\" เพื่อเช็ก LAN/Wi-Fi, RTT และพอร์ต UDP 48200-48204 ทั้งหมด".to_string()
+            "กด \"ทดสอบการเชื่อมต่อ\" เพื่อเช็ก LAN/Wi-Fi, RTT และพอร์ต UDP 48300-48304 ทั้งหมด".to_string()
         } else {
-            "Click \"Test Connection\" to verify LAN/Wi-Fi RTT and all UDP ports 48200-48204."
+            "Click \"Test Connection\" to verify LAN/Wi-Fi RTT and all UDP ports 48300-48304."
                 .to_string()
         };
         let bn_col = if live_loss_warning.is_some() {
@@ -1503,12 +1535,12 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             RECT {
                 left: tx1,
                 top: c3_top + st.sc(8),
-                right: tx2 - st.sc(120),
+                right: tx2 - st.sc(198),
                 bottom: c3_top + st.sc(30),
             },
             st.font_title,
             c_text,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         let bind_errs = audio_sources.iter().filter(|a| !a.bound_ok).count();
         let badge_txt = if bind_errs > 0 {
@@ -1878,6 +1910,18 @@ fn paint_dialog(hwnd: HWND, st: &mut DialogState) {
             } else {
                 "Checking..."
             }
+        } else if update.state == "downloading" {
+            if th {
+                "กำลังโหลด..."
+            } else {
+                "Downloading..."
+            }
+        } else if update.state == "applying" {
+            if th {
+                "กำลังติดตั้ง..."
+            } else {
+                "Applying..."
+            }
         } else if th {
             "เช็กอัปเดต"
         } else {
@@ -1970,14 +2014,14 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
         ActionId::CopyDockUrl => {
             let s = get_discovered_sender();
             let ip = if s.ip.is_empty() { "127.0.0.1" } else { &s.ip };
-            let url = format!("http://{ip}:{}", s.web_port);
+            let url = format!("http://{ip}:{}/deck", s.web_port);
             if copy_text_to_clipboard(&url) {
                 st.set_banner(
                     1,
                     if th {
-                        format!("คัดลอกลิงก์ OBS Dock แล้ว: {url}")
+                        format!("คัดลอกลิงก์ OBS Dock / Deck แล้ว: {url}")
                     } else {
-                        format!("Copied OBS Dock URL: {url}")
+                        format!("Copied OBS Dock / Deck URL: {url}")
                     },
                 );
             }
@@ -2095,49 +2139,58 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
                     extended
                 )
             };
-            let prompt = to_wide(&text);
-            let title = to_wide(if th {
-                "ตรวจเนื้อหารายงานก่อนคัดลอก"
+            let ar_clone = st.async_res.clone();
+            let timeline = crate::telemetry::export_timeline_json();
+            let text_full = if st.report_full_details && timeline != "[]" {
+                format!("{text}\r\n\r\nTimeline (redacted):\r\n{timeline}")
             } else {
-                "Review report before copying"
-            });
-            let choice = unsafe {
-                MessageBoxW(
-                    hwnd,
-                    prompt.as_ptr(),
-                    title.as_ptr(),
-                    MB_YESNO | MB_ICONINFORMATION,
-                )
+                text
             };
-            if choice == IDYES {
-                let copied = copy_text_to_clipboard(&text);
-                st.set_banner(
-                    if copied { 1 } else { 3 },
-                    if th {
-                        if copied {
-                            "คัดลอกรายงานที่ตรวจแล้ว".to_string()
-                        } else {
-                            "คัดลอกรายงานไม่สำเร็จ".to_string()
-                        }
-                    } else if copied {
-                        "Copied the reviewed report.".to_string()
-                    } else {
-                        "Could not copy the report.".to_string()
-                    },
-                );
-            } else if choice == IDNO {
-                let saved = save_report_file(hwnd, &text, th);
-                if saved {
-                    st.set_banner(
-                        1,
-                        if th {
-                            "บันทึกรายงานที่ตรวจแล้วเรียบร้อย".to_string()
-                        } else {
-                            "Saved the reviewed report.".to_string()
-                        },
-                    );
-                }
+            // Spawn modal preview off the wndproc `&mut DialogState` stack frame -> zero aliasing UB / UAF!
+            if MODAL_ACTIVE.swap(true, Ordering::AcqRel) {
+                return;
             }
+            let hwnd_val = hwnd as isize;
+            thread::spawn(move || {
+                struct Reset;
+                impl Drop for Reset { fn drop(&mut self) { MODAL_ACTIVE.store(false, Ordering::Release); } }
+                let _r = Reset;
+                let prompt = to_wide(&text_full);
+                let title = to_wide(if th {
+                    "ตรวจเนื้อหารายงานก่อนคัดลอก"
+                } else {
+                    "Review report before copying"
+                });
+                let choice = unsafe {
+                    MessageBoxW(
+                        0,
+                        prompt.as_ptr(),
+                        title.as_ptr(),
+                        MB_YESNO | MB_ICONINFORMATION,
+                    )
+                };
+                if choice == IDYES {
+                    let copied = copy_text_to_clipboard(&text_full);
+                    if let Ok(mut g) = ar_clone.lock() {
+                        g.banner_kind = if copied { 1 } else { 3 };
+                        g.banner_msg = if th {
+                            if copied { "คัดลอกรายงานที่ตรวจแล้ว".to_string() } else { "คัดลอกรายงานไม่สำเร็จ".to_string() }
+                        } else if copied { "Copied the reviewed report.".to_string() } else { "Could not copy the report.".to_string() };
+                    }
+                } else if choice == IDNO && save_report_file(0, &text_full, th) {
+                    if let Ok(mut g) = ar_clone.lock() {
+                        g.banner_kind = 1;
+                        g.banner_msg = if th { "บันทึกรายงานที่ตรวจแล้วเรียบร้อย".to_string() } else { "Saved the reviewed report.".to_string() };
+                    }
+                }
+                unsafe {
+                    let h = hwnd_val as HWND;
+                    if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
+                        InvalidateRect(h, ptr::null(), 0);
+                    }
+                }
+            });
+            return;
         }
         ActionId::ToggleDiagnosticHistory => {
             let enabled = !diagnostic_history_enabled();
@@ -2158,52 +2211,64 @@ fn handle_action(hwnd: HWND, st: &mut DialogState, action: ActionId) {
             );
         }
         ActionId::ClearDiagnosticHistory => {
-            let prompt = to_wide(if th {
-                "ล้างประวัติตรวจระบบที่เก็บในเครื่องทั้งหมดหรือไม่?"
-            } else {
-                "Clear all locally stored diagnostic history?"
-            });
-            let title = to_wide(if th {
-                "ยืนยันการล้างประวัติ"
-            } else {
-                "Confirm history clear"
-            });
-            if unsafe {
-                MessageBoxW(
-                    hwnd,
-                    prompt.as_ptr(),
-                    title.as_ptr(),
-                    MB_YESNO | MB_ICONINFORMATION,
-                )
-            } != IDYES
-            {
+            if MODAL_ACTIVE.swap(true, Ordering::AcqRel) {
                 return;
             }
-            let ok = clear_diagnostic_history();
-            st.set_banner(
-                if ok { 1 } else { 3 },
-                if th {
-                    "ล้างประวัติตรวจระบบในเครื่องแล้ว".to_string()
+            let ar_clone = st.async_res.clone();
+            let hwnd_val = hwnd as isize;
+            thread::spawn(move || {
+                struct Reset;
+                impl Drop for Reset { fn drop(&mut self) { MODAL_ACTIVE.store(false, Ordering::Release); } }
+                let _r = Reset;
+                let prompt = to_wide(if th {
+                    "ล้างประวัติตรวจระบบที่เก็บในเครื่องทั้งหมดหรือไม่?"
                 } else {
-                    "Local diagnostic history cleared.".to_string()
-                },
-            );
+                    "Clear all locally stored diagnostic history?"
+                });
+                let title = to_wide(if th {
+                    "ยืนยันการล้างประวัติ"
+                } else {
+                    "Confirm history clear"
+                });
+                if unsafe { MessageBoxW(0, prompt.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONINFORMATION) } == IDYES {
+                    let ok = clear_diagnostic_history();
+                    if let Ok(mut g) = ar_clone.lock() {
+                        g.banner_kind = if ok { 1 } else { 3 };
+                        g.banner_msg = if th {
+                            "ล้างประวัติตรวจระบบในเครื่องแล้ว".to_string()
+                        } else {
+                            "Local diagnostic history cleared.".to_string()
+                        };
+                    }
+                    unsafe {
+                        let h = hwnd_val as HWND;
+                        if h != 0 && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(h) != 0 {
+                            InvalidateRect(h, ptr::null(), 0);
+                        }
+                    }
+                }
+            });
+            return;
         }
         ActionId::ViewDiagnosticHistory => {
-            let text = to_wide(&diagnostic_history_text(th));
-            let title = to_wide(if th {
-                "ประวัติตรวจระบบ PulseLune"
-            } else {
-                "PulseLune Diagnostic History"
-            });
-            unsafe {
-                MessageBoxW(
-                    hwnd,
-                    text.as_ptr(),
-                    title.as_ptr(),
-                    MB_OK | MB_ICONINFORMATION,
-                );
+            if MODAL_ACTIVE.swap(true, Ordering::AcqRel) {
+                return;
             }
+            thread::spawn(move || {
+                struct Reset;
+                impl Drop for Reset { fn drop(&mut self) { MODAL_ACTIVE.store(false, Ordering::Release); } }
+                let _r = Reset;
+                let text = to_wide(&diagnostic_history_text(th));
+                let title = to_wide(if th {
+                    "ประวัติตรวจระบบ PulseLune"
+                } else {
+                    "PulseLune Diagnostic History"
+                });
+                unsafe {
+                    MessageBoxW(0, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+                }
+            });
+            return;
         }
         ActionId::CycleLossWarningThreshold => {
             match crate::telemetry::cycle_diagnostic_loss_warning_threshold() {
@@ -2511,7 +2576,7 @@ unsafe extern "system" fn dialog_wnd_proc(
             0
         }
         WM_TIMER => {
-            if wparam == TIMER_REFRESH_ID {
+            if wparam == TIMER_REFRESH_ID && windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) == 0 {
                 InvalidateRect(hwnd, ptr::null(), 0);
             }
             0

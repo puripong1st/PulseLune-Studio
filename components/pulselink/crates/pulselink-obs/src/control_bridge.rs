@@ -21,8 +21,10 @@ use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYS
 
 const MAX_LINE_BYTES: usize = 16 * 1024;
 const PIN_TTL_MS: u64 = 120_000;
+const PIN_LOCKOUT_MS: u64 = 30_000;
+const MAX_PIN_ATTEMPTS: u32 = 5;
 const CMD_TTL_MS: u64 = 15_000;
-const MAX_REQ_IDS: usize = 128;
+const MAX_REQ_IDS: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BridgeStatusSnapshot {
@@ -81,30 +83,115 @@ struct PinChallenge {
     pin: String,
     expires_at_ms: u64,
     used: bool,
+    failed_attempts: u32,
 }
 
 struct BridgeState {
     auth: Option<PersistedBridgeAuth>,
     pin: Option<PinChallenge>,
+    pin_lockout_until_ms: u64,
     seen_order: VecDeque<String>,
     seen_set: HashSet<String>,
     auth_path: Option<PathBuf>,
 }
 
+#[repr(C)]
+struct DataBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+}
+
+#[link(name = "crypt32")]
+extern "system" {
+    fn CryptProtectData(
+        p_data_in: *const DataBlob,
+        sz_data_descr: *const u16,
+        p_optional_entropy: *const DataBlob,
+        pv_reserved: *mut std::ffi::c_void,
+        p_prompt_struct: *mut std::ffi::c_void,
+        dw_flags: u32,
+        p_data_out: *mut DataBlob,
+    ) -> i32;
+    fn CryptUnprotectData(
+        p_data_in: *const DataBlob,
+        ppsz_data_descr: *mut *mut u16,
+        p_optional_entropy: *const DataBlob,
+        pv_reserved: *mut std::ffi::c_void,
+        p_prompt_struct: *mut std::ffi::c_void,
+        dw_flags: u32,
+        p_data_out: *mut DataBlob,
+    ) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn LocalFree(hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+const DPAPI_PREFIX: &[u8] = b"PLDP1:";
+
+fn dpapi_protect(plain: &[u8]) -> Option<Vec<u8>> {
+    unsafe {
+        let mut inp = DataBlob {
+            cb_data: plain.len() as u32,
+            pb_data: plain.as_ptr() as *mut u8,
+        };
+        let mut out = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
+        if CryptProtectData(&mut inp, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 0x01, &mut out) == 0 {
+            return None;
+        }
+        let slice = std::slice::from_raw_parts(out.pb_data, out.cb_data as usize);
+        let mut buf = Vec::with_capacity(DPAPI_PREFIX.len() + slice.len());
+        buf.extend_from_slice(DPAPI_PREFIX);
+        buf.extend_from_slice(slice);
+        let _ = LocalFree(out.pb_data as *mut std::ffi::c_void);
+        Some(buf)
+    }
+}
+
+fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    let body = data.strip_prefix(DPAPI_PREFIX)?;
+    unsafe {
+        let mut inp = DataBlob {
+            cb_data: body.len() as u32,
+            pb_data: body.as_ptr() as *mut u8,
+        };
+        let mut out = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
+        if CryptUnprotectData(&mut inp, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 0x01, &mut out) == 0 {
+            return None;
+        }
+        let plain = std::slice::from_raw_parts(out.pb_data, out.cb_data as usize).to_vec();
+        let _ = LocalFree(out.pb_data as *mut std::ffi::c_void);
+        Some(plain)
+    }
+}
+
 impl BridgeState {
     fn load(path: Option<PathBuf>) -> Self {
+        let mut needs_upgrade = false;
         let auth = path.as_ref().and_then(|p| {
             let bytes = std::fs::read(p).ok()?;
-            let a: PersistedBridgeAuth = serde_json::from_slice(&bytes).ok()?;
+            let json_bytes = if bytes.starts_with(DPAPI_PREFIX) {
+                dpapi_unprotect(&bytes)?
+            } else {
+                needs_upgrade = true;
+                bytes
+            };
+            let a: PersistedBridgeAuth = serde_json::from_slice(&json_bytes).ok()?;
             if a.token.len() >= 32 { Some(a) } else { None }
         });
-        Self {
+        let st = Self {
             auth,
             pin: None,
+            pin_lockout_until_ms: 0,
             seen_order: VecDeque::new(),
             seen_set: HashSet::new(),
             auth_path: path,
+        };
+        if needs_upgrade && st.auth.is_some() {
+            st.save_auth();
         }
+        st
     }
 
     fn save_auth(&self) {
@@ -114,8 +201,9 @@ impl BridgeState {
                 let _ = std::fs::create_dir_all(parent);
             }
             if let Ok(json) = serde_json::to_vec_pretty(auth) {
+                let payload = dpapi_protect(&json).unwrap_or(json);
                 let tmp = path.with_extension("json.tmp");
-                if std::fs::write(&tmp, &json).is_ok() {
+                if std::fs::write(&tmp, &payload).is_ok() {
                     let _ = std::fs::rename(&tmp, path);
                 }
             }
@@ -139,10 +227,12 @@ impl BridgeState {
 
     fn start_pin(&mut self, now_ms: u64) -> Result<String, String> {
         let pin = gen_pin()?;
+        self.pin_lockout_until_ms = 0;
         self.pin = Some(PinChallenge {
             pin: pin.clone(),
             expires_at_ms: now_ms + PIN_TTL_MS,
             used: false,
+            failed_attempts: 0,
         });
         Ok(pin)
     }
@@ -170,23 +260,26 @@ impl BridgeState {
     }
 
     fn check_and_record_req(&mut self, req_id: &str, issued_at_ms: u64, now_ms: u64) -> Result<(), String> {
-        if !req_id.is_empty() {
-            if req_id.len() > 80 {
+        let trimmed = req_id.trim();
+        if !trimmed.is_empty() {
+            if trimmed.len() > 80 {
                 return Err("Invalid request_id".into());
             }
-            if self.seen_set.contains(req_id) {
+            if self.seen_set.contains(trimmed) {
                 return Err("Duplicate request_id ignored".into());
             }
-            if issued_at_ms > 0 && now_ms.saturating_sub(issued_at_ms) > CMD_TTL_MS {
-                return Err("Command expired".into());
+            if issued_at_ms == 0 || now_ms.abs_diff(issued_at_ms) > CMD_TTL_MS {
+                return Err("Command expired or invalid timestamp".into());
             }
             if self.seen_order.len() >= MAX_REQ_IDS {
                 if let Some(old) = self.seen_order.pop_front() {
                     self.seen_set.remove(&old);
                 }
             }
-            self.seen_order.push_back(req_id.to_string());
-            self.seen_set.insert(req_id.to_string());
+            self.seen_order.push_back(trimmed.to_string());
+            self.seen_set.insert(trimmed.to_string());
+        } else if issued_at_ms > 0 && now_ms.abs_diff(issued_at_ms) > CMD_TTL_MS {
+            return Err("Command expired".into());
         }
         Ok(())
     }
@@ -248,8 +341,14 @@ fn csprng(out: &mut [u8]) -> Result<(), String> {
 
 fn gen_pin() -> Result<String, String> {
     let mut b = [0u8; 4];
-    csprng(&mut b)?;
-    Ok(format!("{:06}", u32::from_le_bytes(b) % 1_000_000))
+    // Rejection sampling eliminates modulo bias (4_294_000_000 is exact multiple of 1_000_000).
+    loop {
+        csprng(&mut b)?;
+        let v = u32::from_le_bytes(b);
+        if v < 4_294_000_000 {
+            return Ok(format!("{:06}", v % 1_000_000));
+        }
+    }
 }
 
 fn gen_token() -> Result<String, String> {
@@ -315,7 +414,10 @@ fn process_line(
             }
         }
         "pair" => {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            if now_ms < st.pin_lockout_until_ms {
+                return serde_json::json!({"ok": false, "error": "Too many wrong PIN attempts. Wait 30s and generate a new PIN."});
+            }
             let Some(ch) = st.pin.as_mut() else {
                 return serde_json::json!({"ok": false, "error": "No active pairing PIN. Click Generate PIN in OBS Tools -> PulseLune Settings."});
             };
@@ -324,6 +426,12 @@ fn process_line(
                 return serde_json::json!({"ok": false, "error": "Pairing PIN expired"});
             }
             if !constant_time_eq(ch.pin.as_bytes(), req.pin.trim().as_bytes()) {
+                ch.failed_attempts = ch.failed_attempts.saturating_add(1);
+                if ch.failed_attempts >= MAX_PIN_ATTEMPTS {
+                    st.pin = None;
+                    st.pin_lockout_until_ms = now_ms + PIN_LOCKOUT_MS;
+                    return serde_json::json!({"ok": false, "error": "PIN locked after 5 failed attempts. Generate a new PIN in OBS."});
+                }
                 return serde_json::json!({"ok": false, "error": "Invalid pairing PIN"});
             }
             ch.used = true;
@@ -419,31 +527,70 @@ fn process_line(
                     serde_json::json!({"ok": true, "decision": decision})
                 }
                 "self_heal_status" => {
-                    let (audio, _cam) = crate::telemetry::snapshot_sources();
+                    let (audio, cam) = crate::telemetry::snapshot_sources();
                     let is_wifi = crate::telemetry::is_obs_on_wifi();
                     let worst_loss = audio
                         .iter()
                         .map(|a| a.loss_pct)
                         .fold(0.0f32, f32::max);
+                    let avg_rtt = {
+                        let rtts: Vec<f32> = audio.iter().filter_map(|a| a.rtt_ms).collect();
+                        if rtts.is_empty() {
+                            0.0
+                        } else {
+                            rtts.iter().sum::<f32>() / rtts.len() as f32
+                        }
+                    };
+                    let max_drift = audio
+                        .iter()
+                        .map(|a| a.asrc_ppm.abs())
+                        .max()
+                        .unwrap_or(0);
                     let cur_jitter = audio
-                        .first()
+                        .iter()
                         .map(|a| a.jitter_ms)
+                        .max()
                         .unwrap_or(if is_wifi { 15 } else { 10 });
                     let cur_sync = audio.first().map(|a| a.sync_offset_ms).unwrap_or(0);
+                    let recovered_total: u64 = audio.iter().map(|a| a.packets_recovered).sum::<u64>()
+                        + cam.iter().map(|c| c.udp_fec_recovered).sum::<u64>();
+                    let pli_total: u64 = cam.iter().map(|c| c.pli_sent).sum();
+                    let decode_us_max: u32 = cam.iter().map(|c| c.decode_us).max().unwrap_or(0);
                     let metrics = crate::self_heal::LinkMetrics {
-                        rtt_ms: audio.first().map(|a| a.est_latency_ms).unwrap_or(0.0),
-                        jitter_ms: if is_wifi { 3.0 } else { 0.8 },
+                        rtt_ms: avg_rtt,
+                        jitter_ms: if worst_loss > 0.0 { cur_jitter as f32 * 0.25 } else if is_wifi { 2.5 } else { 0.6 },
                         loss_pct: worst_loss,
-                        audio_video_drift_ms: 0,
+                        audio_video_drift_ms: (max_drift as i64) / 200,
                         current_jitter_buf_ms: cur_jitter,
                         current_sync_offset_ms: cur_sync,
-                        fec_enabled: true,
+                        fec_enabled: recovered_total > 0 || is_wifi,
                         is_wifi,
                     };
-                    serde_json::json!({"ok": true, "self_heal": crate::self_heal::compute_heal(&metrics)})
+                    serde_json::json!({
+                        "ok": true,
+                        "self_heal": crate::self_heal::compute_heal(&metrics),
+                        "asrc_max_ppm": max_drift,
+                        "fec_recovered_total": recovered_total,
+                        "pli_sent_total": pli_total,
+                        "decode_us_max": decode_us_max,
+                        "audio_sources": audio,
+                        "video_sources": cam,
+                    })
                 }
                 "voicefx_defaults" => {
-                    serde_json::json!({"ok": true, "voice_fx": crate::voice_fx::StreamVoiceFxConfig::default()})
+                    serde_json::json!({"ok": true, "voice_fx": crate::get_stream_voice_fx_config()})
+                }
+                "voicefx_set" => {
+                    let next: crate::voice_fx::StreamVoiceFxConfig = match serde_json::from_str(line)
+                        .ok()
+                        .and_then(|v: serde_json::Value| v.get("voice_fx").cloned())
+                        .and_then(|v| serde_json::from_value(v).ok())
+                    {
+                        Some(cfg) => cfg,
+                        None => return serde_json::json!({"ok": false, "error": "Invalid voice_fx config"}),
+                    };
+                    crate::set_stream_voice_fx_config(next.clone());
+                    serde_json::json!({"ok": true, "voice_fx": next})
                 }
                 _ => serde_json::json!({"ok": false, "error": format!("Unknown op: {op}")}),
             }
@@ -516,24 +663,33 @@ pub fn start_bridge(backend: Arc<dyn BridgeBackend>, port: u16) -> bool {
             if BRIDGE_STOP.load(Ordering::Acquire) {
                 break;
             }
-            if let Ok(stream) = incoming {
-                if BRIDGE_CONNS.load(Ordering::Acquire) >= MAX_BRIDGE_CONNS {
-                    drop(stream);
-                    continue;
-                }
-                BRIDGE_CONNS.fetch_add(1, Ordering::AcqRel);
-                let s = st.clone();
-                let b = backend.clone();
-                thread::spawn(move || {
-                    struct Guard;
-                    impl Drop for Guard {
-                        fn drop(&mut self) {
-                            BRIDGE_CONNS.fetch_sub(1, Ordering::AcqRel);
-                        }
+            match incoming {
+                Ok(stream) => {
+                    let prev = BRIDGE_CONNS.fetch_add(1, Ordering::AcqRel);
+                    if prev >= MAX_BRIDGE_CONNS {
+                        BRIDGE_CONNS.fetch_sub(1, Ordering::AcqRel);
+                        drop(stream);
+                        continue;
                     }
-                    let _g = Guard;
-                    handle_conn(stream, s, b);
-                });
+                    let s = st.clone();
+                    let b = backend.clone();
+                    thread::spawn(move || {
+                        struct Guard;
+                        impl Drop for Guard {
+                            fn drop(&mut self) {
+                                BRIDGE_CONNS.fetch_sub(1, Ordering::AcqRel);
+                            }
+                        }
+                        let _g = Guard;
+                        handle_conn(stream, s, b);
+                    });
+                }
+                Err(_) => {
+                    if BRIDGE_STOP.load(Ordering::Acquire) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
             }
         }
         BRIDGE_LISTENING.store(false, Ordering::Release);
@@ -542,24 +698,27 @@ pub fn start_bridge(backend: Arc<dyn BridgeBackend>, port: u16) -> bool {
 }
 
 pub fn stop_bridge() {
+    let was_listening = BRIDGE_LISTENING.load(Ordering::Acquire);
     BRIDGE_STOP.store(true, Ordering::Release);
-    let port = BRIDGE_PORT.load(Ordering::Acquire);
-    // Wake blocking accept() cleanly with retries, and bound wait so OBS never hangs infinitely on exit.
-    for _ in 0..3 {
+    if was_listening {
+        let port = BRIDGE_PORT.load(Ordering::Acquire);
         let _ = TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-            Duration::from_millis(120),
+            Duration::from_millis(60),
         );
-        thread::sleep(Duration::from_millis(20));
     }
-    if let Some(handle) = BRIDGE_WORKER.lock().unwrap().take() {
-        let deadline = Instant::now() + Duration::from_millis(1500);
+    if let Some(handle) = BRIDGE_WORKER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let deadline = Instant::now() + Duration::from_millis(600);
         while !handle.is_finished() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(15));
         }
         if handle.is_finished() {
             let _ = handle.join();
         }
+    }
+    let conn_deadline = Instant::now() + Duration::from_millis(400);
+    while BRIDGE_CONNS.load(Ordering::Acquire) > 0 && Instant::now() < conn_deadline {
+        thread::sleep(Duration::from_millis(15));
     }
     BRIDGE_LISTENING.store(false, Ordering::Release);
 }

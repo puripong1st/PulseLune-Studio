@@ -64,6 +64,33 @@ impl Default for PrivacyShieldConfig {
     }
 }
 
+fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || h.len() < n.len() {
+        return false;
+    }
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let i = start + rel;
+        let end = i + n.len();
+        let left_ok = i == 0 || !is_word(h[i - 1]);
+        let right_ok = end == h.len() || !is_word(h[end]);
+        // Extra guard against "4k plus" / "8k plus" / ".environment".
+        let kplus_fp = needle == "k plus" && i > 0 && h[i - 1].is_ascii_digit();
+        let env_fp = needle == ".env" && end < h.len() && h[end].is_ascii_alphanumeric();
+        if left_ok && right_ok && !kplus_fp && !env_fp {
+            return true;
+        }
+        start = i + 1;
+        if start >= h.len() {
+            break;
+        }
+    }
+    false
+}
+
 /// Returns `Some(reason)` if the window must be shielded before capture leaves the Gaming PC.
 pub fn match_sensitive_window(
     cfg: &PrivacyShieldConfig,
@@ -82,7 +109,12 @@ pub fn match_sensitive_window(
         return None;
     }
     for kw in DEFAULT_PRIVATE_KEYWORDS {
-        if title_low.contains(kw) {
+        let hit = if kw.is_ascii() {
+            contains_ascii_word(&title_low, kw)
+        } else {
+            title_low.contains(kw)
+        };
+        if hit {
             return Some(format!("keyword:{kw}"));
         }
     }
@@ -103,11 +135,16 @@ mod tests {
     fn shields_password_managers_banking_and_custom_keywords() {
         let mut cfg = PrivacyShieldConfig::default();
         assert!(match_sensitive_window(&cfg, "Bitwarden.exe", "Vault").is_some());
+        assert!(match_sensitive_window(&cfg, "Bitwarden.exe", "").is_some());
         assert!(match_sensitive_window(&cfg, "chrome.exe", "Sign in - Enter Password").is_some());
         assert!(match_sensitive_window(&cfg, "chrome.exe", "กรอกรหัสผ่าน SCB EASY").is_some());
         assert!(match_sensitive_window(&cfg, "code.exe", ".env - Visual Studio Code").is_some());
         assert!(match_sensitive_window(&cfg, "steam.exe", "Activate a Product on Steam").is_some());
         assert!(match_sensitive_window(&cfg, "valorant.exe", "VALORANT").is_none());
+        // False-positive regression guards:
+        assert!(match_sensitive_window(&cfg, "chrome.exe", "4K Plus Gaming Monitor - YouTube").is_none());
+        assert!(match_sensitive_window(&cfg, "msedge.exe", "Mobile Hotspot settings").is_none());
+        assert!(match_sensitive_window(&cfg, "code.exe", "development.environment.ts").is_none());
 
         cfg.custom_keywords.push("my-secret-tab".into());
         assert!(match_sensitive_window(&cfg, "msedge.exe", "My-Secret-Tab - Edge").is_some());

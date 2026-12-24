@@ -1,6 +1,22 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v3.1.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v3.2.0`** (Public & Free — MIT License) · [Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v3.2.0` (Full 6-Agent Audit + GPU ClearView Privacy + DPAPI Security + Resource Reduction)
+- **Privacy Shield & GPU Zero-Copy:** วาดกรอบปิดบัง Obsidian `#070B12` บน GPU (`ID3D11DeviceContext1::ClearView`) ไม่ตกจาก Zero-Copy, Per-Monitor V2 DPI, ข้าม `DWMWA_CLOAKED`, ตรวจ `exe` ก่อน `title`, ASCII word-boundary และหน้าตั้งค่า Privacy Shield ใน Settings
+- **Security Hardening:** **Windows DPAPI (`PLDP1:`)** เก็บ token/PAT/`obs_bridge.json`/Deck devices, ย้าย PIN ไป `#pin=` fragment, ล็อกเดาผิด 5 ครั้ง (30 s cooldown), future-TTL (`abs_diff`) + recursive `macro` validation, CSRF `Host`/`Origin`, แก้ self-deadlock `/api/preflight/network`, แก้ XSS `renderRules`
+- **ลดภาระเครื่อง (วัดจริงเทียบ `v3.1.0`):**
+  - **Working Set (RAM):** `24.24 MiB` → **`19.88 MiB`** (**−18.0%**)
+  - **Private Bytes:** `5.08 MiB` → **`3.74 MiB`** (**−26.4%**)
+  - **1080p `CPU_bgra_to_nv12`:** `66.34 ms/frame` → **`52.22 ms/frame`** (**−21.3%**)
+  - **1080p `GPU_0copy_VP+QSV`:** `11.63 ms/frame` → **`10.75 ms/frame`** (**−7.6%**)
+  - **3s `udp-fec` (`h264-gpu-0copy`):** `103 frames / 31.5 fps / 8.07 Mbps` → **`135 frames / 53.1 fps / 10.49 Mbps` (`gpu0c=True`)**
+- **Deck Pro & UI Polish:** TH/EN บนมือถือ (`/l10n.js`), `/fonts/*` บน LAN + `keep-alive`, Permission checkboxes, จำมือถือที่จับคู่, Multi-page Deck editor + live `s.layout` sync, Live Canvas Mask/Crop drag preview + ลบทีละกรอบ, `lite_mode` ทำงานจริง, คีย์ลัด (`Ctrl+Shift+M`, `1–5`, `Esc`), opt-in `StreamVoiceFxEngine` ใน OBS `BUS_MIC`, `PLKH(0xFE)->PLKP`
+- **ผลตรวจจริง:** `node --check` ผ่าน 4/4 (`487` keys, `0` dups), `cargo test` **87/87 (0 warnings)**, Release & Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` **PASS** (deploy `192.168.1.41`), ตรวจภาพหน้าจอจริงครบ 10 ภาพ (`1280×800`, true `390×844`, `844×390`)
+
+---
+
+## ประวัติเดิม · **`v3.1.0`**
 
 ## สิ่งใหม่ใน `v3.1.0` (4-Agent Deep Audit: ภาพคมชัด BT.709/NV12 + แก้ลูป/กระตุก + ออก/อัปเดตปลอดภัย + ตัวติดตั้ง Obsidian Dark ใหม่)
 - **ภาพคมชัดระดับ Moonlight & จบกระตุก 4 Hz:** เปิด `ICodecAPI` (CBR + LowLatency + B-Frame=0 + `QualityVsSpeed=65` + `ForceKeyFrame`), ล็อก BT.709 limited-range ทั้งต้นทาง-ปลายทาง, ส่ง **`VIDEO_FORMAT_NV12`** ตรงเข้า OBS (แก้ `1088 vs 1080` chroma shift และตัด CPU `nv12_to_rgba`), **3-surface NV12 ring buffer**, Smart Auto Bitrate (`~24.8 Mbps` LAN / `~13.8 Mbps` Wi-Fi + `VCTRL_FLAG_WIFI`), แยกสแกนหน้าต่างส่วนตัวออกจาก `c.frame()` (เลิกกระตุก 4 Hz และเลิก encode JPEG ทิ้งเปล่า)

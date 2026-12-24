@@ -191,7 +191,23 @@ window.PulseQR = (() => {
         if (v === m[r][c + 1] && v === m[r + 1][c] && v === m[r + 1][c + 1]) p += 3;
       }
     }
-    // Rule 3: balance
+    // Rule 3: finder-like pattern 1:1:3:1:1 preceded or followed by 4 light modules
+    const PAT_A = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    const PAT_B = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c <= n - 11; c++) {
+        let aR = true, bR = true, aC = true, bC = true;
+        for (let k = 0; k < 11; k++) {
+          if (m[r][c + k] !== PAT_A[k]) aR = false;
+          if (m[r][c + k] !== PAT_B[k]) bR = false;
+          if (m[c + k][r] !== PAT_A[k]) aC = false;
+          if (m[c + k][r] !== PAT_B[k]) bC = false;
+        }
+        if (aR || bR) p += 40;
+        if (aC || bC) p += 40;
+      }
+    }
+    // Rule 4: dark/light balance
     let dark = 0;
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (m[r][c]) dark++;
     const pct = (dark * 100) / (n * n);
@@ -241,6 +257,8 @@ window.PulseQR = (() => {
     svg.setAttribute("aria-label", "QR Code");
     svg.style.background = "#ffffff";
     svg.style.borderRadius = "12px";
+    svg.style.maxWidth = "100%";
+    svg.style.height = "auto";
     const bg = document.createElementNS(ns, "rect");
     bg.setAttribute("width", String(vb));
     bg.setAttribute("height", String(vb));

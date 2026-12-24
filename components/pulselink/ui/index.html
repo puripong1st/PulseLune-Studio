@@ -110,7 +110,7 @@
   </nav>
   <div class="rail-foot">
    <button class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer">v3.0.0</div>
+   <div class="rail-ver" id="railVer">v3.2.0</div>
   </div>
  </aside>
 
@@ -229,6 +229,7 @@
       <button class="btn sm danger" id="clearMasksBtn">ล้างกรอบ</button>
       <span class="badge" id="maskCountTag">0 กรอบ</span>
      </div>
+     <div id="maskList" class="stack" style="gap:5px" hidden></div>
      <div class="divider" id="screenStats" hidden>
       <div class="stat-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px">
        <div class="stat-tile"><span>ความละเอียด</span><b id="actualSize">—</b></div>
@@ -315,12 +316,22 @@
     <div class="panel stack">
      <div class="panel-head"><h2>PulseLune Deck (มือถือ / แท็บเล็ต)</h2><button class="btn sm" id="openDeckLocal">เปิดบนเครื่องนี้</button></div>
      <div class="codebox"><code id="deckUrl">—</code><button class="btn sm primary" id="genDeckPin"><svg class="icon" style="width:14px;height:14px"><use href="#i-qr"/></svg>สร้าง QR / PIN</button></div>
+     <div class="perm-grid" id="deckPermBox" aria-label="สิทธิ์ของรหัส QR">
+      <label class="switch"><input type="checkbox" id="permAudio" checked>คุมเสียง/ไมค์</label>
+      <label class="switch"><input type="checkbox" id="permMixer" checked>มิกเซอร์</label>
+      <label class="switch"><input type="checkbox" id="permScene">สลับฉาก OBS</label>
+      <label class="switch"><input type="checkbox" id="permObs">อัดคลิป / Replay</label>
+      <label class="switch"><input type="checkbox" id="permCam">กล้อง</label>
+      <label class="switch"><input type="checkbox" id="permBroadcast">เริ่ม/หยุดไลฟ์</label>
+     </div>
      <div id="deckQrBox" hidden style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div id="deckQrSvg"></div><div class="stack" style="gap:4px"><span class="badge accent num" id="deckPinOut" hidden></span><p class="hint" style="max-width:210px">สแกนด้วยกล้องมือถือ — รหัสใช้ได้ครั้งเดียว 120 วินาที</p></div></div>
      <div id="deckDeviceList" class="stack"></div>
      <details><summary>ปรับแต่งปุ่ม PulseLune Deck</summary>
+      <div class="row" style="margin-top:8px"><select id="deckEdPage" aria-label="หน้า Deck" style="flex:1" data-no-i18n></select><button class="btn sm" id="loadDeckEditorBtn">โหลดผัง</button><button class="btn sm primary" id="saveDeckLayoutBtn">บันทึกผัง</button></div>
       <div id="deckEditorList" class="stack" style="margin-top:8px"></div>
-      <div class="pair" style="margin-top:8px"><input id="newDeckBtnLabel" placeholder="ชื่อปุ่มใหม่" data-no-i18n><input id="newDeckBtnAction" placeholder="obs_scene:ชื่อฉาก หรือ obs_replay_save" data-no-i18n></div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" id="loadDeckEditorBtn">โหลดผัง</button><button class="btn sm" id="addDeckCustomBtn">เพิ่มปุ่ม</button><button class="btn sm primary" id="saveDeckLayoutBtn">บันทึกผัง</button></div>
+      <div class="pair" style="margin-top:8px"><input id="newDeckBtnLabel" placeholder="ชื่อปุ่ม (TH)" data-no-i18n><input id="newDeckBtnLabelEn" placeholder="Label (EN)" data-no-i18n></div>
+      <div class="pair" style="margin-top:6px"><input id="newDeckBtnAction" placeholder="obs_scene:ชื่อฉาก หรือ obs_replay_save" data-no-i18n><select id="newDeckBtnPerm" style="width:100%"><option value="audio">audio</option><option value="mixer">mixer</option><option value="scene">scene</option><option value="obs_control">obs_control</option><option value="camera">camera</option><option value="broadcast">broadcast</option></select></div>
+      <div class="row" style="margin-top:8px"><label class="switch"><input type="checkbox" id="newDeckBtnConfirm">ถามยืนยันก่อนกด</label><button class="btn sm" id="addDeckCustomBtn">เพิ่มปุ่ม</button></div>
      </details>
     </div>
    </div>
@@ -328,7 +339,7 @@
 
   <!-- VIEW 5: SETTINGS -->
   <section class="page" id="page-system" hidden>
-   <div class="page-head"><div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div><span class="badge num" id="version">v3.0.0</span></div>
+   <div class="page-head"><div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div><span class="badge num" id="version">v3.2.0</span></div>
    <div class="grid-2">
     <div class="panel stack">
      <h2>ทั่วไป &amp; เครือข่าย</h2>
@@ -361,6 +372,15 @@
       <h3>สลับโปรไฟล์ตามเกม</h3>
       <div class="row" style="margin-top:6px"><input id="gameExe" placeholder="GAME.exe" style="flex:1"><select id="gameProfile" data-no-i18n style="width:140px"></select><button class="btn sm" id="addRule">เพิ่ม</button></div>
       <div id="gameRules" class="stack" style="margin-top:8px"></div>
+     </div>
+     <div class="divider">
+      <h3>เกราะบังข้อมูลส่วนตัว (Privacy Shield)</h3>
+      <div class="stack" style="gap:6px;margin-top:6px">
+       <label class="switch"><input id="psEnabled" type="checkbox">เปิด Privacy Shield (GPU ClearView 0-Copy)</label>
+       <label class="switch"><input id="psAutoSensitive" type="checkbox">ตรวจจับรหัสผ่าน ธนาคาร แชต และ 2FA อัตโนมัติ</label>
+       <div class="field"><label for="psKeywords">คำค้นหน้าต่างเพิ่มเติม (คั่นด้วยจุลภาค)</label><input id="psKeywords" placeholder="เช่น wallet, secret, private" data-no-i18n></div>
+       <div class="row"><button class="btn sm primary" id="savePrivacyShield">บันทึก Privacy Shield</button></div>
+      </div>
      </div>
      <details><summary>Token คลังส่วนตัว (ไม่จำเป็นแล้ว)</summary><div class="row" style="margin-top:6px"><input id="updateToken" type="password" placeholder="github_pat_..." style="flex:1" data-no-i18n><button class="btn sm" id="saveUpdateToken">บันทึก</button></div></details>
     </div>
@@ -401,7 +421,9 @@ function options(el,items,selected){if(!el)return;el.replaceChildren();for(const
 function validIp(v){const o=v.split(".");return o.length===4&&o.every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&+n<=255)&&+o[0]>0&&+o[0]<224}
 
 function setPage(next){
- if(!pageNames[next])return;page=next;
+ if(!pageNames[next])return;
+ if(next!=="media"&&previewOn)togglePreview(false);
+ page=next;
  document.querySelectorAll(".rail-nav button").forEach(b=>b.setAttribute("aria-current",b.dataset.page===next?"page":"false"));
  for(const k of Object.keys(pageNames))$(`page-${k}`).hidden=k!==next;
  $("topTitle").textContent=t(pageNames[next]);
@@ -462,14 +484,14 @@ async function connectObsHost(ip){
 $("wizSkipAllBtn").onclick=()=>hideWizard(true);
 $("wizPrevBtn").onclick=()=>showWizard(wizStep-1);
 $("wizSkipStepBtn").onclick=()=>{if(wizStep===5)hideWizard(true);else showWizard(wizStep+1)};
-$("wizNextBtn").onclick=async()=>{
- if(wizStep===2&&$("wizDisplay").value){$("display").value=$("wizDisplay").value;$("fps").value=$("wizFps").value;await saveScreen().catch(()=>{})}
- if(wizStep===3){await api("/api/config",{mic_device_id:$("wizMic").value}).catch(()=>{});await api("/api/voice_preset",{preset:$("wizVoice").value}).catch(()=>{})}
- if(wizStep===4){await api("/api/config",{camera:{...state.config.camera,enabled:$("wizCamEnabled").checked,device_sym_link:$("wizCamDev").value}}).catch(()=>{})}
+$("wizNextBtn").onclick=()=>run(async()=>{
+ if(wizStep===2&&$("wizDisplay").value){$("display").value=$("wizDisplay").value;$("fps").value=$("wizFps").value;await saveScreen()}
+ if(wizStep===3){await api("/api/config",{mic_device_id:$("wizMic").value});await api("/api/voice_preset",{preset:$("wizVoice").value})}
+ if(wizStep===4&&state?.config?.camera){await api("/api/config",{camera:{...state.config.camera,enabled:$("wizCamEnabled").checked,device_sym_link:$("wizCamDev").value}})}
  if(wizStep===5)hideWizard(true);else showWizard(wizStep+1);
-};
-$("wizConnectIpBtn").onclick=()=>run(async()=>{const ip=$("wizManualIp").value.trim();if(!validIp(ip))throw Error("กรุณากรอก IPv4 ที่ถูกต้อง");await connectObsHost(ip);renderWizardStep()});
-$("wizLocalBtn").onclick=()=>run(async()=>{await api("/api/config",{target_ip:"127.0.0.1"});$("target").value="127.0.0.1";$("netTarget").value="127.0.0.1";await refresh(true);renderWizardStep();toast("เลือกเครื่องเดียวกันแล้ว","ok")});
+});
+$("wizConnectIpBtn").onclick=()=>run(async()=>{const ip=$("wizManualIp").value.trim();if(!validIp(ip))throw Error("กรุณากรอก IPv4 ที่ถูกต้อง");await connectObsHost(ip);renderWizardStep(true)});
+$("wizLocalBtn").onclick=()=>run(async()=>{await api("/api/config",{target_ip:"127.0.0.1"});$("target").value="127.0.0.1";$("netTarget").value="127.0.0.1";$("obsPairHost").value="127.0.0.1";$("ovManualIp").value="127.0.0.1";await refresh(true);renderWizardStep(true);toast("เลือกเครื่องเดียวกันแล้ว","ok")});
 let wizPreviewUrl=null;
 $("wizPreviewScreenBtn").onclick=()=>run(async()=>{
  const d=$("wizDisplay").value||$("display").value;if(!d)throw Error("ยังไม่พบหน้าจอ");
@@ -482,7 +504,8 @@ $("wizPreviewScreenBtn").onclick=()=>run(async()=>{
 });
 $("wizStartScreenBtn").onclick=()=>run(async()=>{
  const ip=state?.config?.target_ip;if(!ip||ip==="auto")throw Error("กลับไปขั้นที่ 1 เพื่อเลือกเครื่องสตรีมก่อน");
- const d=$("wizDisplay").value||$("display").value;
+ if(!displayReady)await loadDisplays();
+ const d=$("wizDisplay").value||$("display").value;if(!d)throw Error("ยังไม่พบหน้าจอ");
  await api("/api/screen/config",{...(state.config.screen||{}),display:d,fps:Number($("wizFps").value),target_ip:ip});
  await api("/api/screen/start",{display:d,target_ip:ip});
  await api("/api/stream",{streaming:true});
@@ -509,20 +532,35 @@ async function loadDisplays(){
 $("reloadDisplays").onclick=loadDisplays;
 function syncPreset(){const vals=["width","fps","quality"].map(i=>Number($(i).value));for(const b of document.querySelectorAll("[data-preset]"))b.setAttribute("aria-pressed",String(presets[b.dataset.preset].every((v,i)=>v===vals[i])))}
 let screenSave=Promise.resolve();
+function screenPayload(overrides={}){
+ const sc=state?.config?.screen||{};
+ const ip=($("target").value.trim()||state?.config?.target_ip||"auto");
+ return {...sc,target_ip:ip,display:sc.display||$("display").value,...overrides};
+}
+async function loadWindowSources(){
+ const r=await api("/api/screen/sources").catch(()=>({windows:[]}));
+ const curHwnd=String(state?.config?.screen?.target_hwnd||"");
+ const opts=(r.windows||[]).map(w=>{const o=document.createElement("option");o.value=w.hwnd;o.textContent=w.title+" ("+w.exe_name+")";o.dataset.exe=w.exe_name;o.dataset.title=w.title;o.dataset.dpi=w.dpi||0;return o});
+ $("targetWindow").replaceChildren(...opts);
+ if(curHwnd&&[...$("targetWindow").options].some(o=>o.value===curHwnd))$("targetWindow").value=curHwnd;
+}
 function saveScreen(){
  const ip=$("target").value.trim();
  if(ip&&ip!=="auto"&&!validIp(ip))return Promise.reject(Error("ตรวจสอบ IPv4 เครื่องสตรีม"));
  if(!displayReady)return Promise.reject(Error("กรุณาเลือกจอภาพ"));
+ const sc=state?.config?.screen||{};
  const kind=$("captureKind").value||"display";const wo=$("targetWindow").selectedOptions[0];
  const br=Math.max(0,Math.min(100,Math.round(Number($("bitrateMbps")?.value)||0)));
  const data={
+  ...sc,
   target_ip:ip||"auto",display:$("display").value,max_width:Number($("width").value),fps:Number($("fps").value),
   quality:Number($("quality").value),adaptive:$("adaptive").checked,source_kind:kind,
   codec:$("videoCodec")?.value||"auto",video_transport:$("videoTransport")?.value||"auto",
   bitrate_kbps:br===0?0:Math.max(2000,br*1000),
   target_hwnd:kind==="window"?Number(wo?.value||0):0,target_exe:kind==="window"?(wo?.dataset.exe||""):"",
   target_title:kind==="window"?(wo?.dataset.title||""):"",target_dpi:kind==="window"?Number(wo?.dataset.dpi||0):0,
-  region:kind==="region"?(state?.config?.screen?.region||{x:0,y:0,w:1280,h:720}):null
+  region:kind==="region"?(sc.region||{x:0,y:0,w:1280,h:720}):null,
+  privacy_masks:Array.isArray(sc.privacy_masks)?sc.privacy_masks:[]
  };
  $("saveMark").textContent="กำลังบันทึก…";
  screenSave=screenSave.catch(()=>{}).then(async()=>{try{await api("/api/screen/config",data);$("netTarget").value=ip;$("saveMark").textContent="บันทึกแล้ว"}catch(e){$("saveMark").textContent="บันทึกไม่สำเร็จ";throw e}});
@@ -531,41 +569,74 @@ function saveScreen(){
 function changed(){if(!initialized)return;displayReady=!!$("display").value;syncPreset();run(async()=>{await saveScreen();await refresh()})}
 document.querySelectorAll("[data-preset]").forEach(b=>b.onclick=()=>{const [w,f,q]=presets[b.dataset.preset];$("width").value=w;$("fps").value=f;$("quality").value=q;$("qualityValue").textContent=q;changed()});
 $("quality").oninput=()=>$("qualityValue").textContent=$("quality").value;
-for(const id of ["display","width","fps","quality","adaptive","target","videoCodec","videoTransport","bitrateMbps"])$(id).onchange=changed;
-$("captureKind").onchange=async()=>{const k=$("captureKind").value;$("windowPickWrap").hidden=k!=="window";if(k==="window"){const r=await api("/api/screen/windows").catch(()=>({windows:[]}));const opts=(r.windows||[]).map(w=>{const o=document.createElement("option");o.value=w.hwnd;o.textContent=w.title+" ("+w.exe_name+")";o.dataset.exe=w.exe_name;o.dataset.title=w.title;o.dataset.dpi=w.dpi||0;return o});$("targetWindow").replaceChildren(...opts)}changed()};
+for(const id of ["display","width","fps","quality","adaptive","target","videoCodec","videoTransport","bitrateMbps","targetWindow"])$(id).onchange=changed;
+$("captureKind").onchange=async()=>{const k=$("captureKind").value;$("windowPickWrap").hidden=k!=="window";if(k==="window")await loadWindowSources();changed()};
 $("start").onclick=()=>run(async()=>{const ip=$("target").value.trim();if(!validIp(ip)){$("target").focus();throw Error("ระบุ IPv4 เครื่องสตรีมก่อน")}changing=true;try{await saveScreen();await api("/api/screen/start",{display:$("display").value,target_ip:ip})}finally{changing=false;await refresh()}});
 $("stop").onclick=()=>run(async()=>{await api("/api/screen/stop",{});await refresh()});
-$("ovStartAllBtn").onclick=()=>run(async()=>{const ip=state?.config?.target_ip;if(!ip||ip==="auto")return showWizard(1);if(!displayReady)await loadDisplays();if($("display").value)await saveScreen();await api("/api/screen/start",{display:$("display").value,target_ip:ip});await api("/api/stream",{streaming:true});await refresh(true);toast("เริ่มแชร์หน้าจอ + เสียงแล้ว","ok")});
+$("ovStartAllBtn").onclick=()=>run(async()=>{const ip=state?.config?.target_ip;if(!ip||ip==="auto")return showWizard(1);if(!displayReady)await loadDisplays();const d=$("display").value||state?.config?.screen?.display;if(!d)throw Error("ยังไม่พบหน้าจอ");$("display").value=d;await saveScreen();await api("/api/screen/start",{display:d,target_ip:ip});await api("/api/stream",{streaming:true});await refresh(true);toast("เริ่มแชร์หน้าจอ + เสียงแล้ว","ok")});
 $("ovStopAllBtn").onclick=()=>run(async()=>{await api("/api/screen/stop",{});await api("/api/stream",{streaming:false});await refresh(true)});
 $("ovConnectBtn").onclick=()=>run(async()=>{const ip=$("ovManualIp").value.trim();if(!validIp(ip))throw Error("กรุณาระบุ IPv4 เช่น 192.168.1.41");await connectObsHost(ip)});
 $("copyIp").onclick=()=>run(async()=>{const ip=state?.companion?.lan_ip;if(!ip)throw Error("ยังไม่พบ IP");await navigator.clipboard.writeText(ip);toast("คัดลอก IP แล้ว","ok")});
 $("preflightBtn").onclick=()=>run(async()=>{const r=await api("/api/preflight/live");const issues=[];if(r.mic_clipping)issues.push("ไมค์คลิป");if(!r.panic_clear)issues.push("Panic เปิดอยู่");if(r.sensitive_windows?.length)issues.push("พบหน้าต่างอ่อนไหว "+r.sensitive_windows.length);$("preflightOut").textContent=issues.length?"ควรตรวจ: "+issues.join(" · "):"พร้อมไลฟ์ · Codec: "+r.video_codec+" · OBS Bridge: "+(r.obs_bridge_paired?"จับคู่แล้ว":"ยังไม่จับคู่")});
 
-/* Visual Canvas Privacy Mask / Crop Drawer */
-let dragStart=null,previewBlobUrl=null;
+/* Visual Canvas Privacy Mask / Crop Drawer (live drag preview + per-mask delete) */
+let dragStart=null,dragCur=null,previewBlobUrl=null,previewBaseImg=null;
+const cv=$("sourceDrawCanvas");
+function redrawPreviewCanvas(){
+ if(!previewBaseImg||cv.hidden)return;
+ const ctx=cv.getContext("2d");
+ ctx.clearRect(0,0,cv.width,cv.height);
+ ctx.drawImage(previewBaseImg,0,0);
+ const masks=state?.config?.screen?.privacy_masks||[];
+ ctx.fillStyle="rgba(7,11,18,0.88)";ctx.strokeStyle="#ef4444";ctx.lineWidth=2;
+ for(const m of masks){ctx.fillRect(m.x,m.y,m.w,m.h);ctx.strokeRect(m.x,m.y,m.w,m.h)}
+ if(state?.config?.screen?.source_kind==="region"&&state.config.screen.region){
+  const rg=state.config.screen.region;ctx.strokeStyle="#22c55e";ctx.lineWidth=3;ctx.setLineDash([8,6]);ctx.strokeRect(rg.x,rg.y,rg.w,rg.h);ctx.setLineDash([]);
+ }
+ if(dragStart&&dragCur){
+  const x=Math.min(dragStart.x,dragCur.x),y=Math.min(dragStart.y,dragCur.y),w=Math.abs(dragCur.x-dragStart.x),h=Math.abs(dragCur.y-dragStart.y);
+  const isCrop=$("drawMode").value==="crop";
+  ctx.fillStyle=isCrop?"rgba(34,197,94,0.18)":"rgba(239,68,68,0.28)";
+  ctx.strokeStyle=isCrop?"#22c55e":"#ef4444";ctx.lineWidth=2;
+  ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
+ }
+}
+function renderMaskList(){
+ const masks=state?.config?.screen?.privacy_masks||[];
+ $("maskCountTag").textContent=masks.length+" กรอบ";
+ const box=$("maskList");box.replaceChildren();box.hidden=masks.length===0;
+ masks.forEach((m,i)=>{
+  const row=document.createElement("div");row.className="mask-item";
+  const sp=document.createElement("span");sp.textContent=`#${i+1} (${m.x},${m.y}) ${m.w}×${m.h}`;
+  const del=document.createElement("button");del.className="btn sm danger";del.textContent="ลบ";
+  del.onclick=()=>run(async()=>{const next=masks.filter((_,idx)=>idx!==i);await api("/api/screen/config",screenPayload({privacy_masks:next}));await refresh(true);renderMaskList();redrawPreviewCanvas()});
+  row.append(sp,del);box.append(row);
+ });
+}
 $("reqScreenPreviewBtn").onclick=()=>run(async()=>{
  const d=$("display").value;if(!d)throw Error("เลือกหน้าจอก่อน");
  const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...state.config.screen,display:d})});
  if(!res.ok)throw Error("ดูตัวอย่างไม่ได้");
  if(previewBlobUrl)URL.revokeObjectURL(previewBlobUrl);
  previewBlobUrl=URL.createObjectURL(await res.blob());
- const img=$("sourcePreviewImg"),cv=$("sourceDrawCanvas");
- img.onload=()=>{cv.width=img.naturalWidth;cv.height=img.naturalHeight;cv.style.width="100%";cv.style.height="auto";cv.getContext("2d").drawImage(img,0,0);cv.hidden=false;img.hidden=true;$("screenPreviewEmpty").hidden=true;$("drawTools").hidden=false;$("maskCountTag").textContent=(state?.config?.screen?.privacy_masks?.length||0)+" กรอบ"};
+ const img=$("sourcePreviewImg");
+ img.onload=()=>{previewBaseImg=img;cv.width=img.naturalWidth;cv.height=img.naturalHeight;cv.style.width="100%";cv.style.height="auto";cv.hidden=false;img.hidden=true;$("screenPreviewEmpty").hidden=true;$("drawTools").hidden=false;renderMaskList();redrawPreviewCanvas()};
  img.src=previewBlobUrl;
 });
-const cv=$("sourceDrawCanvas");
-function cvPt(e){const r=cv.getBoundingClientRect();return {x:Math.round((e.clientX-r.left)*cv.width/r.width),y:Math.round((e.clientY-r.top)*cv.height/r.height)}}
-cv.onpointerdown=e=>{dragStart=cvPt(e)};
+function cvPt(e){const r=cv.getBoundingClientRect();return {x:Math.max(0,Math.min(cv.width,Math.round((e.clientX-r.left)*cv.width/r.width))),y:Math.max(0,Math.min(cv.height,Math.round((e.clientY-r.top)*cv.height/r.height)))}}
+cv.onpointerdown=e=>{dragStart=cvPt(e);dragCur=dragStart;cv.setPointerCapture?.(e.pointerId)};
+cv.onpointermove=e=>{if(!dragStart)return;dragCur=cvPt(e);redrawPreviewCanvas()};
+cv.onpointercancel=()=>{dragStart=null;dragCur=null;redrawPreviewCanvas()};
 cv.onpointerup=e=>{
- if(!dragStart)return;const end=cvPt(e);const x=Math.min(dragStart.x,end.x),y=Math.min(dragStart.y,end.y),w=Math.abs(end.x-dragStart.x),h=Math.abs(end.y-dragStart.y);dragStart=null;
- if(w<20||h<20)return;
+ if(!dragStart)return;const end=cvPt(e);const x=Math.min(dragStart.x,end.x),y=Math.min(dragStart.y,end.y),w=Math.abs(end.x-dragStart.x),h=Math.abs(end.y-dragStart.y);dragStart=null;dragCur=null;
+ if(w<20||h<20){redrawPreviewCanvas();return}
  run(async()=>{
-  if($("drawMode").value==="crop"){await api("/api/screen/config",{...state.config.screen,source_kind:"region",region:{x,y,w,h}});toast("ตั้งกรอบ Crop แล้ว","ok")}
-  else{const masks=[...(state.config.screen.privacy_masks||[]),{x,y,w,h,label:"mask"}];await api("/api/screen/config",{...state.config.screen,privacy_masks:masks});toast("เพิ่มกรอบปิดบังแล้ว","ok")}
-  await refresh(true);$("maskCountTag").textContent=(state.config.screen.privacy_masks?.length||0)+" กรอบ";
+  if($("drawMode").value==="crop"){await api("/api/screen/config",screenPayload({source_kind:"region",region:{x,y,w,h}}));toast("ตั้งกรอบ Crop แล้ว","ok")}
+  else{const masks=[...(state.config.screen.privacy_masks||[]),{x,y,w,h,label:"mask"}];await api("/api/screen/config",screenPayload({privacy_masks:masks}));toast("เพิ่มกรอบปิดบังแล้ว","ok")}
+  await refresh(true);renderMaskList();redrawPreviewCanvas();
  });
 };
-$("clearMasksBtn").onclick=()=>run(async()=>{await api("/api/screen/config",{...state.config.screen,privacy_masks:[]});await refresh(true);$("maskCountTag").textContent="0 กรอบ";toast("ล้างกรอบแล้ว","ok")});
+$("clearMasksBtn").onclick=()=>run(async()=>{await api("/api/screen/config",screenPayload({privacy_masks:[]}));await refresh(true);renderMaskList();redrawPreviewCanvas();toast("ล้างกรอบแล้ว","ok")});
 
 /* ---- Audio Desk & Mini Mixer ---- */
 const CHANNELS=[["game","เกม"],["chat","แชต"],["music","เพลง"],["mic","ไมโครโฟน"]];
@@ -623,14 +694,14 @@ function renderApps(s){
  if(!keys.size)box.innerHTML='<p class="hint">เปิดเกมหรือเล่นเสียงจากแอป เพื่อให้ปรากฏในรายการนี้</p>';
 }
 function initMic(c){const m=c.mic_dsp,d=c.ducking;$("voicePreset").value=m.voice_preset;$("micMode").value=m.input_mode;const keys=Array.from({length:26},(_,i)=>({value:String(65+i),label:String.fromCharCode(65+i)}));if(!keys.some(k=>k.value===String(m.ptt_vk)))keys.push({value:String(m.ptt_vk),label:m.ptt_key_label||String(m.ptt_vk)});options($("pttKey"),keys,String(m.ptt_vk));$("micThreshold").value=m.threshold_db;$("noiseReduction").checked=m.rnnoise_enabled;$("highPass").checked=m.hpf_enabled;$("eqEnabled").checked=m.eq_enabled;$("eqLow").value=m.eq_low_db;$("eqMid").value=m.eq_mid_db;$("eqHigh").value=m.eq_high_db;$("compressor").checked=m.comp_enabled;$("limiter").checked=m.limiter_enabled;$("duckEnabled").checked=d.enabled;$("duckAmount").value=d.amount_db;$("duckTarget").value=d.target}
-function renderRules(c){const b=$("gameRules");b.replaceChildren();for(const r of c.game_profile_rules||[]){const row=document.createElement("div");row.className="app-row";row.innerHTML=`<span>${r.exe_name} → ${r.profile_id}</span>`;const del=document.createElement("button");del.className="btn sm";del.textContent="ลบ";del.onclick=()=>run(async()=>{await api("/api/game_rule/remove",{exe_name:r.exe_name});await refresh(true)});row.append(del);b.append(row)}}
+function renderRules(c){const b=$("gameRules");b.replaceChildren();for(const r of c.game_profile_rules||[]){const row=document.createElement("div");row.className="app-row";const sp=document.createElement("span");sp.setAttribute("data-no-i18n","");sp.textContent=r.exe_name+" → "+r.profile_id;const del=document.createElement("button");del.className="btn sm";del.textContent="ลบ";del.onclick=()=>run(async()=>{await api("/api/game_rule/remove",{exe_name:r.exe_name});await refresh(true)});row.append(sp,del);b.append(row)}}
 
 /* ---- Init & Render Status ---- */
 function initForm(s){
  const c=s.config;if(window.PulseLocale)PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";
  const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||60);$("quality").value=sc.quality||85;$("qualityValue").textContent=$("quality").value;
  $("videoCodec").value=sc.codec||"auto";$("videoTransport").value=sc.video_transport||"auto";$("bitrateMbps").value=String(Math.round((Number(sc.bitrate_kbps)||0)/1000));
- $("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";
+ $("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";if($("captureKind").value==="window")loadWindowSources();
  const ip=c.target_ip==="auto"?"":c.target_ip;$("target").value=ip;$("netTarget").value=ip;if(ip&&!$("obsPairHost").value)$("obsPairHost").value=ip;
  const profiles=(c.profiles||[]).map(p=>({value:p.id,label:c.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)}));
  options($("profile"),profiles,c.active_profile);options($("gameProfile"),profiles,c.active_profile);
@@ -638,6 +709,9 @@ function initForm(s){
  options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(s.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],c.camera.device_sym_link||"");
  const cam=c.camera;$("cameraEnabled").checked=cam.enabled;$("cameraSize").value=cam.width+"x"+cam.height;$("cameraFps").value=String(cam.fps);$("mirror").checked=cam.mirror;$("privacy").checked=cam.privacy_muted;
  $("netMode").value=c.network_mode||"auto";$("fec").checked=c.fec_enabled;$("frameMs").value=String(c.frame_ms);$("autoStart").checked=c.auto_start;$("standby").checked=c.obs_auto_standby;$("returnAudio").checked=c.return_enabled;
+ $("lite").checked=!!c.lite_mode;applyLiteMode(!!c.lite_mode);
+ const ps=c.privacy_shield||{};$("psEnabled").checked=ps.enabled!==false;$("psAutoSensitive").checked=ps.auto_detect_sensitive!==false;$("psKeywords").value=(ps.custom_keywords||[]).join(", ");
+ renderMaskList();
  syncPreset();initMic(c);renderRules(c);renderAudio(s);renderApps(s);
 }
 function renderStatus(s){
@@ -662,12 +736,15 @@ function renderStatus(s){
  $("modeTag").textContent=({lan:"LAN",wifi:"Wi-Fi"})[s.companion.detected_link_type]||"LAN/Wi-Fi";
  $("gameIp").textContent=$("netIp").textContent=ip||"—";$("port").textContent=port;$("hostName").textContent=s.companion.hostname||"—";
  $("deckUrl").textContent=ip?("http://"+ip+":"+port+"/deck"):"http://127.0.0.1:"+port+"/deck";
- $("version").textContent=$("railVer").textContent="v"+(s.version||"3.0.0");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"3.2.0");
  $("audioStream").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
+ const heldPriv=!!s.audio_capabilities?.app_audio_held_for_privacy;
+ $("audioCapability").hidden=!heldPriv;
+ if(heldPriv)$("audioCapability").textContent=t("พักเสียงแอปเพื่อความเป็นส่วนตัว: แหล่งเสียง Windows รวมโปรเซสลูก จึงยังแยกสิทธิ์ไม่ได้ แบบจำลองมิกเซอร์ผ่านแล้ว แต่ยังไม่ใช่เสียงแอปจริง ไมค์ที่อนุญาตยังแยกได้");
  $("micTest").textContent=t(s.mic_test?"หยุดทดสอบไมค์":"ทดสอบไมค์");
  $("cameraHealth").textContent=s.camera_status?.last_error||(s.camera_status?.active?"กล้องทำงาน":"กล้องพักอยู่");
  $("panic").hidden=!!s.config.panic_active;$("exitPanic").hidden=!s.config.panic_active;
- $("deckMute").disabled=!!s.config.mic_muted;$("deckUnmute").disabled=!s.config.mic_muted;
+ $("deckMute").disabled=!!s.config.mic_muted;$("deckUnmute").disabled=!!s.config.panic_active||!s.config.mic_muted;
  $("deckStatus").textContent=s.config.panic_active?"โหมดฉุกเฉิน BRB · หยุดส่งทั้งหมด":s.config.mic_muted?"ไมค์ปิดอยู่":"ไมค์พร้อมทำงาน";
  $("barMicMeter").style.width=Math.min(100,(Number(s.mic_peak)||0)*100)+"%";
  if($("wizMicBar")&&!$("firstRunWizard").hidden){$("wizMicBar").style.width=Math.min(100,(Number(s.mic_peak)||0)*100)+"%";const v=Number(s.mic_peak)||0;$("wizMicDb").textContent=v>0.0005?(20*Math.log10(v)).toFixed(1)+" dB":"-∞ dB";renderWizardStep(false)}
@@ -758,13 +835,42 @@ $("obsRecStopBtn").onclick=()=>run(async()=>{if(!confirm("ยืนยันห�
 $("obsUnpairBtn").onclick=()=>run(async()=>{await api("/api/obs/unpair",{});await refreshObsBridge()});
 $("obsPairPinBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{host:$("obsPairHost").value.trim(),pin:$("obsPairPin").value.trim()});$("obsPairPin").value="";await refreshObsBridge();toast("จับคู่ OBS Bridge สำเร็จ","ok")});
 $("obsPairLocalBtn").onclick=()=>run(async()=>{await api("/api/obs/pair",{auto_local:true});await refreshObsBridge();toast("จับคู่เครื่องเดียวกันสำเร็จ","ok")});
-$("genDeckPin").onclick=()=>run(async()=>{const r=await api("/api/deck/challenge",{});const u=r.qr_payload||r.deck_url;$("deckPinOut").textContent="PIN: "+r.pin;$("deckPinOut").hidden=false;$("deckQrBox").hidden=false;renderQrInto($("deckQrSvg"),u,156);await loadDeckDevices()});
+$("genDeckPin").onclick=()=>run(async()=>{
+ const perms={audio:$("permAudio").checked,mixer:$("permMixer").checked,scene:$("permScene").checked,obs_control:$("permObs").checked,camera:$("permCam").checked,broadcast:$("permBroadcast").checked};
+ const r=await api("/api/deck/challenge",perms);const u=r.qr_payload||r.deck_url;
+ $("deckPinOut").textContent="PIN: "+r.pin;$("deckPinOut").hidden=false;$("deckQrBox").hidden=false;renderQrInto($("deckQrSvg"),u,156);await loadDeckDevices();
+});
 $("openDeckLocal").onclick=()=>window.open("/deck","_blank","noopener");
 
-let editLayout=null;
-function renderDeckEd(){const b=$("deckEditorList");if(!b||!editLayout)return;b.replaceChildren();const pg=editLayout.pages?.[0];if(!pg)return;pg.buttons.forEach((btn,i)=>{const r=document.createElement("div");r.className="row";const l=document.createElement("input");l.value=btn.label_th;l.style.flex="1";l.oninput=()=>{btn.label_th=btn.label_en=l.value};const c=document.createElement("input");c.type="color";c.value=/^#[0-9a-f]{6}$/i.test(btn.color)?btn.color:"#38bdf8";c.oninput=()=>btn.color=c.value;const d=document.createElement("button");d.className="btn sm danger";d.textContent="ลบ";d.onclick=()=>{pg.buttons.splice(i,1);renderDeckEd()};r.append(l,c,d);b.append(r)})}
-$("loadDeckEditorBtn").onclick=()=>run(async()=>{editLayout=await api("/api/deck/layout/export");renderDeckEd()});
-$("addDeckCustomBtn").onclick=()=>{if(!editLayout)return toast("กดโหลดผังก่อน","bad");const l=$("newDeckBtnLabel").value.trim(),a=$("newDeckBtnAction").value.trim();if(!l||!a)return toast("กรอกชื่อและคำสั่ง","bad");editLayout.pages[0].buttons.push({id:"c-"+Date.now(),label_th:l,label_en:l,icon:"star",color:"#38bdf8",target:a.startsWith("obs_")?"obs":"sender",action:a,required_perm:a.startsWith("obs_scene:")?"scene":a.startsWith("obs_")?"obs_control":"audio",confirm_required:a==="obs_record_stop"});$("newDeckBtnLabel").value="";$("newDeckBtnAction").value="";renderDeckEd()};
+let editLayout=null,editPageIdx=0;
+function renderDeckEd(){
+ const b=$("deckEditorList"),sel=$("deckEdPage");if(!b||!editLayout)return;
+ const pages=editLayout.pages||[];
+ if(!pages.length)return;
+ editPageIdx=Math.max(0,Math.min(pages.length-1,editPageIdx));
+ sel.replaceChildren(...pages.map((p,idx)=>{const o=document.createElement("option");o.value=String(idx);o.textContent=(state?.config?.lang==="en"?p.title_en:p.title_th)||p.id;return o}));
+ sel.value=String(editPageIdx);
+ b.replaceChildren();
+ const pg=pages[editPageIdx];
+ pg.buttons.forEach((btn,i)=>{
+  const r=document.createElement("div");r.className="row";
+  const lTh=document.createElement("input");lTh.value=btn.label_th;lTh.placeholder="TH";lTh.style.flex="1";lTh.setAttribute("data-no-i18n","");lTh.oninput=()=>{btn.label_th=lTh.value};
+  const lEn=document.createElement("input");lEn.value=btn.label_en||"";lEn.placeholder="EN";lEn.style.flex="1";lEn.setAttribute("data-no-i18n","");lEn.oninput=()=>{btn.label_en=lEn.value};
+  const c=document.createElement("input");c.type="color";c.value=/^#[0-9a-f]{6}$/i.test(btn.color)?btn.color:"#38bdf8";c.oninput=()=>btn.color=c.value;
+  const d=document.createElement("button");d.className="btn sm danger";d.textContent="ลบ";d.onclick=()=>{pg.buttons.splice(i,1);renderDeckEd()};
+  r.append(lTh,lEn,c,d);b.append(r);
+ });
+}
+$("deckEdPage").onchange=()=>{editPageIdx=Number($("deckEdPage").value)||0;renderDeckEd()};
+$("loadDeckEditorBtn").onclick=()=>run(async()=>{editLayout=await api("/api/deck/layout/export");editPageIdx=0;renderDeckEd();toast("โหลดผังปุ่ม Deck แล้ว","ok")});
+$("addDeckCustomBtn").onclick=()=>{
+ if(!editLayout)return toast("กดโหลดผังก่อน","bad");
+ const l=$("newDeckBtnLabel").value.trim(),le=$("newDeckBtnLabelEn").value.trim()||l,a=$("newDeckBtnAction").value.trim(),perm=$("newDeckBtnPerm").value;
+ if(!l||!a)return toast("กรอกชื่อและคำสั่ง","bad");
+ const tgt=a.startsWith("obs_")||a==="live_start"||a==="live_stop"?"obs":a==="panic_on"?"both":"sender";
+ editLayout.pages[editPageIdx].buttons.push({id:"c-"+Date.now(),label_th:l,label_en:le,icon:"star",color:"#38bdf8",target:tgt,action:a,required_perm:perm,confirm_required:$("newDeckBtnConfirm").checked||a==="obs_record_stop"||a==="live_start"||a==="live_stop"});
+ $("newDeckBtnLabel").value="";$("newDeckBtnLabelEn").value="";$("newDeckBtnAction").value="";$("newDeckBtnConfirm").checked=false;renderDeckEd();
+};
 $("saveDeckLayoutBtn").onclick=()=>run(async()=>{if(!editLayout)return toast("กดโหลดผังก่อน","bad");await api("/api/deck/layout",editLayout);toast("บันทึกผัง Deck แล้ว","ok")});
 
 let profPreview=null;
@@ -784,14 +890,29 @@ $("previewButton").onclick=()=>togglePreview(!previewOn);
 $("saveNetwork").onclick=()=>run(async()=>{const ip=$("netTarget").value.trim();if(ip&&!validIp(ip))throw Error("ระบุ IPv4 ให้ถูกต้อง");await api("/api/config",{target_ip:ip||"auto",network_mode:$("netMode").value,fec_enabled:$("fec").checked,frame_ms:+$("frameMs").value});$("target").value=ip;toast("บันทึกเครือข่ายแล้ว","ok")});
 $("saveSystem").onclick=()=>run(async()=>{await api("/api/config",{auto_start:$("autoStart").checked,obs_auto_standby:$("standby").checked,return_enabled:$("returnAudio").checked});toast("บันทึกตั้งค่าแล้ว","ok")});
 $("language").onchange=()=>run(async()=>{await api("/api/config",{lang:$("language").value});await refresh(true)});
-$("lite").onchange=()=>{document.documentElement.classList.toggle("lite",$("lite").checked)};
+let pollTimer=null;
+function applyLiteMode(on){
+ document.documentElement.classList.toggle("lite",!!on);
+ clearInterval(pollTimer);
+ pollTimer=setInterval(()=>{if(!document.hidden)refresh()},on?1500:550);
+}
+$("lite").onchange=()=>run(async()=>{const on=$("lite").checked;applyLiteMode(on);await api("/api/config",{lite_mode:on});toast(on?"เปิดโหมดประหยัดสุดแล้ว":"ปิดโหมดประหยัดสุดแล้ว","ok")});
+$("savePrivacyShield").onclick=()=>run(async()=>{
+ const kws=$("psKeywords").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,32);
+ await api("/api/config",{privacy_shield:{enabled:$("psEnabled").checked,auto_detect_sensitive:$("psAutoSensitive").checked,custom_keywords:kws}});
+ await refresh(true);toast("บันทึก Privacy Shield แล้ว","ok");
+});
 $("addRule").onclick=()=>run(async()=>{const e=$("gameExe").value.trim();if(!e)throw Error("ระบุชื่อไฟล์ .exe");await api("/api/game_rule/add",{exe_name:e,profile_id:$("gameProfile").value});$("gameExe").value="";await refresh(true)});
 $("checkUpdateBtn").onclick=()=>run(async()=>{await api("/api/check_update",{});setTimeout(()=>refresh(true),600);toast("กำลังตรวจอัปเดต…")});
 $("installUpdateBtn").onclick=()=>run(async()=>{await api("/api/install_update",{});toast("กำลังดาวน์โหลดและติดตั้งอัตโนมัติ…")});
 $("updateBannerBtn").onclick=()=>$("installUpdateBtn").click();
 $("saveUpdateToken").onclick=()=>run(async()=>{await api("/api/update_token",{token:$("updateToken").value.trim()});$("updateToken").value="";toast("บันทึก Token แล้ว","ok")});
 $("probeHwBtn").onclick=()=>run(async()=>{const r=await api("/api/hardware/encoders");const g=(r.adapters||[]).filter(a=>!a.is_software).map(a=>a.name).join(", ")||"CPU";const c=(r.codecs||[]).map(x=>x.codec+":"+(x.benchmarked?x.benchmark_ms+"ms":x.detected_hw_mft?"OK":"—")).join(" · ");$("hwProbeSummary").textContent=g+" — "+c});
-$("preflightNetBtn").onclick=()=>run(async()=>{const n=await api("/api/preflight/network",{});$("netPreflightResult").textContent="Score "+n.score+"/100 · RTT "+(n.avg_rtt_ms||0)+" ms"});
+$("preflightNetBtn").onclick=()=>run(async()=>{
+ const n=await api("/api/preflight/network",{});
+ const reason=state?.config?.lang==="en"?(n.reason_en||""):(n.reason_th||"");
+ $("netPreflightResult").textContent=`Score ${n.score}/100 · RTT avg ${(n.rtt_avg_ms??0).toFixed(1)} ms (min ${(n.rtt_min_ms??0).toFixed(1)} / p95 ${(n.rtt_p95_ms??0).toFixed(1)}) · Loss ${(n.loss_pct??0).toFixed(1)}% · ${n.recommended_mode||""} ${reason}`;
+});
 $("deckMute").onclick=()=>run(async()=>{await api("/api/config",{mic_muted:true});await refresh(true)});
 $("deckUnmute").onclick=()=>run(async()=>{await api("/api/config",{mic_muted:false});await refresh(true)});
 $("panic").onclick=()=>run(async()=>{await api("/api/panic",{active:true});if(previewOn)togglePreview(false);await refresh(true);toast("เปิดโหมดฉุกเฉิน BRB แล้ว","bad")});
@@ -806,8 +927,32 @@ $("quitAppBtn").onclick=()=>run(async()=>{
 
 /* Silent Audio Model Dialog */
 let audioModel=null;
-$("openAudioModel").onclick=()=>run(async()=>{audioModel=await api("/api/audio/simulate",{apps:[{name:"Chat",obs_pct:100,control:{headphone_pct:100}},{name:"Game",obs_pct:100,control:{headphone_pct:100}}],panic:false});const b=$("modelRows");b.replaceChildren();(audioModel.apps||[]).forEach((a,i)=>{const c=document.createElement("div");c.className="panel";c.innerHTML=`<b>${["แชตจำลอง","เกมจำลอง"][i]||"แอป"}</b><p class="hint" style="margin-top:6px">OBS ${a.obs_pct}% · หูฟัง ${a.control.headphone_pct}%</p>`;b.append(c)});$("audioModelDialog").showModal()});
+async function renderAudioModel(panic){
+ audioModel=await api("/api/audio/simulate",{apps:[{name:"Chat",obs_pct:100,control:{headphone_pct:100}},{name:"Game",obs_pct:100,control:{headphone_pct:100}}],panic:!!panic});
+ const b=$("modelRows");b.replaceChildren();
+ (audioModel.apps||[]).forEach((a,i)=>{const c=document.createElement("div");c.className="panel";const bt=document.createElement("b");bt.textContent=["แชตจำลอง","เกมจำลอง"][i]||"แอป";const p=document.createElement("p");p.className="hint";p.style.marginTop="6px";p.textContent=`OBS ${a.obs_pct}% · หูฟัง ${a.control.headphone_pct}%`;c.append(bt,p);b.append(c)});
+}
+$("openAudioModel").onclick=()=>run(async()=>{$("modelPanic").checked=false;await renderAudioModel(false);$("audioModelDialog").showModal()});
+$("modelPanic").onchange=()=>run(()=>renderAudioModel($("modelPanic").checked));
 $("closeAudioModel").onclick=()=>$("audioModelDialog").close();
+
+/* Keyboard shortcuts: Ctrl+Shift+M mute toggle, 1-5 tabs, Esc closes dialogs */
+document.addEventListener("keydown",e=>{
+ if(e.ctrlKey&&e.shiftKey&&(e.key==="M"||e.key==="m")){e.preventDefault();run(async()=>{await api("/api/config",{mic_muted:!state?.config?.mic_muted});await refresh(true)});return}
+ if(e.key==="Escape"){if(dragStart){dragStart=null;dragCur=null;redrawPreviewCanvas()}document.querySelectorAll("dialog[open]").forEach(d=>d.close());return}
+ if(e.ctrlKey||e.altKey||e.metaKey)return;
+ const tag=(document.activeElement?.tagName||"").toLowerCase();
+ if(tag==="input"||tag==="textarea"||tag==="select"||!$("firstRunWizard").hidden)return;
+ const map={"1":"overview","2":"screen","3":"audio","4":"media","5":"system"};
+ if(map[e.key])setPage(map[e.key]);
+});
+
+/* Clean up object URLs & active camera preview when tab hidden / closing */
+window.addEventListener("pagehide",()=>{
+ if(previewOn)togglePreview(false);
+ if(wizPreviewUrl){URL.revokeObjectURL(wizPreviewUrl);wizPreviewUrl=null}
+ if(previewBlobUrl){URL.revokeObjectURL(previewBlobUrl);previewBlobUrl=null}
+});
 
 /* Adaptive Polling (pauses when hidden -> 0% idle CPU) */
 async function refresh(force=false){
@@ -821,8 +966,10 @@ async function refresh(force=false){
  }finally{polling=false;if(pendingForce){pendingForce=false;refresh(true)}}
 }
 refresh(true).then(refreshObsBridge);
-let pollTimer=setInterval(()=>{if(!document.hidden)refresh()},550);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh()});
+pollTimer=setInterval(()=>{if(!document.hidden)refresh()},550);
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){if(previewOn)togglePreview(false)}else refresh();
+});
 </script>
 </body>
 </html>

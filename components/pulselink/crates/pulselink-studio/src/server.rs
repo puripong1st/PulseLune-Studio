@@ -151,6 +151,7 @@ struct VoicePresetReq {
 struct ConfigPatch {
     lang: Option<String>,
     volume_unit: Option<String>,
+    lite_mode: Option<bool>,
     advanced_mode: Option<bool>,
     target_ip: Option<String>,
     game_port: Option<u16>,
@@ -185,6 +186,7 @@ struct ConfigPatch {
     default_profile_id: Option<String>,
     cues: Option<AudioCueConfig>,
     camera: Option<CameraConfig>,
+    privacy_shield: Option<crate::privacy_shield::PrivacyShieldConfig>,
 }
 
 #[derive(Deserialize)]
@@ -204,15 +206,48 @@ fn valid_target(ip: &str) -> bool {
     ip.parse::<std::net::Ipv4Addr>().is_ok_and(|v| (1..224).contains(&v.octets()[0]))
 }
 
+static DECK_OBS_POLLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn obs_stream_authorized(state: &SharedState, peer_ip: Option<IpAddr>) -> bool {
+    let Some(ip) = peer_ip else { return false; };
+    if ip.is_loopback() { return true; }
+    let (target_ip, obs_host) = {
+        let c = state.config.lock().unwrap();
+        (c.target_ip.trim().to_string(), c.obs_bridge_host.trim().to_string())
+    };
+    if let Ok(t) = target_ip.parse::<IpAddr>() {
+        return ip == t;
+    }
+    if target_ip.eq_ignore_ascii_case("auto") {
+        if let Ok(h) = obs_host.parse::<IpAddr>() {
+            if ip == h { return true; }
+        }
+        if let Ok(comp) = state.companion.lock() {
+            if comp.discovered_obs.iter().any(|p| p.ip.parse::<IpAddr>().ok() == Some(ip)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn start_server(state: Arc<SharedState>) -> std::io::Result<()> {
     let port = state.config.lock().unwrap().web_port;
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     thread::spawn(move || {
         let mut workers = Vec::<thread::JoinHandle<()>>::new();
-        for stream in listener.incoming().flatten() {
+        for res in listener.incoming() {
+            let stream = match res {
+                Ok(s) => s,
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(25));
+                    continue;
+                }
+            };
             workers.retain(|h| !h.is_finished());
             if workers.len() >= 32 {
                 let mut s = stream;
+                let _ = s.set_write_timeout(Some(Duration::from_millis(250)));
                 let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
             }
@@ -257,6 +292,33 @@ mod authority_tests {
         assert_eq!(url_decode_simple("%E0%B8%81"), "ก");
         assert_eq!(url_decode_simple("%ก"), "%ก");
     }
+
+    #[test]
+    #[ignore]
+    fn live_e2e_harness() {
+        let port: u16 = std::env::var("PL_E2E_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(48380);
+        let stop_file = std::env::var("PL_E2E_STOP").unwrap_or_default();
+        let mut cfg = crate::config::StudioConfig::default();
+        cfg.web_port = port;
+        cfg.game_port = 48400;
+        cfg.chat_port = 48401;
+        cfg.mic_port = 48402;
+        cfg.return_port = 48403;
+        cfg.music_port = 48404;
+        cfg.setup_completed = true;
+        cfg.save().expect("save isolated e2e config");
+        let state = crate::config::SharedState::new(cfg);
+        start_server(state.clone()).expect("start isolated e2e server");
+        crate::audio::start_audio_engine(state.clone());
+        crate::camera::start_camera_engine(state.clone());
+        crate::companion::start_companion_and_discovery(state.clone());
+        println!("READY:{port}");
+        while stop_file.is_empty() || !std::path::Path::new(&stop_file).exists() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        crate::screen::set_active(false);
+        crate::companion::stop_discovery();
+    }
 }
 
 /// Read one HTTP/1.1 request from a persistent keep-alive buffer.
@@ -283,14 +345,30 @@ fn read_http_request_with_auth(
                     .filter(|a| a.ip().is_loopback())
                     .and_then(|_| stream.local_addr().ok()).map(|a| a.port());
                 let mut valid_host = local_port.is_none();
+                let mut seen_host = false;
+                let mut seen_cl = false;
+                let mut host_hdr = String::new();
+                let mut origin_hdr: Option<String> = None;
                 for line in hdr_str.lines() {
                     if let Some((k, v)) = line.split_once(':') {
                         let kl = k.trim();
-                        if let Some(port) = local_port {
-                            if kl.eq_ignore_ascii_case("host") {
-                                valid_host = valid_local_authority(v.trim(), port);
-                            } else if kl.eq_ignore_ascii_case("origin") && !valid_local_origin(v.trim(), port) {
-                                return None;
+                        if kl.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked") {
+                            return None;
+                        }
+                        if kl.eq_ignore_ascii_case("host") {
+                            if seen_host { return None; }
+                            seen_host = true;
+                            host_hdr = v.trim().to_string();
+                            if let Some(port) = local_port {
+                                valid_host = valid_local_authority(&host_hdr, port);
+                            }
+                        } else if kl.eq_ignore_ascii_case("origin") {
+                            if let Some(port) = local_port {
+                                if !valid_local_origin(v.trim(), port) {
+                                    return None;
+                                }
+                            } else {
+                                origin_hdr = Some(v.trim().to_string());
                             }
                         }
                         if kl.eq_ignore_ascii_case("authorization") {
@@ -304,6 +382,8 @@ fn read_http_request_with_auth(
                         } else if kl.eq_ignore_ascii_case("x-pulselune-udp-video") {
                             udp_video_port = v.trim().parse::<u16>().ok().filter(|&p| p >= 1024);
                         } else if kl.eq_ignore_ascii_case("content-length") {
+                            if seen_cl { return None; }
+                            seen_cl = true;
                             content_len = v.trim().parse().ok()?;
                             if content_len > 262_144 { return None; }
                         } else if kl.eq_ignore_ascii_case("connection") {
@@ -314,6 +394,15 @@ fn read_http_request_with_auth(
                     }
                 }
                 if !valid_host { return None; }
+                // Reject cross-site LAN browser CSRF where Origin host does not match request Host.
+                if local_port.is_none() {
+                    if let Some(orig) = origin_hdr {
+                        let orig_host = orig.strip_prefix("http://").or_else(|| orig.strip_prefix("https://")).unwrap_or("");
+                        if orig_host.is_empty() || host_hdr.is_empty() || !orig_host.eq_ignore_ascii_case(&host_hdr) {
+                            return None;
+                        }
+                    }
+                }
             }
         }
         if let Some(hend) = header_end {
@@ -391,8 +480,7 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
 
     loop {
         let peer = stream.peer_addr().ok().map(|a| a.ip());
-        let allowed = state.config.lock().unwrap().target_ip.parse::<IpAddr>().ok();
-        if !peer.is_some_and(|ip| ip.is_loopback() || Some(ip)==allowed) { break; }
+        if !obs_stream_authorized(&state, peer) { break; }
         if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(500)) {
             // Wi-Fi Congestion Latest-Frame Drop: if a newer frame is already published, skip stale one!
             if hub.latest_seq() > frame.seq && !frame.privacy_muted {
@@ -401,14 +489,19 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
                 continue;
             }
             last_seq = frame.seq;
+            let (panic_active, cam_enabled, cam_priv) = {
+                let c = state.config.lock().unwrap();
+                (c.panic_active, c.camera.enabled, c.camera.privacy_muted)
+            };
+            let muted = frame.privacy_muted || panic_active || !cam_enabled || cam_priv;
             let mut flags = 0u8;
-            if frame.privacy_muted || state.config.lock().unwrap().panic_active {
+            if muted {
                 flags |= CAM_FLAG_PRIVACY_MUTED;
             }
             if frame.mirror {
                 flags |= CAM_FLAG_MIRROR;
             }
-            let payload_len = if frame.privacy_muted || state.config.lock().unwrap().panic_active {
+            let payload_len = if muted {
                 0
             } else {
                 frame.jpeg.len() as u32
@@ -490,7 +583,11 @@ fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
         }
         if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(400)) {
             last_seq = frame.seq;
-            if state.config.lock().unwrap().panic_active || frame.privacy_muted || frame.jpeg.is_empty() {
+            let blocked = {
+                let c = state.config.lock().unwrap();
+                c.panic_active || !c.camera.enabled || c.camera.privacy_muted
+            };
+            if blocked || frame.privacy_muted || frame.jpeg.is_empty() {
                 continue;
             }
             // Gently cap browser preview at ~20 fps so UI stays silky with negligible CPU
@@ -530,67 +627,56 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
         // Never expose the full Sender settings UI on LAN.
         // Only the paired/scoped PulseLune Deck endpoints and allowed OBS streams are reachable.
         if !peer_ip.is_some_and(|ip| ip.is_loopback()) {
-            if method == "GET" && path == "/deck" {
-                send(&mut stream, "200 OK", "text/html; charset=utf-8", DECK_HTML, false, false);
+            let lan_ok = match (method.as_str(), path) {
+                ("GET", "/deck") => send(&mut stream, "200 OK", "text/html; charset=utf-8", DECK_HTML, false, keep_alive),
+                ("GET", "/glass.css") => send(&mut stream, "200 OK", "text/css; charset=utf-8", include_bytes!("../../../ui/glass.css"), true, keep_alive),
+                ("GET", "/l10n.js") => send(&mut stream, "200 OK", "text/javascript; charset=utf-8", L10N_JS, true, keep_alive),
+                ("GET", "/icon.png") => send(&mut stream, "200 OK", "image/png", APP_ICON_PNG, true, keep_alive),
+                ("GET", "/favicon.ico") => send(&mut stream, "200 OK", "image/x-icon", APP_ICO, true, keep_alive),
+                ("GET", "/manifest.webmanifest") => send(&mut stream, "200 OK", "application/manifest+json", WEB_MANIFEST, true, keep_alive),
+                ("GET", "/fonts/sarabun.css") => send(&mut stream, "200 OK", "text/css", FONT_CSS, true, keep_alive),
+                ("GET", p) if p.starts_with("/fonts/") => {
+                    if let Some(b) = serve_font_bytes(p) {
+                        send(&mut stream, "200 OK", "font/woff2", b, true, keep_alive)
+                    } else {
+                        send(&mut stream, "404 Not Found", "text/plain", b"Not Found", false, keep_alive)
+                    }
+                }
+                ("POST", "/api/deck/pair") => handle_deck_pair(&mut stream, &state, &body, keep_alive),
+                ("GET", "/api/deck/state") => handle_deck_state(&mut stream, &state, bearer.as_deref(), keep_alive),
+                ("GET", "/api/deck/layout") => handle_deck_layout_get(&mut stream, &state, bearer.as_deref(), keep_alive),
+                ("POST", "/api/deck/command") => handle_deck_command(&mut stream, &state, bearer.as_deref(), &body, keep_alive),
+                _ => {
+                    let authorized = obs_stream_authorized(&state, peer_ip);
+                    if authorized && method == "GET" && path == "/stream/cam" {
+                        serve_obs_cam_stream(stream, state);
+                        return;
+                    }
+                    if authorized && method == "GET" && path == "/stream/screen" {
+                        let src = pulselink_proto::extract_query_param(query, "source").unwrap_or("primary");
+                        screen::serve_slot_ex(stream, state, src, prefer_h264, prefer_hevc, udp_video_port);
+                        return;
+                    }
+                    if authorized && method == "GET" && path == "/api/state" {
+                        let cfg = state.config.lock().unwrap();
+                        let summary = serde_json::json!({
+                            "version": APP_VERSION,
+                            "streaming": state.streaming.load(Ordering::Relaxed),
+                            "config": { "network_mode": cfg.network_mode, "frame_ms": cfg.frame_ms }
+                        });
+                        drop(cfg);
+                        let bytes = serde_json::to_vec(&summary).unwrap_or_default();
+                        send(&mut stream, "200 OK", "application/json", &bytes, false, keep_alive)
+                    } else {
+                        send(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", false, false);
+                        return;
+                    }
+                }
+            };
+            if !lan_ok || !keep_alive {
                 return;
             }
-            if method == "GET" && path == "/glass.css" {
-                send(&mut stream, "200 OK", "text/css; charset=utf-8", include_bytes!("../../../ui/glass.css"), true, false);
-                return;
-            }
-            if method == "GET" && path == "/icon.png" {
-                send(&mut stream, "200 OK", "image/png", APP_ICON_PNG, true, false);
-                return;
-            }
-            if method == "GET" && path == "/favicon.ico" {
-                send(&mut stream, "200 OK", "image/x-icon", APP_ICO, true, false);
-                return;
-            }
-            if method == "GET" && path == "/manifest.webmanifest" {
-                send(&mut stream, "200 OK", "application/manifest+json", WEB_MANIFEST, true, false);
-                return;
-            }
-            if method == "POST" && path == "/api/deck/pair" {
-                handle_deck_pair(&mut stream, &state, &body, false);
-                return;
-            }
-            if method == "GET" && path == "/api/deck/state" {
-                handle_deck_state(&mut stream, &state, bearer.as_deref(), false);
-                return;
-            }
-            if method == "GET" && path == "/api/deck/layout" {
-                handle_deck_layout_get(&mut stream, &state, bearer.as_deref(), false);
-                return;
-            }
-            if method == "POST" && path == "/api/deck/command" {
-                handle_deck_command(&mut stream, &state, bearer.as_deref(), &body, false);
-                return;
-            }
-            let allowed_ip = state.config.lock().unwrap().target_ip.trim().parse::<IpAddr>().ok();
-            let authorized = peer_ip.is_some() && peer_ip == allowed_ip;
-            if authorized && method == "GET" && path == "/stream/cam" {
-                serve_obs_cam_stream(stream, state);
-                return;
-            }
-            if authorized && method == "GET" && path == "/stream/screen" {
-                let src = pulselink_proto::extract_query_param(query, "source").unwrap_or("primary");
-                screen::serve_slot_ex(stream, state, src, prefer_h264, prefer_hevc, udp_video_port);
-                return;
-            }
-            if authorized && method == "GET" && path == "/api/state" {
-                let cfg = state.config.lock().unwrap();
-                let summary = serde_json::json!({
-                    "version": APP_VERSION,
-                    "streaming": state.streaming.load(Ordering::Relaxed),
-                    "config": { "network_mode": cfg.network_mode, "frame_ms": cfg.frame_ms }
-                });
-                drop(cfg);
-                let bytes = serde_json::to_vec(&summary).unwrap_or_default();
-                send(&mut stream, "200 OK", "application/json", &bytes, false, false);
-            } else {
-                send(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", false, false);
-            }
-            return;
+            continue;
         }
 
         let ok = match (method.as_str(), path) {
@@ -610,18 +696,16 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
             ("POST", "/api/preflight/network") => {
                 if state.streaming.load(Ordering::Acquire) || screen::is_active() {
-                    send_save_result(&mut stream, Err("Stop active audio/screen sharing before running preflight test".into()), keep_alive);
+                    send_bad_request(&mut stream, "Stop active audio/screen sharing before running preflight test", keep_alive);
                     continue;
                 }
-                let (ip, port, link) = {
-                    let c = state.config.lock().unwrap();
-                    let eff = state.effective_target_ip();
-                    let link = state.companion.lock().unwrap().detected_link_type.clone();
-                    (eff, c.game_port, link)
-                };
+                // Release config lock before calling effective_target_ip() to avoid self-deadlock.
+                let port = state.config.lock().unwrap().game_port;
+                let ip = state.effective_target_ip();
+                let link = state.companion.lock().unwrap().detected_link_type.clone();
                 match crate::encoder::run_preflight_network_test(&ip, port, &link, 5) {
                     Ok(rep) => send(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&rep).unwrap_or_default(), false, keep_alive),
-                    Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
+                    Err(e) => send_bad_request(&mut stream, &e, keep_alive),
                 }
             }
             ("POST", "/api/perf/config") => {
@@ -664,9 +748,13 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     cfg.screen.clone()
                 } else {
                     match serde_json::from_str::<ScreenConfig>(&body) {
-                        Ok(s) => s,
+                        Ok(s) if s.valid() => s,
+                        Ok(_) => {
+                            send_bad_request(&mut stream, "Invalid screen preview config", keep_alive);
+                            continue;
+                        }
                         Err(e) => {
-                            send_save_result(&mut stream, Err(e.to_string()), keep_alive);
+                            send_bad_request(&mut stream, &e.to_string(), keep_alive);
                             continue;
                         }
                     }
@@ -686,8 +774,18 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if key.is_empty() || key.len() > 260 { return Err("Invalid executable name".into()); }
                         let mut current = state.config.lock().unwrap();
                         let mut next = current.clone();
-                        if r.private { next.private_video_apps.insert(key); } else { next.private_video_apps.remove(&key); }
+                        if r.private { next.private_video_apps.insert(key.clone()); } else { next.private_video_apps.remove(&key); }
                         next.save()?;
+                        if r.private
+                            && ((next.screen.source_kind == crate::config::CaptureSourceKind::Window
+                                && next.screen.target_exe.eq_ignore_ascii_case(&key))
+                                || next.screen.secondary_sources.iter().any(|s| {
+                                    s.source_kind == crate::config::CaptureSourceKind::Window
+                                        && s.target_exe.eq_ignore_ascii_case(&key)
+                                }))
+                        {
+                            screen::set_active(false);
+                        }
                         *current = next;
                         state.sync_hot_atomics_from_cfg(&current);
                         Ok(())
@@ -782,7 +880,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                                 next.target_ip = req.target_ip;
                                 next.screen = req.screen;
                                 next.save().map(|_| {
-                                    if changed_target || next.screen.display != cfg.screen.display {
+                                    if changed_target
+                                        || next.screen.display != cfg.screen.display
+                                        || next.screen.source_kind != cfg.screen.source_kind
+                                        || next.screen.target_hwnd != cfg.screen.target_hwnd
+                                        || next.screen.target_exe != cfg.screen.target_exe
+                                    {
                                         screen::set_active(false);
                                     }
                                     *cfg = next;
@@ -837,7 +940,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         let lan_ip = state.companion.lock().unwrap().lan_ip.clone();
                         let port = state.config.lock().unwrap().web_port;
                         let host = if lan_ip.is_empty() { "127.0.0.1".to_string() } else { lan_ip };
-                        let deck_url = format!("http://{host}:{port}/deck?pin={}", ch.pin);
+                        // Put PIN in URL fragment so it is never sent over HTTP or logged in access logs.
+                        let deck_url = format!("http://{host}:{port}/deck#pin={}", ch.pin);
                         let out = serde_json::json!({
                             "ok": true,
                             "pin": ch.pin,
@@ -870,6 +974,11 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     next.obs_bridge_token.clear();
                     next.save().map(|_| *c = next)
                 };
+                if res.is_ok() {
+                    state.obs_bridge_busy.store(false, Ordering::Release);
+                    if let Ok(mut cache) = state.obs_bridge_cache.lock() { *cache = serde_json::Value::Null; }
+                    if let Ok(mut at) = state.obs_bridge_cache_at.lock() { *at = None; }
+                }
                 send_save_result(&mut stream, res, keep_alive)
             }
             ("POST", "/api/obs/command") => handle_obs_command(&mut stream, &state, &body, keep_alive),
@@ -881,9 +990,22 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             ("POST", "/api/deck/revoke") => {
                 #[derive(Deserialize)]
                 struct RevokeReq { device_id: String }
-                let revoked = serde_json::from_str::<RevokeReq>(&body)
-                    .map(|r| state.deck.lock().unwrap().revoke_device(&r.device_id))
-                    .unwrap_or(false);
+                let (revoked, remaining) = match serde_json::from_str::<RevokeReq>(&body) {
+                    Ok(r) => {
+                        let mut deck = state.deck.lock().unwrap();
+                        let ok = deck.revoke_device(&r.device_id);
+                        (ok, ok.then(|| deck.devices.clone()))
+                    }
+                    Err(_) => (false, None),
+                };
+                if let Some(devs) = remaining {
+                    let mut c = state.config.lock().unwrap();
+                    let mut next = c.clone();
+                    next.paired_deck_devices = devs;
+                    if next.save().is_ok() {
+                        *c = next;
+                    }
+                }
                 let out = serde_json::json!({"ok": revoked, "revoked": revoked});
                 send(&mut stream, if revoked { "200 OK" } else { "404 Not Found" }, "application/json", out.to_string().as_bytes(), false, keep_alive)
             }
@@ -925,7 +1047,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let mic_present = mic_selected && mics.iter().any(|m| m.id == cfg.mic_device_id);
                 let mic_peak = SharedState::get_f32(&state.mic_peak_bits);
                 let clipping = mic_peak >= 0.96;
-                let shield_cfg = crate::privacy_shield::PrivacyShieldConfig::default();
+                let shield_cfg = cfg.privacy_shield.clone();
                 let sensitive_wins: Vec<String> = screen::list_sources(&cfg)["windows"]
                     .as_array()
                     .into_iter()
@@ -991,22 +1113,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 keep_alive,
             ),
             ("GET", p) if p.starts_with("/fonts/") => {
-                let bytes: Option<&[u8]> = match p {
-                    "/fonts/sarabun-400-thai.woff2" => Some(F_400_TH),
-                    "/fonts/sarabun-400-latin.woff2" => Some(F_400_LA),
-                    "/fonts/sarabun-400-latin-ext.woff2" => Some(F_400_LE),
-                    "/fonts/sarabun-500-thai.woff2" => Some(F_500_TH),
-                    "/fonts/sarabun-500-latin.woff2" => Some(F_500_LA),
-                    "/fonts/sarabun-500-latin-ext.woff2" => Some(F_500_LE),
-                    "/fonts/sarabun-600-thai.woff2" => Some(F_600_TH),
-                    "/fonts/sarabun-600-latin.woff2" => Some(F_600_LA),
-                    "/fonts/sarabun-600-latin-ext.woff2" => Some(F_600_LE),
-                    "/fonts/sarabun-700-thai.woff2" => Some(F_700_TH),
-                    "/fonts/sarabun-700-latin.woff2" => Some(F_700_LA),
-                    "/fonts/sarabun-700-latin-ext.woff2" => Some(F_700_LE),
-                    _ => None,
-                };
-                if let Some(b) = bytes {
+                if let Some(b) = serve_font_bytes(p) {
                     send(&mut stream, "200 OK", "font/woff2", b, true, keep_alive)
                 } else {
                     send(
@@ -1050,6 +1157,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let has_obs_bridge_token = !cfg_clone.obs_bridge_token.is_empty();
                 cfg_clone.update_token.clear(); // Never expose GitHub token over HTTP.
                 cfg_clone.obs_bridge_token.clear(); // Never expose OBS bridge token over HTTP.
+                cfg_clone.paired_deck_devices.clear(); // Never expose paired Deck bearer tokens over HTTP.
                 let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
                 let eff_fec = cfg_clone.effective_fec(&comp.detected_link_type, obs_wifi);
                 let resp = StateResponse {
@@ -1127,39 +1235,37 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                             } else {
                                 None
                             };
+                            let ok_local = local_res.is_ok();
                             let out = serde_json::json!({
-                                "ok": local_res.is_ok(),
-                                "saved": local_res.is_ok(),
+                                "ok": ok_local,
+                                "saved": ok_local,
                                 "error": local_res.err(),
                                 "obs_bridge": obs_outcome.map(|res| match res {
                                     Ok(v) => v,
                                     Err(e) => serde_json::json!({"ok": false, "error": e}),
                                 }),
                             });
-                            send(&mut stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
+                            send(&mut stream, if ok_local { "200 OK" } else { "500 Internal Server Error" }, "application/json", out.to_string().as_bytes(), false, keep_alive)
                         }
                     }
                     Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
                 }
             }
             ("POST", "/api/mic_test") => {
-                if let Ok(r) = serde_json::from_str::<MicTestReq>(&body) {
-                    let cfg = state.config.lock().unwrap();
-                    if cfg.panic_active && r.enabled {
-                        drop(cfg);
-                        send_save_result(&mut stream, Err("Exit Panic Mode before testing".into()), keep_alive);
-                        continue;
+                match serde_json::from_str::<MicTestReq>(&body) {
+                    Ok(r) => {
+                        let cfg = state.config.lock().unwrap();
+                        if cfg.panic_active && r.enabled {
+                            drop(cfg);
+                            send_bad_request(&mut stream, "Exit Panic Mode before testing", keep_alive)
+                        } else {
+                            drop(cfg);
+                            state.mic_test_enabled.store(r.enabled, Ordering::Relaxed);
+                            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                        }
                     }
-                    state.mic_test_enabled.store(r.enabled, Ordering::Relaxed);
+                    Err(e) => send_bad_request(&mut stream, &e.to_string(), keep_alive),
                 }
-                send(
-                    &mut stream,
-                    "200 OK",
-                    "application/json",
-                    b"{\"ok\":true}",
-                    false,
-                    keep_alive,
-                )
             }
             ("POST", "/api/voice_preset") => {
                 let mut save_result = Err("Invalid voice preset request".to_string());
@@ -1202,14 +1308,39 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let mut save_result = Err("Invalid config request".to_string());
                 if let Ok(p) = serde_json::from_str::<ConfigPatch>(&body) {
                     if p.lang.as_ref().is_some_and(|lang| !matches!(lang.as_str(), "th" | "en")) {
-                        send_save_result(&mut stream, Err("Choose Thai or English".into()), false);
-                        return;
+                        send_bad_request(&mut stream, "Choose Thai or English", keep_alive);
+                        continue;
+                    }
+                    if p.volume_unit.as_ref().is_some_and(|u| !matches!(u.as_str(), "pct" | "db")) {
+                        send_bad_request(&mut stream, "Choose pct or db", keep_alive);
+                        continue;
+                    }
+                    if p.network_mode.as_ref().is_some_and(|m| !matches!(m.as_str(), "auto" | "lan" | "wifi")) {
+                        send_bad_request(&mut stream, "Invalid network_mode", keep_alive);
+                        continue;
+                    }
+                    if p.frame_ms.is_some_and(|f| !matches!(f, 5 | 10 | 20)) {
+                        send_bad_request(&mut stream, "frame_ms must be 5, 10, or 20", keep_alive);
+                        continue;
+                    }
+                    if [p.game_port, p.chat_port, p.music_port, p.mic_port, p.return_port]
+                        .into_iter()
+                        .flatten()
+                        .any(|pt| pt < 1024)
+                    {
+                        send_bad_request(&mut stream, "Ports must be >= 1024", keep_alive);
+                        continue;
                     }
                     if p.target_ip.as_ref().is_some_and(|ip| ip != "auto" && !valid_target(ip)) {
-                        send_save_result(&mut stream,Err("Invalid IPv4".into()),false);
-                        return;
+                        send_bad_request(&mut stream, "Invalid IPv4", keep_alive);
+                        continue;
                     }
-                    let mut cue_to_play: Option<CueKind> = None;
+                    let vols = [p.game_volume_pct, p.chat_volume_pct, p.music_volume_pct, p.mic_volume_pct, p.return_volume_pct];
+                    if vols.into_iter().flatten().any(|v| !v.is_finite()) {
+                        send_bad_request(&mut stream, "Volume must be a finite number", keep_alive);
+                        continue;
+                    }
+                    let mut cues_to_play: Vec<CueKind> = Vec::with_capacity(2);
                     let mut wake_cam = false;
                     {
                         let mut current = state.config.lock().unwrap();
@@ -1219,6 +1350,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         }
                         if let Some(v) = p.volume_unit {
                             cfg.volume_unit = v;
+                        }
+                        if let Some(v) = p.lite_mode {
+                            cfg.lite_mode = v;
                         }
                         if let Some(v) = p.advanced_mode {
                             cfg.advanced_mode = v;
@@ -1265,6 +1399,11 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.auto_start {
                             cfg.auto_start = v;
                         }
+                        if cfg.panic_active && (p.game_muted == Some(false) || p.chat_muted == Some(false) || p.music_muted == Some(false)) {
+                            drop(current);
+                            send_bad_request(&mut stream, "Exit Panic Mode before unmuting buses", keep_alive);
+                            continue;
+                        }
                         if let Some(v) = p.game_muted {
                             cfg.game_muted = v;
                         }
@@ -1283,11 +1422,11 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.mic_muted {
                             if cfg.panic_active && !v {
                                 drop(current);
-                                send_save_result(&mut stream, Err("Exit Panic Mode before unmuting".into()), false);
-                                return;
+                                send_bad_request(&mut stream, "Exit Panic Mode before unmuting", keep_alive);
+                                continue;
                             }
                             if v != cfg.mic_muted {
-                                cue_to_play = Some(if v {
+                                cues_to_play.push(if v {
                                     CueKind::MicMuted
                                 } else {
                                     CueKind::MicUnmuted
@@ -1331,14 +1470,17 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if let Some(v) = p.cues {
                             cfg.cues = v;
                         }
+                        if let Some(v) = p.privacy_shield {
+                            cfg.privacy_shield = v;
+                        }
                         if let Some(v) = p.camera {
                             if cfg.panic_active && (v.enabled || !v.privacy_muted) {
                                 drop(current);
-                                send_save_result(&mut stream, Err("Exit Panic Mode before enabling camera".into()), false);
-                                return;
+                                send_bad_request(&mut stream, "Exit Panic Mode before enabling camera", keep_alive);
+                                continue;
                             }
                             if v.privacy_muted != cfg.camera.privacy_muted {
-                                cue_to_play = Some(if v.privacy_muted {
+                                cues_to_play.push(if v.privacy_muted {
                                     CueKind::CamMuted
                                 } else {
                                     CueKind::CamUnmuted
@@ -1350,8 +1492,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if state.streaming.load(Ordering::Acquire) {
                             if let Err(error) = cfg.validate_native_mix() {
                                 drop(current);
-                                send_save_result(&mut stream, Err(error), false);
-                                return;
+                                send_bad_request(&mut stream, &error, keep_alive);
+                                continue;
                             }
                         }
                         save_result = cfg.save_into_active_profile();
@@ -1363,11 +1505,11 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                                 state.sync_hot_atomics_from_cfg(&current);
                             }
                             drop(current);
-                            send_save_result(&mut stream, Err(e),false);
-                            return;
+                            send_save_result(&mut stream, Err(e), keep_alive);
+                            continue;
                         }
                         if current.target_ip != cfg.target_ip { screen::set_active(false); }
-                        *current=cfg;
+                        *current = cfg;
                         state.sync_hot_atomics_from_cfg(&current);
                     }
                     state.config_dirty.store(true, Ordering::Relaxed);
@@ -1375,7 +1517,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         state.camera_dirty.store(true, Ordering::Relaxed);
                         camera::notify_camera_config_changed();
                     }
-                    if let Some(kind) = cue_to_play {
+                    for kind in cues_to_play {
                         state.trigger_cue(kind);
                     }
                 }
@@ -1385,7 +1527,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let mut save_result = Err("Invalid app route request".to_string());
                 if let Ok(r) = serde_json::from_str::<RouteReq>(&body) {
                     let key = r.exe_name.trim().to_lowercase();
-                    if !key.is_empty() {
+                    if !key.is_empty() && key.len() <= 260 && !key.contains(['/', '\\', ':', '<', '>', '"', '\'']) && key.ends_with(".exe") {
                         let mut current = state.config.lock().unwrap();
                         let mut cfg = current.clone();
                         match r.global_private {
@@ -1396,16 +1538,18 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         if state.streaming.load(Ordering::Acquire) {
                             if let Err(error) = cfg.validate_native_mix() {
                                 drop(current);
-                                send_save_result(&mut stream, Err(error), false);
-                                return;
+                                send_bad_request(&mut stream, &error, keep_alive);
+                                continue;
                             }
                         }
                         save_result = cfg.save_into_active_profile();
                         if save_result.is_ok() {
                             *current = cfg;
                             state.sync_hot_atomics_from_cfg(&current);
+                            state.config_dirty.store(true, Ordering::Relaxed);
                         }
-                        state.config_dirty.store(true, Ordering::Relaxed);
+                    } else {
+                        save_result = Err("Invalid executable name".into());
                     }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
@@ -1485,8 +1629,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 if let Ok(r) = serde_json::from_str::<CreateProfileReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
                     save_result = cfg.create_profile(&r.name).map(|_| ());
-                    state.sync_hot_atomics_from_cfg(&cfg);
-                    state.config_dirty.store(true, Ordering::Relaxed);
+                    if save_result.is_ok() {
+                        state.sync_hot_atomics_from_cfg(&cfg);
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                    }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
             }
@@ -1501,7 +1647,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                             Err("Profile not found or name is empty".to_string())
                         }
                     });
-                    state.bump_config_version();
+                    if save_result.is_ok() {
+                        state.bump_config_version();
+                    }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
             }
@@ -1516,8 +1664,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                             Err("Profile could not be deleted".to_string())
                         }
                     });
-                    state.sync_hot_atomics_from_cfg(&cfg);
-                    state.config_dirty.store(true, Ordering::Relaxed);
+                    if save_result.is_ok() {
+                        state.sync_hot_atomics_from_cfg(&cfg);
+                        state.config_dirty.store(true, Ordering::Relaxed);
+                    }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
             }
@@ -1534,7 +1684,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                                     Err("Game rule or profile is invalid".to_string())
                                 }
                             });
-                    state.sync_hot_atomics_from_cfg(&cfg);
+                    if save_result.is_ok() {
+                        state.sync_hot_atomics_from_cfg(&cfg);
+                    }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
             }
@@ -1543,7 +1695,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 if let Ok(r) = serde_json::from_str::<GameRuleRemoveReq>(&body) {
                     let mut cfg = state.config.lock().unwrap();
                     save_result = cfg.remove_game_rule(&r.exe_name);
-                    state.sync_hot_atomics_from_cfg(&cfg);
+                    if save_result.is_ok() {
+                        state.sync_hot_atomics_from_cfg(&cfg);
+                    }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
             }
@@ -1553,14 +1707,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 let result = serde_json::from_str::<ResetReq>(&body)
                     .map_err(|e| e.to_string())
                     .and_then(|r| {
-                        if r.category == "deck" {
-                            *state.deck.lock().unwrap() = crate::deck::DeckRuntime::default();
-                            return Ok(());
-                        }
                         let mut c = state.config.lock().unwrap();
                         c.reset_category(&r.category)?;
-                        state.sync_hot_atomics_from_cfg(&c);
-                        state.config_dirty.store(true, Ordering::Relaxed);
+                        if r.category == "deck" {
+                            state.deck.lock().unwrap().layout = crate::deck::DeckLayout::default();
+                        } else {
+                            state.sync_hot_atomics_from_cfg(&c);
+                            state.config_dirty.store(true, Ordering::Relaxed);
+                        }
                         Ok(())
                     });
                 send_save_result(&mut stream, result, keep_alive)
@@ -1631,6 +1785,36 @@ fn send(
     stream.write_all(hdr.as_bytes()).is_ok() && stream.write_all(body).is_ok()
 }
 
+fn serve_font_bytes(path: &str) -> Option<&'static [u8]> {
+    match path {
+        "/fonts/sarabun-400-thai.woff2" => Some(F_400_TH),
+        "/fonts/sarabun-400-latin.woff2" => Some(F_400_LA),
+        "/fonts/sarabun-400-latin-ext.woff2" => Some(F_400_LE),
+        "/fonts/sarabun-500-thai.woff2" => Some(F_500_TH),
+        "/fonts/sarabun-500-latin.woff2" => Some(F_500_LA),
+        "/fonts/sarabun-500-latin-ext.woff2" => Some(F_500_LE),
+        "/fonts/sarabun-600-thai.woff2" => Some(F_600_TH),
+        "/fonts/sarabun-600-latin.woff2" => Some(F_600_LA),
+        "/fonts/sarabun-600-latin-ext.woff2" => Some(F_600_LE),
+        "/fonts/sarabun-700-thai.woff2" => Some(F_700_TH),
+        "/fonts/sarabun-700-latin.woff2" => Some(F_700_LA),
+        "/fonts/sarabun-700-latin-ext.woff2" => Some(F_700_LE),
+        _ => None,
+    }
+}
+
+fn send_bad_request(stream: &mut TcpStream, error: &str, keep_alive: bool) -> bool {
+    let body = serde_json::json!({ "ok": false, "saved": false, "error": error }).to_string();
+    send(
+        stream,
+        "400 Bad Request",
+        "application/json",
+        body.as_bytes(),
+        false,
+        keep_alive,
+    )
+}
+
 fn send_save_result(stream: &mut TcpStream, result: Result<(), String>, keep_alive: bool) -> bool {
     match result {
         Ok(()) => send(
@@ -1692,15 +1876,36 @@ fn apply_app_change(state: &SharedState, exe: &str, change: &crate::mixer::MixCh
 
 fn handle_deck_pair(stream: &mut TcpStream, state: &SharedState, body: &str, keep_alive: bool) -> bool {
     #[derive(Deserialize)]
-    struct PairReq { pin: String, device_name: Option<String> }
+    struct PairReq {
+        pin: String,
+        #[serde(default)]
+        device_name: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+    }
     let res = serde_json::from_str::<PairReq>(body)
         .map_err(|e| e.to_string())
         .and_then(|r| {
-            state.deck.lock().unwrap().complete_pairing(
-                &r.pin,
-                r.device_name.as_deref().unwrap_or("Mobile Deck"),
-                crate::deck::now_unix_ms(),
-            )
+            let label = r
+                .device_name
+                .as_deref()
+                .or(r.name.as_deref())
+                .unwrap_or("Mobile Deck");
+            let mut deck = state.deck.lock().unwrap();
+            let dev = deck.complete_pairing(&r.pin, label, crate::deck::now_unix_ms())?;
+            let all_devs = deck.devices.clone();
+            drop(deck);
+            {
+                let mut c = state.config.lock().unwrap();
+                let mut next = c.clone();
+                next.paired_deck_devices = all_devs;
+                if let Err(e) = next.save() {
+                    let _ = state.deck.lock().unwrap().revoke_device(&dev.device_id);
+                    return Err(format!("Failed to persist paired device: {e}"));
+                }
+                *c = next;
+            }
+            Ok(dev)
         });
     match res {
         Ok(dev) => {
@@ -1778,14 +1983,19 @@ fn handle_obs_status(stream: &mut TcpStream, state: &SharedState, keep_alive: bo
                     "status": val["status"],
                 })
             }
-            Err(e) => serde_json::json!({
-                "ok": true,
-                "paired": true,
-                "reachable": false,
-                "bridge_addr": format!("{host}:{port}"),
-                "error": e,
-                "status": serde_json::Value::Null,
-            }),
+            Err(e) => {
+                state.obs_bridge_busy.store(false, Ordering::Release);
+                if let Ok(mut c) = state.obs_bridge_cache.lock() { *c = serde_json::Value::Null; }
+                if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
+                serde_json::json!({
+                    "ok": true,
+                    "paired": true,
+                    "reachable": false,
+                    "bridge_addr": format!("{host}:{port}"),
+                    "error": e,
+                    "status": serde_json::Value::Null,
+                })
+            }
         }
     };
     send(stream, "200 OK", "application/json", out.to_string().as_bytes(), false, keep_alive)
@@ -1960,27 +2170,34 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         };
         (perms, deck.layout.clone())
     };
-    // Rate-limit OBS Control Bridge status queries to <= 0.5 Hz (cached) so mobile polling
-    // never spams OBS's main Qt UI thread or saturates Sender's 32 HTTP workers!
+    // Single-flight rate-limited OBS Control Bridge query (<= 0.5 Hz OK, 5 s cooldown on error)
+    // so unreachable OBS never stampedes Sender's 32 HTTP workers or stalls OBS's Qt UI thread!
     let obs_bridge_status = {
         let (_, _, bridge_tok) = resolve_obs_bridge_target(state);
         if bridge_tok.is_empty() {
             serde_json::Value::Null
         } else {
+            let cached_null = state.obs_bridge_cache.lock().map(|g| g.is_null()).unwrap_or(true);
+            let min_wait = if cached_null { Duration::from_secs(5) } else { Duration::from_secs(2) };
             let stale = state.obs_bridge_cache_at.lock().ok()
-                .map(|g| g.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)))
+                .map(|g| g.is_none_or(|t| t.elapsed() >= min_wait))
                 .unwrap_or(true);
-            if stale {
-                if let Ok(val) = dispatch_obs_bridge(state, "status", serde_json::json!({})) {
-                    let st_val = val["status"].clone();
-                    let busy = st_val["recording"].as_bool().unwrap_or(false)
-                        || st_val["streaming"].as_bool().unwrap_or(false);
-                    state.obs_bridge_busy.store(busy, Ordering::Release);
-                    if let Ok(mut c) = state.obs_bridge_cache.lock() { *c = st_val; }
-                    if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
-                } else {
-                    if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
+            if stale && DECK_OBS_POLLING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+                match dispatch_obs_bridge(state, "status", serde_json::json!({})) {
+                    Ok(val) => {
+                        let st_val = val["status"].clone();
+                        let busy = st_val["recording"].as_bool().unwrap_or(false)
+                            || st_val["streaming"].as_bool().unwrap_or(false);
+                        state.obs_bridge_busy.store(busy, Ordering::Release);
+                        if let Ok(mut c) = state.obs_bridge_cache.lock() { *c = st_val; }
+                    }
+                    Err(_) => {
+                        state.obs_bridge_busy.store(false, Ordering::Release);
+                        if let Ok(mut c) = state.obs_bridge_cache.lock() { *c = serde_json::Value::Null; }
+                    }
                 }
+                if let Ok(mut t) = state.obs_bridge_cache_at.lock() { *t = Some(Instant::now()); }
+                DECK_OBS_POLLING.store(false, Ordering::Release);
             }
             state.obs_bridge_cache.lock().map(|g| g.clone()).unwrap_or(serde_json::Value::Null)
         }
@@ -2042,6 +2259,44 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
             return send(stream, "403 Forbidden", "application/json", out.to_string().as_bytes(), false, keep_alive);
         }
     }
+    let (sender_res, obs_res) = if req.action.trim() == "macro" {
+        let steps: Vec<String> = req
+            .value
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let mut all_ok = true;
+        let mut s_msgs = Vec::new();
+        let mut o_msgs = Vec::new();
+        for step in &steps {
+            let (sr, or_) = execute_single_deck_action(state, step, req.confirmed, req.value.as_ref());
+            if !sr.ok || !or_.ok { all_ok = false; }
+            if sr.detail != "n/a" { s_msgs.push(sr.detail); }
+            if or_.detail != "n/a" { o_msgs.push(or_.detail); }
+        }
+        (
+            crate::deck::TargetOutcome { ok: all_ok, detail: if s_msgs.is_empty() { "n/a".into() } else { s_msgs.join("; ") } },
+            crate::deck::TargetOutcome { ok: all_ok, detail: if o_msgs.is_empty() { "n/a".into() } else { o_msgs.join("; ") } },
+        )
+    } else {
+        execute_single_deck_action(state, req.action.trim(), req.confirmed, req.value.as_ref())
+    };
+    let result = crate::deck::DeckCommandResult {
+        ok: sender_res.ok && obs_res.ok,
+        request_id: req.request_id,
+        sender: sender_res,
+        obs: obs_res,
+    };
+    send(stream, "200 OK", "application/json", serde_json::to_vec(&result).unwrap_or_default().as_slice(), false, keep_alive)
+}
+
+fn execute_single_deck_action(
+    state: &SharedState,
+    action: &str,
+    confirmed: bool,
+    value: Option<&serde_json::Value>,
+) -> (crate::deck::TargetOutcome, crate::deck::TargetOutcome) {
+    let na = || crate::deck::TargetOutcome { ok: true, detail: "n/a".into() };
     let obs_outcome = |op: &str, payload: serde_json::Value| -> crate::deck::TargetOutcome {
         match dispatch_obs_bridge(state, op, payload) {
             Ok(val) => crate::deck::TargetOutcome {
@@ -2051,7 +2306,7 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
             Err(e) => crate::deck::TargetOutcome { ok: false, detail: e },
         }
     };
-    let (sender_res, obs_res) = match req.action.as_str() {
+    match action {
         "panic_on" => {
             let s = match state.set_panic(true) {
                 Ok(()) => crate::deck::TargetOutcome { ok: true, detail: "Panic engaged & saved".into() },
@@ -2060,42 +2315,111 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
             let o = obs_outcome("panic_brb", serde_json::json!({}));
             (s, o)
         }
+        "toggle_mic_mute" => {
+            let next_muted = !state.config.lock().unwrap().mic_muted;
+            match state.set_mic_muted(next_muted) {
+                Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: format!("Mic muted={next_muted}") }, na()),
+                Err(e) => (crate::deck::TargetOutcome { ok: next_muted, detail: e }, na()),
+            }
+        }
         "set_mic_muted:true" => match state.set_mic_muted(true) {
-            Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic muted".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
-            Err(e) => (crate::deck::TargetOutcome { ok: true, detail: format!("Mic muted fail-closed (save error: {e})") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+            Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic muted".into() }, na()),
+            Err(e) => (crate::deck::TargetOutcome { ok: true, detail: format!("Mic muted fail-closed (save error: {e})") }, na()),
         },
         "set_mic_muted:false" => match state.set_mic_muted(false) {
-            Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic unmuted".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
-            Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+            Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: "Mic unmuted".into() }, na()),
+            Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, na()),
         },
+        "camera_on" | "camera_off" | "camera_privacy_toggle" | "toggle_cam_privacy" => {
+            let mut c = state.config.lock().unwrap();
+            if c.panic_active && action == "camera_on" {
+                return (crate::deck::TargetOutcome { ok: false, detail: "Exit Panic Mode before enabling camera".into() }, na());
+            }
+            let mut next = c.clone();
+            match action {
+                "camera_on" => {
+                    next.camera.enabled = true;
+                    next.camera.privacy_muted = false;
+                }
+                "camera_off" => {
+                    next.camera.enabled = false;
+                    next.camera.privacy_muted = true;
+                }
+                _ => {
+                    if !next.panic_active {
+                        next.camera.privacy_muted = !next.camera.privacy_muted;
+                    } else {
+                        next.camera.privacy_muted = true;
+                    }
+                }
+            }
+            let res = next.save();
+            if res.is_ok() {
+                *c = next;
+                state.sync_hot_atomics_from_cfg(&c);
+                state.camera_dirty.store(true, Ordering::Relaxed);
+                camera::notify_camera_config_changed();
+                (crate::deck::TargetOutcome { ok: true, detail: format!("{action} ok") }, na())
+            } else {
+                let err = res.err().unwrap_or_default();
+                if action != "camera_on" {
+                    c.camera.privacy_muted = true;
+                    state.sync_hot_atomics_from_cfg(&c);
+                    state.camera_dirty.store(true, Ordering::Relaxed);
+                    camera::notify_camera_config_changed();
+                }
+                (crate::deck::TargetOutcome { ok: action == "camera_off", detail: err }, na())
+            }
+        }
         a if a.starts_with("set_bus_muted:") => {
             let mut parts = a["set_bus_muted:".len()..].splitn(2, ':');
             let bus = parts.next().unwrap_or("");
-            let muted = parts.next() == Some("true");
+            let muted = match parts.next() {
+                Some("true") => true,
+                Some("false") => false,
+                _ => return (crate::deck::TargetOutcome { ok: false, detail: "Invalid mute value".into() }, na()),
+            };
             if bus == "mic" {
                 match state.set_mic_muted(muted) {
-                    Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: format!("mic muted={muted}") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
-                    Err(e) => (crate::deck::TargetOutcome { ok: muted, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                    Ok(()) => (crate::deck::TargetOutcome { ok: true, detail: format!("mic muted={muted}") }, na()),
+                    Err(e) => (crate::deck::TargetOutcome { ok: muted, detail: e }, na()),
                 }
             } else {
                 let mut c = state.config.lock().unwrap();
+                if c.panic_active && !muted {
+                    return (crate::deck::TargetOutcome { ok: false, detail: "Exit Panic Mode before unmuting bus".into() }, na());
+                }
                 let mut next = c.clone();
                 match bus {
                     "game" => next.game_muted = muted,
                     "chat" => next.chat_muted = muted,
                     "music" => next.music_muted = muted,
-                    _ => return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Unknown bus"}"#, false, keep_alive),
+                    _ => return (crate::deck::TargetOutcome { ok: false, detail: "Unknown bus".into() }, na()),
                 }
                 match next.save() {
-                    Ok(()) => { *c = next; state.sync_hot_atomics_from_cfg(&c); state.config_dirty.store(true, Ordering::Relaxed); (crate::deck::TargetOutcome { ok: true, detail: format!("{bus} muted={muted}") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }) }
-                    Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                    Ok(()) => { *c = next; state.sync_hot_atomics_from_cfg(&c); state.config_dirty.store(true, Ordering::Relaxed); (crate::deck::TargetOutcome { ok: true, detail: format!("{bus} muted={muted}") }, na()) }
+                    Err(e) => {
+                        if muted {
+                            match bus {
+                                "game" => c.game_muted = true,
+                                "chat" => c.chat_muted = true,
+                                "music" => c.music_muted = true,
+                                _ => {}
+                            }
+                            state.sync_hot_atomics_from_cfg(&c);
+                            state.config_dirty.store(true, Ordering::Relaxed);
+                        }
+                        (crate::deck::TargetOutcome { ok: false, detail: e }, na())
+                    }
                 }
             }
         }
         a if a.starts_with("set_bus_vol:") => {
             let mut parts = a["set_bus_vol:".len()..].splitn(2, ':');
             let bus = parts.next().unwrap_or("");
-            let vol = parts.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).clamp(0.0, 200.0);
+            let Some(vol) = parts.next().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite() && (0.0..=200.0).contains(v)) else {
+                return (crate::deck::TargetOutcome { ok: false, detail: "Invalid volume (must be finite 0..200)".into() }, na());
+            };
             let mut c = state.config.lock().unwrap();
             let mut next = c.clone();
             match bus {
@@ -2103,16 +2427,16 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
                 "chat" => next.chat_volume_pct = vol,
                 "music" => next.music_volume_pct = vol,
                 "mic" => next.mic_volume_pct = vol,
-                _ => return send(stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"Unknown bus"}"#, false, keep_alive),
+                _ => return (crate::deck::TargetOutcome { ok: false, detail: "Unknown bus".into() }, na()),
             }
             match next.save_into_active_profile() {
-                Ok(()) => { *c = next; state.sync_hot_atomics_from_cfg(&c); state.config_dirty.store(true, Ordering::Relaxed); (crate::deck::TargetOutcome { ok: true, detail: format!("{bus}={vol:.0}%") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }) }
-                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                Ok(()) => { *c = next; state.sync_hot_atomics_from_cfg(&c); state.config_dirty.store(true, Ordering::Relaxed); (crate::deck::TargetOutcome { ok: true, detail: format!("{bus}={vol:.0}%") }, na()) }
+                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, na()),
             }
         }
         "stop_screen" => {
             screen::set_active(false);
-            (crate::deck::TargetOutcome { ok: true, detail: "Screen sharing stopped".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() })
+            (crate::deck::TargetOutcome { ok: true, detail: "Screen sharing stopped".into() }, na())
         }
         a if a.starts_with("profile:") => {
             let pid = &a["profile:".len()..];
@@ -2121,47 +2445,32 @@ fn handle_deck_command(stream: &mut TcpStream, state: &SharedState, bearer: Opti
                 Ok(true) => {
                     state.sync_hot_atomics_from_cfg(&c);
                     state.config_dirty.store(true, Ordering::Relaxed);
-                    (crate::deck::TargetOutcome { ok: true, detail: format!("Profile {pid} applied") }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() })
+                    (crate::deck::TargetOutcome { ok: true, detail: format!("Profile {pid} applied") }, na())
                 }
-                Ok(false) => (crate::deck::TargetOutcome { ok: false, detail: "Profile not found".into() }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
-                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }),
+                Ok(false) => (crate::deck::TargetOutcome { ok: false, detail: "Profile not found".into() }, na()),
+                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, na()),
+            }
+        }
+        "scene_switch" => {
+            let scene = value.and_then(|v| v.as_str().or_else(|| v["scene"].as_str())).unwrap_or("").trim();
+            if scene.is_empty() {
+                (na(), crate::deck::TargetOutcome { ok: false, detail: "Missing scene name".into() })
+            } else {
+                (na(), obs_outcome("scene_switch", serde_json::json!({"scene": scene})))
             }
         }
         a if a.starts_with("obs_scene:") => {
             let scene = &a["obs_scene:".len()..];
-            let o = obs_outcome("scene_switch", serde_json::json!({"scene": scene}));
-            (crate::deck::TargetOutcome { ok: true, detail: "n/a".into() }, o)
+            (na(), obs_outcome("scene_switch", serde_json::json!({"scene": scene})))
         }
-        "obs_replay_save" => (
-            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
-            obs_outcome("replay_save", serde_json::json!({})),
-        ),
-        "obs_replay_start" => (
-            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
-            obs_outcome("replay_start", serde_json::json!({})),
-        ),
-        "obs_record_start" => (
-            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
-            obs_outcome("record_start", serde_json::json!({})),
-        ),
-        "obs_record_stop" => (
-            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
-            obs_outcome("record_stop", serde_json::json!({"confirmed": req.confirmed})),
-        ),
-        "live_start" | "live_stop" => (
-            crate::deck::TargetOutcome { ok: true, detail: "n/a".into() },
-            obs_outcome(&req.action, serde_json::json!({"confirmed": req.confirmed})),
-        ),
+        "obs_replay_save" => (na(), obs_outcome("replay_save", serde_json::json!({}))),
+        "obs_replay_start" => (na(), obs_outcome("replay_start", serde_json::json!({}))),
+        "obs_record_start" => (na(), obs_outcome("record_start", serde_json::json!({}))),
+        "obs_record_stop" => (na(), obs_outcome("record_stop", serde_json::json!({"confirmed": confirmed}))),
+        "live_start" | "live_stop" => (na(), obs_outcome(action, serde_json::json!({"confirmed": confirmed}))),
         _ => (
             crate::deck::TargetOutcome { ok: false, detail: "Unsupported action".into() },
             crate::deck::TargetOutcome { ok: false, detail: "Unsupported action".into() },
         ),
-    };
-    let result = crate::deck::DeckCommandResult {
-        ok: sender_res.ok && obs_res.ok,
-        request_id: req.request_id,
-        sender: sender_res,
-        obs: obs_res,
-    };
-    send(stream, "200 OK", "application/json", serde_json::to_vec(&result).unwrap_or_default().as_slice(), false, keep_alive)
+    }
 }

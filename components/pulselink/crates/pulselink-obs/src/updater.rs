@@ -114,6 +114,17 @@ pub fn can_apply_update(
     Ok(())
 }
 
+#[link(name = "winhttp")]
+extern "system" {
+    fn WinHttpSetTimeouts(
+        hinternet: *mut c_void,
+        n_resolve_timeout: i32,
+        n_connect_timeout: i32,
+        n_send_timeout: i32,
+        n_receive_timeout: i32,
+    ) -> i32;
+}
+
 pub fn parse_semver_key(s: &str) -> (u32, u32, u32, u8, u32) {
     let clean = s.trim().trim_start_matches(['v', 'V']);
     let (core, pre) = match clean.split_once('-') {
@@ -129,7 +140,15 @@ pub fn parse_semver_key(s: &str) -> (u32, u32, u32, u8, u32) {
         Some(tag) => {
             let low = tag.to_ascii_lowercase();
             let rank = if low.starts_with("rc") { 3 } else if low.starts_with("beta") { 2 } else if low.starts_with("alpha") { 1 } else { 0 };
-            let num = low.rsplit('.').next().and_then(|p| p.parse().ok()).unwrap_or(0);
+            let digits: String = low
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            let num = digits.parse().unwrap_or(0);
             (major, minor, patch, rank, num)
         }
     }
@@ -200,6 +219,7 @@ fn https_get(host: &str, path: &str, max_bytes: usize) -> Result<Vec<u8>, String
             WinHttpCloseHandle(session);
             return Err("WinHttpOpenRequest failed".to_string());
         }
+        let _ = WinHttpSetTimeouts(req, 10_000, 10_000, 15_000, 30_000);
 
         let token = std::env::var("PULSELUNE_GITHUB_TOKEN").unwrap_or_default();
         let mut hdr_text = String::from("Accept: application/vnd.github+json\r\n");
@@ -322,10 +342,7 @@ pub fn check_for_updates_async() {
                 let dll_url = rel
                     .assets
                     .iter()
-                    .find(|a| {
-                        a.name.eq_ignore_ascii_case("pulselune-obs.dll")
-                            || a.name.eq_ignore_ascii_case("pulselink-obs.dll")
-                    })
+                    .find(|a| a.name.eq_ignore_ascii_case("pulselune-obs.dll"))
                     .map(|a| a.browser_download_url.clone())
                     .unwrap_or_default();
                 let sha256_url = rel
@@ -464,23 +481,38 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
 
             let pid = unsafe { GetCurrentProcessId() };
             let ps_path = stage_dir.join("apply-obs-update.ps1");
+            let elevated_ps = stage_dir.join("elevate-copy.ps1");
+            let elevate_script = format!(
+                "$ErrorActionPreference = 'Stop'\n$src = '{src}'\n$dst = '{dst}'\n$bak = \"$dst.bak\"\nif (Test-Path -LiteralPath $dst) {{ Copy-Item -LiteralPath $dst -Destination $bak -Force }}\nCopy-Item -LiteralPath $src -Destination $dst -Force\n",
+                src = escape_ps_single(&staged_dll.display().to_string()),
+                dst = escape_ps_single(&target_dll.display().to_string()),
+            );
+            std::fs::write(&elevated_ps, elevate_script).map_err(|e| e.to_string())?;
             let script = format!(
                 r#"$ErrorActionPreference = 'Stop'
 $obsPid = {pid}
 $src = '{src}'
 $dst = '{dst}'
 $bak = "$dst.bak"
+$elevPs = '{elev_ps}'
 $obsExe = '{obs_exe}'
 $obsDir = '{obs_dir}'
 
 # 1. Wait cleanly for OBS Studio to exit and unlock pulselune-obs.dll (max 25s)
+$exited = $false
 for ($i = 0; $i -lt 100; $i++) {{
-    if (-not (Get-Process -Id $obsPid -ErrorAction SilentlyContinue)) {{ break }}
+    if (-not (Get-Process -Id $obsPid -ErrorAction SilentlyContinue)) {{ $exited = $true; break }}
     Start-Sleep -Milliseconds 250
+}}
+if (-not $exited) {{
+    Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $elevPs -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+    exit 1
 }}
 Start-Sleep -Milliseconds 300
 
-# 2. Backup existing DLL and replace atomically (auto-elevate only if ACL requires Admin)
+# 2. Backup existing DLL and replace atomically (auto-elevate via script file, no quote interpolation)
 $copied = $false
 try {{
     if (Test-Path -LiteralPath $dst) {{ Copy-Item -LiteralPath $dst -Destination $bak -Force }}
@@ -488,8 +520,7 @@ try {{
     $copied = $true
 }} catch {{
     try {{
-        $copyCmd = "if (Test-Path -LiteralPath '$dst') {{ Copy-Item -LiteralPath '$dst' -Destination '$bak' -Force }}; Copy-Item -LiteralPath '$src' -Destination '$dst' -Force"
-        $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Command',$copyCmd)
+        $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$elevPs)
         if ($p.ExitCode -eq 0) {{ $copied = $true }}
     }} catch {{}}
 }}
@@ -504,11 +535,13 @@ if (Test-Path -LiteralPath $obsExe) {{
 
 # 4. Cleanup staged files
 Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $elevPs -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#,
                 pid = pid,
                 src = escape_ps_single(&staged_dll.display().to_string()),
                 dst = escape_ps_single(&target_dll.display().to_string()),
+                elev_ps = escape_ps_single(&elevated_ps.display().to_string()),
                 obs_exe = escape_ps_single(&obs_exe.display().to_string()),
                 obs_dir = escape_ps_single(&obs_dir.display().to_string()),
             );
@@ -519,6 +552,14 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
 
         match res {
             Ok((ps_script, _hash)) => {
+                // Re-check live OBS status right before closing in case streaming started mid-download.
+                if crate::is_obs_busy_live() {
+                    if let Ok(mut s) = status_slot().lock() {
+                        s.state = "error".to_string();
+                        s.message = "Update paused: OBS started streaming or recording during download.".to_string();
+                    }
+                    return;
+                }
                 if let Ok(mut s) = status_slot().lock() {
                     s.state = "applying".to_string();
                     s.sha256_verified = true;

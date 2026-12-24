@@ -478,10 +478,11 @@ fn activate_process_loopback(
         };
 
         let wait = WaitForSingleObject(event, 3000);
-        let _ = CloseHandle(event);
         if wait != WAIT_OBJECT_0 {
+            // Do NOT close `event` while Windows' async activation handler may still call SetEvent.
             return Err("ActivateAudioInterfaceAsync timeout".to_string());
         }
+        let _ = CloseHandle(event);
 
         let mut hr = windows::core::HRESULT(0);
         let mut unk = None;
@@ -597,10 +598,37 @@ fn convert_to_48k_stereo(
                     dst.push(l);
                     dst.push(r);
                 }
+            } else if !fmt.is_float && fmt.bits_per_sample == 24 {
+                let bytes = std::slice::from_raw_parts(raw, num_frames * ch * 3);
+                let rd24 = |off: usize| -> f32 {
+                    let v = ((bytes[off] as i32)
+                        | ((bytes[off + 1] as i32) << 8)
+                        | ((bytes[off + 2] as i8 as i32) << 16)) as f32;
+                    v / 8_388_608.0
+                };
+                for f in 0..num_frames {
+                    let l = rd24(f * ch * 3);
+                    let r = if ch >= 2 { rd24((f * ch + 1) * 3) } else { l };
+                    dst.push(l);
+                    dst.push(r);
+                }
+            } else if !fmt.is_float && fmt.bits_per_sample == 32 {
+                let slice = std::slice::from_raw_parts(raw as *const i32, num_frames * ch);
+                for f in 0..num_frames {
+                    let l = slice[f * ch] as f32 / 2_147_483_648.0;
+                    let r = if ch >= 2 { slice[f * ch + 1] as f32 / 2_147_483_648.0 } else { l };
+                    dst.push(l);
+                    dst.push(r);
+                }
             } else {
+                let out_n = if need_resample {
+                    ((num_frames as f64) * (SAMPLE_RATE as f64) / (fmt.sample_rate as f64)).round().max(1.0) as usize
+                } else {
+                    num_frames
+                };
                 dst.resize(num_frames * 2, 0.0);
                 if need_resample {
-                    out.resize(num_frames * 2, 0.0);
+                    out.resize(out_n * 2, 0.0);
                 }
                 return;
             }
@@ -660,6 +688,15 @@ struct CaptureWorker {
 
 impl CaptureWorker {
     fn stop_now(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self._handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for CaptureWorker {
+    fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self._handle.take() {
             let _ = h.join();
@@ -840,10 +877,15 @@ fn spawn_loopback_worker(
                 if stop_c.load(Ordering::Relaxed) {
                     break;
                 }
+                let mut dev_lost = false;
                 loop {
                     let pkt_len = match cap.GetNextPacketSize() {
                         Ok(n) if n > 0 => n,
-                        _ => break,
+                        Ok(_) => break,
+                        Err(_) => {
+                            dev_lost = true;
+                            break;
+                        }
                     };
                     let mut ptr: *mut u8 = std::ptr::null_mut();
                     let mut num_frames = 0u32;
@@ -884,6 +926,12 @@ fn spawn_loopback_worker(
                     if pkt_len == 0 {
                         break;
                     }
+                }
+                if dev_lost {
+                    if let Ok(mut err) = state.last_error.lock() {
+                        *err = "Audio loopback device disconnected".to_string();
+                    }
+                    break;
                 }
             }
 
@@ -1079,6 +1127,9 @@ fn poll_obs_hello_and_reply_pong(
     if let Some((_, ts)) = peer {
         if ts.elapsed() > Duration::from_secs(12) {
             *peer = None;
+            if state.obs_peer_is_wifi.swap(false, Ordering::Relaxed) {
+                state.bump_config_version();
+            }
         }
     }
 }
@@ -1104,11 +1155,6 @@ fn send_bus_packet_cached(
     if let Some((peer_addr, _)) = obs_peer {
         if sock.send_to(buf, peer_addr).is_ok() {
             sent = true;
-        }
-        if let Some(m) = manual_addr {
-            if m != peer_addr {
-                let _ = sock.send_to(buf, m);
-            }
         }
     } else if let Some(m) = manual_addr {
         if sock.send_to(buf, m).is_ok() {
@@ -1340,6 +1386,7 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
                 c.camera.privacy_muted
             };
             state.camera_dirty.store(true, Ordering::Relaxed);
+            crate::camera::notify_camera_config_changed();
             state.trigger_cue(if cam_muted {
                 CueKind::CamMuted
             } else {
@@ -1375,33 +1422,51 @@ fn run_hotkey_and_game_watcher(state: Arc<SharedState>) {
             match matched_rule {
                 Some(rule) => {
                     if active_auto_game.as_deref() != Some(rule.exe_name.as_str()) {
-                        let mut c = state.config.lock().unwrap();
+                        let mut c = state.config.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut ok = true;
                         if c.active_profile != rule.profile_id {
-                            if let Err(error) = c.apply_profile(&rule.profile_id) {
-                                eprintln!("[PulseLink] Failed to apply profile: {error}");
+                            match c.apply_profile(&rule.profile_id) {
+                                Ok(true) => {
+                                    state.sync_hot_atomics_from_cfg(&c);
+                                    switched_dirty = true;
+                                }
+                                Ok(false) => ok = false,
+                                Err(error) => {
+                                    eprintln!("[PulseLune] Failed to apply profile: {error}");
+                                    ok = false;
+                                }
                             }
-                            state.sync_hot_atomics_from_cfg(&c);
-                            switched_dirty = true;
                         }
-                        active_auto_game = Some(rule.exe_name.clone());
-                        if let Ok(mut ag) = state.auto_profile_game.lock() {
-                            *ag = rule.exe_name;
+                        if ok {
+                            active_auto_game = Some(rule.exe_name.clone());
+                            if let Ok(mut ag) = state.auto_profile_game.lock() {
+                                *ag = rule.exe_name;
+                            }
                         }
                     }
                 }
                 None => {
                     if active_auto_game.take().is_some() {
-                        let mut c = state.config.lock().unwrap();
+                        let mut c = state.config.lock().unwrap_or_else(|e| e.into_inner());
                         let fallback = c.default_profile_id.clone();
+                        let mut ok = true;
                         if c.active_profile != fallback {
-                            if let Err(error) = c.apply_profile(&fallback) {
-                                eprintln!("[PulseLink] Failed to apply profile: {error}");
+                            match c.apply_profile(&fallback) {
+                                Ok(true) => {
+                                    state.sync_hot_atomics_from_cfg(&c);
+                                    switched_dirty = true;
+                                }
+                                Ok(false) => ok = false,
+                                Err(error) => {
+                                    eprintln!("[PulseLune] Failed to apply profile: {error}");
+                                    ok = false;
+                                }
                             }
-                            state.sync_hot_atomics_from_cfg(&c);
-                            switched_dirty = true;
                         }
-                        if let Ok(mut ag) = state.auto_profile_game.lock() {
-                            ag.clear();
+                        if ok {
+                            if let Ok(mut ag) = state.auto_profile_game.lock() {
+                                ag.clear();
+                            }
                         }
                     }
                 }
@@ -1443,6 +1508,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let mut game_peer: Option<(SocketAddr, Instant)> = None;
     let mut chat_peer: Option<(SocketAddr, Instant)> = None;
     let mut music_peer: Option<(SocketAddr, Instant)> = None;
+    let mut last_peer_ip: Option<std::net::IpAddr> = None;
     let mut last_peer_label = String::new();
 
     let mut workers: Vec<CaptureWorker> = Vec::new();
@@ -1561,25 +1627,25 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             .store(obs_connected, Ordering::Relaxed);
 
         let any_peer = game_peer.or(chat_peer).or(music_peer);
-        let peer_changed = match any_peer {
-            Some((addr, _)) => {
-                !last_peer_label.contains(&addr.ip().to_string())
-                    || !last_peer_label.starts_with("OBS Connected")
-            }
+        let any_ip = any_peer.map(|(a, _)| a.ip());
+        let peer_changed = match any_ip {
+            Some(ip) => last_peer_ip != Some(ip) || !last_peer_label.starts_with("OBS Connected"),
             None => {
                 if cached_eff_ip.is_empty() {
                     last_peer_label != "Searching LAN for OBS…"
                 } else if cached_auto_standby {
                     !last_peer_label.starts_with("Standby (Waiting OBS")
                 } else {
-                    !last_peer_label.ends_with(&cached_eff_ip)
+                    last_peer_ip.is_some()
+                        || !last_peer_label.ends_with(&cached_eff_ip)
                         || !last_peer_label.starts_with("Auto -> ")
                 }
             }
         };
         if peer_changed {
-            last_peer_label = if let Some((addr, _)) = any_peer {
-                format!("OBS Connected ({})", addr.ip())
+            last_peer_ip = any_ip;
+            last_peer_label = if let Some(ip) = any_ip {
+                format!("OBS Connected ({ip})")
             } else if cached_eff_ip.is_empty() {
                 "Searching LAN for OBS…".to_string()
             } else if cached_auto_standby {
@@ -1972,6 +2038,7 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
     let mut sock = bind_blocking(bound_port);
     let mut jitter = JitterFecReceiver::new(15);
     let mut player: Option<LocalMicMonitor> = None;
+    let mut last_player_try = Instant::now() - Duration::from_secs(5);
     let mut last_audio_at = Instant::now() - Duration::from_secs(10);
     let mut latest_seq: u32 = 0;
 
@@ -2075,7 +2142,8 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
                     SharedState::set_f32(&state.return_peak_bits, peak);
 
                     if gain > 0.0 && !stereo_f32.is_empty() {
-                        if player.is_none() {
+                        if player.is_none() && last_player_try.elapsed() >= Duration::from_secs(2) {
+                            last_player_try = Instant::now();
                             player = LocalMicMonitor::open();
                         }
                         if let Some(ref mon) = player {
@@ -2450,10 +2518,15 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     thread::sleep(Duration::from_millis(5));
                 }
 
+                let mut dev_invalidated = false;
                 loop {
                     let pkt_len = match cap.GetNextPacketSize() {
                         Ok(n) if n > 0 => n,
-                        _ => break,
+                        Ok(_) => break,
+                        Err(_) => {
+                            dev_invalidated = true;
+                            break;
+                        }
                     };
                     let mut ptr: *mut u8 = std::ptr::null_mut();
                     let mut num_frames = 0u32;
@@ -2462,17 +2535,21 @@ fn run_mic_loop(state: Arc<SharedState>) {
                         .GetBuffer(&mut ptr, &mut num_frames, &mut buf_flags, None, None)
                         .is_err()
                     {
+                        dev_invalidated = true;
                         break;
                     }
                     let count = num_frames as usize;
+                    if count == 0 {
+                        let _ = cap.ReleaseBuffer(num_frames);
+                        break;
+                    }
                     if (buf_flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || ptr.is_null() {
                         let out_n =
                             if cap_fmt.sample_rate == SAMPLE_RATE || cap_fmt.sample_rate == 0 {
                                 count
                             } else {
                                 ((count as f64) * (SAMPLE_RATE as f64 / cap_fmt.sample_rate as f64))
-                                    .round()
-                                    .max(1.0) as usize
+                                    .round() as usize
                             };
                         for _ in 0..out_n {
                             fifo.push_back(0.0);
@@ -2496,16 +2573,27 @@ fn run_mic_loop(state: Arc<SharedState>) {
                             fifo.push_back(0.5 * (pair[0] + pair[1]));
                         }
                     }
+                    // Bound mic FIFO so stalls can never grow RAM or build multi-second lag.
+                    let max_fifo = MAX_FRAME_SAMPLES * 4;
+                    if fifo.len() > max_fifo {
+                        let excess = fifo.len() - MAX_FRAME_SAMPLES * 2;
+                        fifo.drain(..excess);
+                    }
                     let _ = cap.ReleaseBuffer(num_frames);
                     if pkt_len == 0 {
                         break;
                     }
                 }
+                if dev_invalidated {
+                    thread::sleep(Duration::from_millis(300));
+                    break;
+                }
 
                 let bus_gain = fader_pct_to_gain(cached_mic_pct);
                 let ptt_down = is_vk_down(cached_dsp.ptt_vk);
                 let ptm_down = is_vk_down(cached_dsp.ptm_vk);
-                if cached_dsp.input_mode == MicInputMode::PushToTalk && !cached_mic_muted {
+                let eff_muted_for_cue = cached_mic_muted || state.mic_muted_atomic.load(Ordering::Acquire);
+                if cached_dsp.input_mode == MicInputMode::PushToTalk && !eff_muted_for_cue {
                     if ptt_down && !prev_ptt_down {
                         state.trigger_cue(CueKind::PttDown);
                     } else if !ptt_down && prev_ptt_down {

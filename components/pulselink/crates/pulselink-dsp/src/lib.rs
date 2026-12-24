@@ -14,23 +14,32 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
 
+#[inline]
+fn sanitize_clamp(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
 /// Convert linear amplitude [0..inf] to dB (clamped at -60 dB floor).
 #[inline]
 pub fn linear_to_db(amp: f32) -> f32 {
-    if amp <= 1e-3 {
+    if !amp.is_finite() || amp <= 1e-3 {
         -60.0
     } else {
         (20.0 * amp.log10()).clamp(-60.0, 12.0)
     }
 }
 
-/// Convert dB to linear gain (returns 0.0 when <= -59.9 dB).
+/// Convert dB to linear gain (returns 0.0 when <= -59.9 dB or non-finite).
 #[inline]
 pub fn db_to_linear(db: f32) -> f32 {
-    if db <= -59.9 {
+    if !db.is_finite() || db <= -59.9 {
         0.0
     } else {
-        10.0f32.powf(db / 20.0)
+        10.0f32.powf(db.clamp(-60.0, 36.0) / 20.0)
     }
 }
 
@@ -41,7 +50,7 @@ pub fn db_to_linear(db: f32) -> f32 {
 /// - `200%` -> 2.000 (+6.0 dB boost)
 #[inline]
 pub fn fader_pct_to_gain(pct: f32) -> f32 {
-    let p = pct.clamp(0.0, 200.0);
+    let p = sanitize_clamp(pct, 0.0, 200.0, 0.0);
     if p <= 0.05 {
         return 0.0;
     }
@@ -178,7 +187,7 @@ impl MicDspConfig {
 
 impl Default for MicDspConfig {
     fn default() -> Self {
-        Self {
+        let mut cfg = Self {
             input_mode: MicInputMode::VoiceActivity,
             ptt_vk: 0x4E, // 'N'
             ptt_key_label: "N".to_string(),
@@ -190,19 +199,21 @@ impl Default for MicDspConfig {
             gate_release_ms: 160.0,
             gain_db: 0.0,
             hpf_enabled: true,
-            eq_enabled: false,
-            eq_low_db: 0.0,
-            eq_mid_db: 0.0,
-            eq_high_db: 0.0,
+            eq_enabled: true,
+            eq_low_db: 3.0,
+            eq_mid_db: -1.5,
+            eq_high_db: 2.0,
             comp_enabled: true,
             comp_threshold_db: -18.0,
             comp_ratio: 3.0,
-            comp_makeup_db: 2.0,
+            comp_makeup_db: 2.5,
             limiter_enabled: true,
             limiter_ceiling_db: -1.5,
             rnnoise_enabled: false,
             voice_preset: default_voice_preset(),
-        }
+        };
+        cfg.apply_voice_preset("broadcast");
+        cfg
     }
 }
 
@@ -329,11 +340,26 @@ impl Biquad {
     }
 
     #[inline]
+    fn reset_state(&mut self) {
+        self.z1 = 0.0;
+        self.z2 = 0.0;
+    }
+
+    #[inline]
     fn process(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
-        self.z2 = self.b2 * x - self.a2 * y;
-        y
+        let inp = if x.is_finite() { x } else { 0.0 };
+        let y = self.b0 * inp + self.z1;
+        let mut z1 = self.b1 * inp - self.a1 * y + self.z2;
+        let mut z2 = self.b2 * inp - self.a2 * y;
+        if !z1.is_finite() || z1.abs() < 1e-20 {
+            z1 = 0.0;
+        }
+        if !z2.is_finite() || z2.abs() < 1e-20 {
+            z2 = 0.0;
+        }
+        self.z1 = z1;
+        self.z2 = z2;
+        if y.is_finite() { y } else { 0.0 }
     }
 }
 
@@ -361,7 +387,9 @@ pub struct MicDspProcessor {
     ptt_hold_samples: u32,
     comp_env: f32,
     lim_env: f32,
-    rnnoise: Box<DenoiseState<'static>>,
+    hpf_was_enabled: bool,
+    eq_was_enabled: bool,
+    rnnoise: Option<Box<DenoiseState<'static>>>,
     rn_in: Vec<f32>,
     rn_out: VecDeque<f32>,
     rn_was_enabled: bool,
@@ -369,7 +397,7 @@ pub struct MicDspProcessor {
 
 impl MicDspProcessor {
     pub fn new(sample_rate: u32) -> Self {
-        let sr = sample_rate as f32;
+        let sr = (sample_rate as f32).max(8000.0);
         let mut hpf = Biquad::identity();
         hpf.set_highpass(sr, 80.0, 0.7071);
         Self {
@@ -384,25 +412,52 @@ impl MicDspProcessor {
             ptt_hold_samples: 0,
             comp_env: 0.0,
             lim_env: 1.0,
-            rnnoise: DenoiseState::new(),
-            rn_in: Vec::with_capacity(DenoiseState::FRAME_SIZE * 2),
-            rn_out: VecDeque::with_capacity(DenoiseState::FRAME_SIZE * 2),
+            hpf_was_enabled: false,
+            eq_was_enabled: false,
+            // Lazy allocation: zero neural-net RAM/init cost when RNNoise is disabled!
+            rnnoise: None,
+            rn_in: Vec::new(),
+            rn_out: VecDeque::new(),
             rn_was_enabled: false,
         }
     }
 
+    /// Clear all buffered audio/filter/RNNoise GRU state so pre-mute speech can never leak on unmute.
+    pub fn reset_privacy_state(&mut self) {
+        self.gate_hold_samples = 0;
+        self.ptt_hold_samples = 0;
+        self.gate_gain = 0.0;
+        self.comp_env = 0.0;
+        self.lim_env = 1.0;
+        self.hpf.reset_state();
+        self.eq_low.reset_state();
+        self.eq_mid.reset_state();
+        self.eq_high.reset_state();
+        self.rn_in.clear();
+        self.rn_out.clear();
+        self.rnnoise = None;
+        self.rn_was_enabled = false;
+    }
+
     fn apply_rnnoise_in_place(&mut self, samples: &mut [f32]) {
         const FS: usize = DenoiseState::FRAME_SIZE; // 480 samples (10 ms @ 48 kHz)
+        let rn = self.rnnoise.get_or_insert_with(|| {
+            self.rn_in.reserve(FS * 2);
+            self.rn_out.reserve(FS * 2);
+            DenoiseState::new()
+        });
         // Scale [-1.0..1.0] -> i16 range [-32768..32767] required by RNNoise
         for &s in samples.iter() {
-            self.rn_in.push((s * 32767.0).clamp(-32768.0, 32767.0));
+            let safe = if s.is_finite() { s } else { 0.0 };
+            self.rn_in.push((safe * 32767.0).clamp(-32768.0, 32767.0));
         }
         let mut out_chunk = [0.0f32; FS];
         while self.rn_in.len() >= FS {
-            let _vad = self.rnnoise.process_frame(&mut out_chunk, &self.rn_in[..FS]);
+            let _vad = rn.process_frame(&mut out_chunk, &self.rn_in[..FS]);
             self.rn_in.drain(..FS);
             for &y in &out_chunk {
-                self.rn_out.push_back((y / 32767.0).clamp(-1.0, 1.0));
+                let sy = if y.is_finite() { y / 32767.0 } else { 0.0 };
+                self.rn_out.push_back(sy.clamp(-1.0, 1.0));
             }
         }
         for s in samples.iter_mut() {
@@ -411,21 +466,24 @@ impl MicDspProcessor {
     }
 
     fn sync_eq(&mut self, low: f32, mid: f32, high: f32) {
+        let low = sanitize_clamp(low, -12.0, 12.0, 0.0);
+        let mid = sanitize_clamp(mid, -12.0, 12.0, 0.0);
+        let high = sanitize_clamp(high, -12.0, 12.0, 0.0);
         if (low - self.last_eq.0).abs() > 0.05 {
-            self.eq_low.set_low_shelf(self.sr, 120.0, low.clamp(-12.0, 12.0));
+            self.eq_low.set_low_shelf(self.sr, 120.0, low);
             self.last_eq.0 = low;
         }
         if (mid - self.last_eq.1).abs() > 0.05 {
-            self.eq_mid.set_peak(self.sr, 1200.0, 1.0, mid.clamp(-12.0, 12.0));
+            self.eq_mid.set_peak(self.sr, 1200.0, 1.0, mid);
             self.last_eq.1 = mid;
         }
         if (high - self.last_eq.2).abs() > 0.05 {
-            self.eq_high.set_high_shelf(self.sr, 6500.0, high.clamp(-12.0, 12.0));
+            self.eq_high.set_high_shelf(self.sr, 6500.0, high);
             self.last_eq.2 = high;
         }
     }
 
-    /// Process one 5 ms mono frame in-place.
+    /// Process one frame in-place.
     pub fn process_frame(
         &mut self,
         samples: &mut [f32],
@@ -435,24 +493,18 @@ impl MicDspProcessor {
         ptt_down: bool,
         ptm_down: bool,
     ) -> MicTelemetry {
-        self.sync_eq(cfg.eq_low_db, cfg.eq_mid_db, cfg.eq_high_db);
-        let pre_gain = db_to_linear(cfg.gain_db.clamp(-18.0, 24.0));
-        let comp_thresh = db_to_linear(cfg.comp_threshold_db.clamp(-40.0, -2.0));
-        let comp_ratio = cfg.comp_ratio.clamp(1.0, 12.0);
-        let comp_makeup = db_to_linear(cfg.comp_makeup_db.clamp(-6.0, 18.0));
-        let lim_ceil = db_to_linear(cfg.limiter_ceiling_db.clamp(-12.0, -0.1));
-
-        let gate_att = (-1.0 / (0.005 * self.sr)).exp(); // 5 ms smooth click-free attack
-        let gate_rel = (-1.0 / ((cfg.gate_release_ms.clamp(20.0, 800.0) / 1000.0) * self.sr)).exp();
-        let comp_att = (-1.0 / (0.006 * self.sr)).exp();
-        let comp_rel = (-1.0 / (0.075 * self.sr)).exp();
-
-        // Zero-FLOP fast-path when muted, PTM held, or PTT idle with gate fully closed!
+        let bus_gain = sanitize_clamp(bus_gain, 0.0, 4.0, 1.0);
         let frame_len = samples.len() as u32;
-        if (muted || ptm_down) && self.gate_gain < 1e-4 {
-            self.gate_hold_samples = 0;
-            self.ptt_hold_samples = 0;
-            self.gate_gain = 0.0;
+
+        // Zero-FLOP, zero-leak fast-path when muted, PTM held, or PTT idle!
+        if muted || ptm_down {
+            if self.rn_was_enabled
+                || self.gate_gain > 0.0
+                || self.gate_hold_samples > 0
+                || self.ptt_hold_samples > 0
+            {
+                self.reset_privacy_state();
+            }
             samples.fill(0.0);
             return MicTelemetry {
                 input_db: -60.0,
@@ -466,7 +518,9 @@ impl MicDspProcessor {
             && self.ptt_hold_samples == 0
             && self.gate_gain < 1e-4
         {
-            self.gate_gain = 0.0;
+            if self.rn_was_enabled || self.gate_gain > 0.0 {
+                self.reset_privacy_state();
+            }
             samples.fill(0.0);
             return MicTelemetry {
                 input_db: -60.0,
@@ -476,9 +530,35 @@ impl MicDspProcessor {
             };
         }
 
+        if cfg.hpf_enabled != self.hpf_was_enabled {
+            self.hpf.reset_state();
+            self.hpf_was_enabled = cfg.hpf_enabled;
+        }
+        if cfg.eq_enabled != self.eq_was_enabled {
+            self.eq_low.reset_state();
+            self.eq_mid.reset_state();
+            self.eq_high.reset_state();
+            self.eq_was_enabled = cfg.eq_enabled;
+        }
+
+        self.sync_eq(cfg.eq_low_db, cfg.eq_mid_db, cfg.eq_high_db);
+        let pre_gain = db_to_linear(sanitize_clamp(cfg.gain_db, -18.0, 24.0, 0.0));
+        let comp_thresh = db_to_linear(sanitize_clamp(cfg.comp_threshold_db, -40.0, -2.0, -18.0));
+        let comp_ratio = sanitize_clamp(cfg.comp_ratio, 1.0, 12.0, 3.0);
+        let comp_makeup = db_to_linear(sanitize_clamp(cfg.comp_makeup_db, -6.0, 18.0, 0.0));
+        let lim_ceil = db_to_linear(sanitize_clamp(cfg.limiter_ceiling_db, -12.0, -0.1, -1.5));
+
+        let gate_att = (-1.0 / (0.005 * self.sr)).exp(); // 5 ms smooth click-free attack
+        let gate_rel_ms = sanitize_clamp(cfg.gate_release_ms, 20.0, 800.0, 160.0);
+        let gate_rel = (-1.0 / ((gate_rel_ms / 1000.0) * self.sr)).exp();
+        let comp_att = (-1.0 / (0.006 * self.sr)).exp();
+        let comp_rel = (-1.0 / (0.075 * self.sr)).exp();
+        let lim_rel = (-1.0 / (0.025 * self.sr)).exp();
+
         // Apply pre-gain + HPF first, then optional RNNoise AI suppression before measuring VAD peak
         for s in samples.iter_mut() {
-            let mut x = *s * pre_gain;
+            let safe = if s.is_finite() { *s } else { 0.0 };
+            let mut x = safe * pre_gain;
             if cfg.hpf_enabled {
                 x = self.hpf.process(x);
             }
@@ -495,52 +575,47 @@ impl MicDspProcessor {
         } else if self.rn_was_enabled {
             self.rn_in.clear();
             self.rn_out.clear();
+            self.rnnoise = None;
             self.rn_was_enabled = false;
         }
 
         // Measure pre-gate frame peak after input gain + HPF (+ RNNoise if enabled)
         let mut pre_peak = 0.0f32;
         for &x in samples.iter() {
-            if x.abs() > pre_peak {
+            if x.is_finite() && x.abs() > pre_peak {
                 pre_peak = x.abs();
             }
         }
         let input_db = linear_to_db(pre_peak);
 
         // Determine gate target based on selected MicInputMode
-        let should_open = if muted || ptm_down {
-            self.gate_hold_samples = 0;
-            self.ptt_hold_samples = 0;
-            false
-        } else {
-            match cfg.input_mode {
-                MicInputMode::AlwaysOpen => true,
-                MicInputMode::PushToTalk => {
-                    if ptt_down {
-                        self.ptt_hold_samples =
-                            ((cfg.ptt_release_ms.clamp(0.0, 600.0) / 1000.0) * self.sr) as u32;
-                        true
-                    } else if self.ptt_hold_samples > 0 {
-                        self.ptt_hold_samples = self.ptt_hold_samples.saturating_sub(frame_len);
-                        true
-                    } else {
-                        false
-                    }
+        let should_open = match cfg.input_mode {
+            MicInputMode::AlwaysOpen => true,
+            MicInputMode::PushToTalk => {
+                if ptt_down {
+                    self.ptt_hold_samples =
+                        ((sanitize_clamp(cfg.ptt_release_ms, 0.0, 600.0, 180.0) / 1000.0) * self.sr) as u32;
+                    true
+                } else if self.ptt_hold_samples > 0 {
+                    self.ptt_hold_samples = self.ptt_hold_samples.saturating_sub(frame_len);
+                    true
+                } else {
+                    false
                 }
-                MicInputMode::VoiceActivity => {
-                    // 3 dB hysteresis prevents chatter around threshold boundary
-                    let open_th = cfg.threshold_db.clamp(-60.0, 0.0);
-                    let close_th = (open_th - 3.0).max(-60.0);
-                    if input_db >= open_th {
-                        self.gate_hold_samples =
-                            ((cfg.gate_hold_ms.clamp(20.0, 800.0) / 1000.0) * self.sr) as u32;
-                        true
-                    } else if self.gate_hold_samples > 0 {
-                        self.gate_hold_samples = self.gate_hold_samples.saturating_sub(frame_len);
-                        true
-                    } else {
-                        input_db >= close_th && self.gate_gain > 0.5
-                    }
+            }
+            MicInputMode::VoiceActivity => {
+                // 3 dB hysteresis prevents chatter around threshold boundary
+                let open_th = sanitize_clamp(cfg.threshold_db, -60.0, 0.0, -38.0);
+                let close_th = (open_th - 3.0).max(-60.0);
+                if input_db >= open_th {
+                    self.gate_hold_samples =
+                        ((sanitize_clamp(cfg.gate_hold_ms, 20.0, 800.0, 180.0) / 1000.0) * self.sr) as u32;
+                    true
+                } else if self.gate_hold_samples > 0 {
+                    self.gate_hold_samples = self.gate_hold_samples.saturating_sub(frame_len);
+                    true
+                } else {
+                    input_db >= close_th && self.gate_gain > 0.5
                 }
             }
         };
@@ -549,13 +624,16 @@ impl MicDspProcessor {
         let mut max_gr_db = 0.0f32;
 
         for s in samples.iter_mut() {
-            let mut x = *s;
+            let mut x = if s.is_finite() { *s } else { 0.0 };
 
             // Smooth gate / PTT envelope (prevents pops/clicks)
             let target_g = if should_open { 1.0 } else { 0.0 };
             let coeff = if target_g > self.gate_gain { gate_att } else { gate_rel };
             self.gate_gain = coeff * self.gate_gain + (1.0 - coeff) * target_g;
-            if self.gate_gain < 1e-5 {
+            if !self.gate_gain.is_finite() || self.gate_gain < 1e-5 {
+                self.gate_gain = 0.0;
+                self.comp_env = 0.0;
+                self.lim_env = 1.0;
                 *s = 0.0;
                 continue;
             }
@@ -568,15 +646,18 @@ impl MicDspProcessor {
                 x = self.eq_high.process(x);
             }
 
-            // Soft-Knee Compressor
+            // Compressor
             if cfg.comp_enabled {
                 let abs_x = x.abs();
                 let c_coeff = if abs_x > self.comp_env { comp_att } else { comp_rel };
                 self.comp_env = c_coeff * self.comp_env + (1.0 - c_coeff) * abs_x;
-                if self.comp_env > comp_thresh && comp_ratio > 1.01 {
+                if !self.comp_env.is_finite() {
+                    self.comp_env = 0.0;
+                }
+                if self.comp_env > comp_thresh && comp_thresh > 1e-6 && comp_ratio > 1.01 {
                     let over_db = 20.0 * (self.comp_env / comp_thresh).log10();
                     let gr_db = over_db * (1.0 - 1.0 / comp_ratio);
-                    if gr_db > max_gr_db {
+                    if gr_db.is_finite() && gr_db > max_gr_db {
                         max_gr_db = gr_db;
                     }
                     x *= db_to_linear(-gr_db);
@@ -587,19 +668,26 @@ impl MicDspProcessor {
             // Apply Mic Bus Fader Gain
             x *= bus_gain;
 
-            // Peak Limiter
+            // Peak Limiter (sample-rate-aware release)
             if cfg.limiter_enabled {
                 let abs_x = x.abs();
-                let needed = if abs_x > lim_ceil { lim_ceil / abs_x } else { 1.0 };
+                let needed = if abs_x > lim_ceil && abs_x > 1e-6 {
+                    lim_ceil / abs_x
+                } else {
+                    1.0
+                };
                 if needed < self.lim_env {
                     self.lim_env = needed;
                 } else {
-                    self.lim_env = self.lim_env * 0.9992 + 0.0008;
+                    self.lim_env = self.lim_env * lim_rel + (1.0 - lim_rel);
+                }
+                if !self.lim_env.is_finite() {
+                    self.lim_env = 1.0;
                 }
                 x *= self.lim_env;
             }
 
-            x = x.clamp(-1.0, 1.0);
+            x = if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 };
             if x.abs() > out_peak {
                 out_peak = x.abs();
             }
@@ -632,19 +720,25 @@ impl AutoDucker {
 
     /// Compute the ducking multiplier for a frame of duration `dt_ms` (e.g. 5, 10, or 20 ms).
     pub fn step_ms(&mut self, cfg: &AutoDuckConfig, mic_active: bool, dt_ms: f32) -> f32 {
+        if !self.current_gain.is_finite() {
+            self.current_gain = 1.0;
+        }
         let target = if cfg.enabled && mic_active {
-            db_to_linear(cfg.amount_db.clamp(-24.0, 0.0))
+            db_to_linear(sanitize_clamp(cfg.amount_db, -24.0, 0.0, -6.0))
         } else {
             1.0
         };
-        let dt = (dt_ms.clamp(1.0, 50.0)) / 1000.0;
+        let dt = sanitize_clamp(dt_ms, 1.0, 50.0, 5.0) / 1000.0;
         let tau = if target < self.current_gain {
-            (cfg.attack_ms.clamp(5.0, 200.0)) / 1000.0
+            sanitize_clamp(cfg.attack_ms, 5.0, 200.0, 25.0) / 1000.0
         } else {
-            (cfg.release_ms.clamp(50.0, 1500.0)) / 1000.0
+            sanitize_clamp(cfg.release_ms, 50.0, 1500.0, 380.0) / 1000.0
         };
         let alpha = (-dt / tau).exp();
         self.current_gain = alpha * self.current_gain + (1.0 - alpha) * target;
+        if !self.current_gain.is_finite() {
+            self.current_gain = 1.0;
+        }
         self.current_gain
     }
 }
@@ -792,44 +886,43 @@ impl ClockDriftAsrc {
         let raw_err = (buffered_frames as f64) - (target_frames as f64);
         self.err_smooth = self.err_smooth * 0.985 + raw_err * 0.015;
 
-        // Deadband +/- 0.45 frame keeps matched clocks untouched at exact 1.000000x.
-        if self.err_smooth.abs() <= 0.45 && self.integrator.abs() < 1e-6 {
-            self.ratio = 1.0;
-            self.phase = 0.0;
-            let last_off = (in_frames - 1) * bpf;
-            for c in 0..ch {
-                self.prev_sample[c] =
-                    i16::from_le_bytes([input[last_off + c * 2], input[last_off + c * 2 + 1]]);
+        // Deadband +/- 0.45 frame keeps matched clocks untouched at exact 1.000000x
+        // and gently relaxes residual integrator back to zero.
+        if self.err_smooth.abs() <= 0.45 {
+            self.integrator *= 0.995;
+            if self.integrator.abs() < 1e-6 {
+                self.integrator = 0.0;
+                self.ratio = 1.0;
+                self.phase = 0.0;
+                let last_off = (in_frames - 1) * bpf;
+                for c in 0..ch {
+                    self.prev_sample[c] =
+                        i16::from_le_bytes([input[last_off + c * 2], input[last_off + c * 2 + 1]]);
+                }
+                self.has_prev = true;
+                out.clear();
+                out.extend_from_slice(&input[..in_frames * bpf]);
+                return in_frames;
             }
-            self.has_prev = true;
-            out.clear();
-            out.extend_from_slice(&input[..in_frames * bpf]);
-            return in_frames;
         }
 
         // PI controller (gentle, click-free): step clamped to +/- 2000 ppm.
         const KP: f64 = 0.000_25;
         const KI: f64 = 0.000_002;
         const MAX_DRIFT: f64 = 0.002;
-        self.integrator = (self.integrator + self.err_smooth * KI).clamp(-MAX_DRIFT, MAX_DRIFT);
+        if self.err_smooth.abs() > 0.45 {
+            self.integrator = (self.integrator + self.err_smooth * KI).clamp(-MAX_DRIFT, MAX_DRIFT);
+        }
         let step = (1.0 + self.err_smooth * KP + self.integrator).clamp(1.0 - MAX_DRIFT, 1.0 + MAX_DRIFT);
         self.ratio = step;
         if (step - 1.0).abs() > 1e-6 {
             self.drift_corrections += 1;
         }
 
-        let read_s = |idx: isize, c: usize| -> f32 {
-            if idx < 0 {
-                if self.has_prev {
-                    self.prev_sample[c] as f32
-                } else {
-                    i16::from_le_bytes([input[c * 2], input[c * 2 + 1]]) as f32
-                }
-            } else {
-                let ui = (idx as usize).min(in_frames - 1);
-                let off = ui * bpf + c * 2;
-                i16::from_le_bytes([input[off], input[off + 1]]) as f32
-            }
+        let read_s = |idx: usize, c: usize| -> f32 {
+            let ui = idx.min(in_frames - 1);
+            let off = ui * bpf + c * 2;
+            i16::from_le_bytes([input[off], input[off + 1]]) as f32
         };
 
         out.clear();
@@ -841,11 +934,11 @@ impl ClockDriftAsrc {
         let mut out_frames = 0usize;
         let max_pos = in_frames as f64;
         while self.phase < max_pos {
-            let i0 = self.phase.floor() as isize;
+            let i0 = self.phase.floor().max(0.0) as usize;
             let frac = (self.phase - i0 as f64) as f32;
             for c in 0..ch {
-                let s0 = read_s(i0 - 1, c);
-                let s1 = read_s(i0, c);
+                let s0 = read_s(i0, c);
+                let s1 = read_s(i0 + 1, c);
                 let sample = (s0 + (s1 - s0) * frac).round().clamp(-32768.0, 32767.0) as i16;
                 out.extend_from_slice(&sample.to_le_bytes());
             }

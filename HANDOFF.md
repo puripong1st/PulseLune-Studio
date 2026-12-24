@@ -1,6 +1,26 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v3.1.0`** (4-Agent Deep Audit Fixes: Sharp BT.709/ICodecAPI/NV12 Video + Zero-Loop/Leak/Freeze + Safe Graceful Exit & Fail-Closed Updater + Obsidian Dark 3-Card Installer)
+## สถานะล่าสุด · 2026-12-24 · **`v3.2.0`** (Full 6-Agent System Audit Fixes + GPU ClearView Privacy Masks + DPAPI Security + Resource Reduction + Deck Pro & Live Mask Editor)
+
+**PulseLune Studio `v3.2.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 87/87 tests passed, `libobs 33.0.3` PASS, Sustained 3s `h264-gpu-0copy` `53.1 fps` / `10.49 Mbps` `gpu0c=True` E2E PASS, OBS DLL deployed on `192.168.1.41`, Headless Edge CDP 10/10 screenshots checked**):
+- **Privacy & GPU Zero-Copy (`h264_mf.rs`, `screen.rs`, `privacy_shield.rs`, `main.rs`, `camera.rs`):** วาดกรอบปิดบัง Obsidian `#070B12` บน GPU (`ID3D11DeviceContext1::ClearView`) ไม่หลุด Zero-Copy, Per-Monitor V2 DPI, ข้าม `DWMWA_CLOAKED`, ตรวจ `exe_name` ก่อน `title_len`, ASCII word-boundary matching, และ `clear_for_privacy()` ฝั่งกล้อง
+- **Security Hardening (`config.rs`, `control_bridge.rs`, `deck.rs`, `server.rs`, `updater.rs`):** **Windows DPAPI (`PLDP1:`)** สำหรับ tokens/PAT/`obs_bridge.json`/Deck devices, PIN ใน URL fragment **`#pin=`**, **5-try PIN lockout (30 s cooldown)**, `abs_diff` future-TTL + trimmed `request_id`, `CMD_TTL_MS = 15 s`, recursive `macro` validation, CSRF `Host`/`Origin`, rejection-sampled PIN, แยก `elevate-copy.ps1` กัน quote injection, ซ่อน `paired_deck_devices` จาก `/api/state`, fail-closed corrupt `settings.json`, ล้าง cache `obs_bridge` + single-flight `DECK_OBS_POLLING`, **แก้ self-deadlock `/api/preflight/network`**, แก้ XSS `renderRules`
+- **CPU / RAM / GPU / Wakeup Cuts (`pulselink-dsp`, `pulselink-proto`, `audio.rs`, `camera.rs`, `video_decoder.rs`, `obs/lib.rs`, `server.rs`):** Lazy `DenoiseState` + `reset_privacy_state()`, `ClockDriftAsrc` deadband relax + forward interp, 24/32-bit int PCM decode, `last_peer_ip` zero-alloc, `LocalMicMonitor` 2s cooldown, `CaptureWorker::Drop`, `Condvar` park บนกล้อง/OBS receiver เมื่อซ่อน, `release_buffers()`, `PLKH(0xFE)->PLKP`, opt-in `StreamVoiceFxEngine` ใน `BUS_MIC`, `obs_module_ver() = 30<<24`, LAN `keep-alive` + `/fonts/*` + `/l10n.js`
+- **UI & Deck Upgrades (`index.html`, `deck.html`, `glass.css`, `l10n.js`, `qr.js`):** `/api/screen/sources`, Live Canvas Mask/Crop drag preview + ลบทีละกรอบ + preserve masks, Privacy Shield Settings UI, Deck permission checkboxes, Multi-page Deck editor + live `s.layout` sync + TH/EN (`l10n.js`), real persisted `lite_mode` (1500 ms poll), `rtt_avg_ms`, ปิดกล้องตัวอย่างเมื่อสลับแท็บ/ซ่อนหน้า, คีย์ลัด (`Ctrl+Shift+M`, `1–5`, `Esc`), QR Rule 3, WCAG AA contrast (`#dc2626`, `#8594a8`), แก้ `.pair > .field + .field` alignment
+- **ผลตรวจจริงเทียบ `v3.1.0`:**
+  - `node --check` ผ่าน 4/4, `l10n.js` **487 keys / 0 dups**, 0 `backdrop-filter: blur()`, 0 emoji
+  - `cargo test --workspace --offline`: **87/87 (0 warnings)** (`6 DSP + 22 OBS + 8 proto + 51 Sender`)
+  - `1080p BENCHMARK`: `CPU_bgra_to_nv12` `66.34 ms` → **`52.22 ms`** (−21.3%) | `GPU_0copy_VP+QSV` `11.63 ms` → **`10.75 ms`** (−7.6%)
+  - `scripts/build.ps1` + Inno Setup 6.7.3: **0 warnings, 0 errors**, `libobs 33.0.3` **PASS** (deploy `192.168.1.41` `match=True`)
+  - **Idle 5s (`48380`):** `cpu=0.0443%` (16 logical), **`ws=19.88 MiB`** (vs `24.24 MiB`, **−18.0%**), **`private=3.74 MiB`** (vs `5.08 MiB`, **−26.4%**)
+  - **Sustained 3s `udp-fec`:** **`frames=135, fps=53.1, kbps=10490, codec=h264-gpu-0copy, gpu0c=True, udp_pkts=2981, 3.52 MB`** (vs `103 frames / 31.5 fps / 8069 kbps` ใน `v3.1.0`, **+68.6% FPS**)
+- **SHA-256 (`v3.2.0`):** Setup `7666eed8c1c3e146eaebb3f3e971d759aa5881ae1b3dcd5f93d7d91e1b735e72`, source.zip `a2c589668900070d635c703ec13bce8e6194de3554fba27e49d79be7a2729ad0`, Sender `bfd192d50c36e1f52a0c3175e9e3c4243116cb4a8a9f180d4ae66d6d1651590a`, OBS DLL `8da80ec1ef9fe8613618553ccc3626b7cefc44f21fe1c2b6ca9b03cf15ec3cb3`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **สำรองก่อนแก้:** `dist/backups/v3.2.0-start/` · ดูรายละเอียดที่ [docs/phases/3.2-full-audit-fixes-and-upgrades.md](docs/phases/3.2-full-audit-fixes-and-upgrades.md)
+- **ข้อจำกัดที่โปร่งใส:** ยังต้องทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`), ไมค์จริง, กล้องจริง, มือถือจริงบน LAN (plain HTTP ไม่ใช่ TLS); `PulseLune-Sender.exe` รุ่นเก่า (`v1.0.0-rc.1`, PID `11448`, idle) ยังเปิดอยู่บนเครื่องนี้ จึงไม่ force-kill; ไบนารียัง unsigned (ตรวจผ่าน `SHA256SUMS.txt`)
+
+---
+
+## ประวัติเดิม · 2026-12-24 · **`v3.1.0`** (4-Agent Deep Audit Fixes: Sharp BT.709/ICodecAPI/NV12 Video + Zero-Loop/Leak/Freeze + Safe Graceful Exit & Fail-Closed Updater + Obsidian Dark 3-Card Installer)
 
 **PulseLune Studio `v3.1.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 86/86 tests passed, `libobs 33.0.3` PASS, Sustained 3s `h264-gpu-0copy` `gpu0c=True` E2E PASS, OBS DLL deployed on `192.168.1.41`**):
 - **ภาพคมชัดระดับ Moonlight & จบกระตุก 4 Hz (`h264_mf.rs`, `video_decoder.rs`, `screen.rs`, `pulselink-proto`, `pulselink-obs/src/lib.rs`):**
