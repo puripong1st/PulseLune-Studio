@@ -134,7 +134,14 @@ pub fn status() -> serde_json::Value {
         "kbps": KBPS.load(Ordering::Relaxed),
         "width": WIDTH.load(Ordering::Relaxed),
         "height": HEIGHT.load(Ordering::Relaxed),
-        "video_codec": if ACTIVE_CODEC.load(Ordering::Relaxed) == 1 { "h264-hw" } else { "jpeg" },
+        "video_codec": match ACTIVE_CODEC.load(Ordering::Relaxed) {
+            1 => "h264-hw",
+            2 => "h264-gpu-0copy",
+            3 => "hevc-gpu-0copy",
+            4 => "hevc-hw",
+            _ => "jpeg",
+        },
+        "gpu_zero_copy": matches!(ACTIVE_CODEC.load(Ordering::Relaxed), 2 | 3),
         "privacy_masks_applied": PRIVACY_MASKS_APPLIED.load(Ordering::Relaxed),
         "privacy_shield_hits": PRIVACY_SHIELD_HITS.load(Ordering::Relaxed),
     })
@@ -589,18 +596,31 @@ impl Capture {
         unsafe {
             let mut device = None;
             let mut context = None;
-            D3D11CreateDevice(
+            let hr = D3D11CreateDevice(
                 &display.adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_FLAG(0),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 None,
                 Some(&mut context),
-            )
-            .map_err(|e| format!("D3D11: {e}"))?;
+            );
+            if hr.is_err() {
+                D3D11CreateDevice(
+                    &display.adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_FLAG(0),
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )
+                .map_err(|e| format!("D3D11: {e}"))?;
+            }
             let device = device.ok_or("Missing D3D11 device")?;
             let context = context.ok_or("Missing D3D11 context")?;
             let duplication = display
@@ -620,6 +640,52 @@ impl Capture {
                 cached_private_rects: Vec::new(),
                 private_rects_at: None,
             })
+        }
+    }
+
+    /// Pure GPU zero-copy capture & encode path (zero staging readback, zero CPU color conversion).
+    /// Returns `Ok(Some((w, h)))` when a hardware Annex-B NAL was emitted into `out_nal`.
+    fn frame_zero_copy(
+        &mut self,
+        studio_cfg: &StudioConfig,
+        cfg: &ScreenConfig,
+        timeout_ms: u32,
+        enc: &mut crate::h264_mf::HwH264Encoder,
+        out_nal: &mut Vec<u8>,
+    ) -> Result<Option<(u16, u16)>, String> {
+        if studio_cfg.panic_active {
+            return Err("Panic Mode active".into());
+        }
+        unsafe {
+            let mut info = Default::default();
+            let mut resource = None;
+            match self
+                .duplication
+                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
+            {
+                Ok(()) => (),
+                Err(e) if e.code().0 as u32 == 0x887A0027 => return Ok(None),
+                Err(e) => return Err(format!("Acquire frame: {e}")),
+            }
+            let res = (|| -> Result<Option<(u16, u16)>, String> {
+                let texture: ID3D11Texture2D = resource
+                    .ok_or("Empty desktop texture")?
+                    .cast()
+                    .map_err(|e| e.to_string())?;
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                texture.GetDesc(&mut desc);
+                if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
+                    return Err("Non-BGRA DXGI texture".into());
+                }
+                let (ow, oh) = scaled_size(desc.Width as usize, desc.Height as usize, cfg.max_width as usize);
+                if enc.encode_d3d11_texture(&texture, desc.Width, desc.Height, out_nal)? && !out_nal.is_empty() {
+                    Ok(Some((ow as u16, oh as u16)))
+                } else {
+                    Ok(None)
+                }
+            })();
+            let _ = self.duplication.ReleaseFrame();
+            res
         }
     }
 
@@ -932,6 +998,8 @@ fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenC
         max_width: extra.max_width,
         quality: extra.quality,
         adaptive: true,
+        codec: studio_cfg.screen.codec.clone(),
+        bitrate_kbps: studio_cfg.screen.bitrate_kbps,
         source_kind: extra.source_kind,
         source_id: source_id.to_string(),
         target_hwnd: extra.target_hwnd,
@@ -949,7 +1017,7 @@ fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenC
 
 #[allow(dead_code)]
 pub fn serve_slot(stream: TcpStream, state: Arc<SharedState>, raw_source_id: &str) {
-    serve_slot_ex(stream, state, raw_source_id, false);
+    serve_slot_ex(stream, state, raw_source_id, false, false);
 }
 
 pub fn serve_slot_ex(
@@ -957,6 +1025,7 @@ pub fn serve_slot_ex(
     state: Arc<SharedState>,
     raw_source_id: &str,
     prefer_h264: bool,
+    prefer_hevc: bool,
 ) {
     let source_id = normalize_source_id(raw_source_id);
     let is_primary = source_id == "primary";
@@ -1027,8 +1096,8 @@ pub fn serve_slot_ex(
     let mut pacing = Pacing::default();
     let mut generation = SESSION.load(Ordering::Acquire);
     let mut hw_enc: Option<crate::h264_mf::HwH264Encoder> = None;
-    let mut hw_enc_size: (u32, u32, u32) = (0, 0, 0);
-    let mut hw_disabled = !prefer_h264;
+    let mut hw_enc_size: (u32, u32, u32, u32, u8) = (0, 0, 0, 0, 0);
+    let mut hw_disabled = !prefer_h264 && !prefer_hevc;
     let mut nal_buf: Vec<u8> = Vec::new();
     let mut cfg = {
         let s = state.config.lock().unwrap();
@@ -1109,6 +1178,87 @@ pub fn serve_slot_ex(
         let requested = cfg.quality;
         let actual = pacing.quality(&cfg);
         cfg.quality = actual;
+        let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
+            "jpeg" => None,
+            "hevc" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+            "h264" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+            "auto" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+            "auto" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+            _ => None,
+        };
+        let can_zero_copy = !hw_disabled
+            && want_codec.is_some()
+            && cfg.source_kind == CaptureSourceKind::Display
+            && cfg.privacy_masks.is_empty()
+            && c.cached_private_rects.is_empty()
+            && c.private_rects_at.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
+        if can_zero_copy {
+            let codec = want_codec.unwrap();
+            let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
+            let (dw, dh) = scaled_size(c.display.width as usize, c.display.height as usize, cfg.max_width as usize);
+            let bitrate = if cfg.bitrate_kbps > 0 {
+                cfg.bitrate_kbps.saturating_mul(1000)
+            } else {
+                ((dw as u32) * (dh as u32) * cfg.fps / 10).clamp(3_000_000, 50_000_000)
+            };
+            let target_key = (dw as u32, dh as u32, cfg.fps, bitrate, codec_id);
+            if hw_enc.is_none() || hw_enc_size != target_key {
+                if let Ok(mut enc) = crate::h264_mf::HwH264Encoder::open_with_device(
+                    codec,
+                    Some(c.device.clone()),
+                    Some(c.context.clone()),
+                    dw as u32,
+                    dh as u32,
+                    cfg.fps,
+                    bitrate,
+                ) {
+                    enc.request_keyframe();
+                    hw_enc = Some(enc);
+                    hw_enc_size = target_key;
+                }
+            }
+            if let Some(enc) = hw_enc.as_mut() {
+                if let Ok(Some((width, height))) = c.frame_zero_copy(&studio_snapshot, &cfg, 16, enc, &mut nal_buf) {
+                    cfg.quality = requested;
+                    if !is_active() || generation != SESSION.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let sent_len = nal_buf.len();
+                    let header = CamFrameHeader {
+                        flags: enc.codec.flag_bit(),
+                        width,
+                        height,
+                        fps: cfg.fps as u16,
+                        sync_offset_ms: 0,
+                        payload_len: sent_len as u32,
+                    };
+                    if stream.write_all(&header.encode()).and_then(|_| stream.write_all(&nal_buf)).is_err() {
+                        break;
+                    }
+                    ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 3 } else { 2 }, Ordering::Relaxed);
+                    pacing.observe(&cfg, tick.elapsed());
+                    if is_primary {
+                        QUALITY.store(actual as u32, Ordering::Relaxed);
+                        FRAMES.fetch_add(1, Ordering::Relaxed);
+                        WIDTH.store(width as u32, Ordering::Relaxed);
+                        HEIGHT.store(height as u32, Ordering::Relaxed);
+                    }
+                    if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
+                        m.frames += 1;
+                        m.width = width as u32;
+                        m.height = height as u32;
+                        m.error.clear();
+                    }
+                    sample_frames += 1;
+                    sample_bytes += sent_len as u64;
+                    heartbeat = Instant::now();
+                    std::thread::sleep(
+                        Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64).saturating_sub(tick.elapsed()),
+                    );
+                    continue;
+                }
+            }
+        }
         let result = c.frame(&studio_snapshot, &cfg, 16);
         cfg.quality = requested;
         match result {
@@ -1119,11 +1269,33 @@ pub fn serve_slot_ex(
                 let mut sent_flags = 0u8;
                 let mut sent_len = c.jpeg.len();
                 let mut used_hw = false;
-                if !hw_disabled {
-                    let target_key = (width as u32, height as u32, cfg.fps);
+                let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
+                    "jpeg" => None,
+                    "hevc" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+                    "h264" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+                    "auto" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+                    "auto" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+                    _ => None,
+                };
+                if !hw_disabled && want_codec.is_some() {
+                    let codec = want_codec.unwrap();
+                    let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
+                    let bitrate = if cfg.bitrate_kbps > 0 {
+                        cfg.bitrate_kbps.saturating_mul(1000)
+                    } else {
+                        ((width as u32) * (height as u32) * cfg.fps / 10).clamp(3_000_000, 50_000_000)
+                    };
+                    let target_key = (width as u32, height as u32, cfg.fps, bitrate, codec_id);
                     if hw_enc.is_none() || hw_enc_size != target_key {
-                        let bitrate = ((width as u32) * (height as u32) * cfg.fps / 12).clamp(2_000_000, 18_000_000);
-                        match crate::h264_mf::HwH264Encoder::open(width as u32, height as u32, cfg.fps, bitrate) {
+                        match crate::h264_mf::HwH264Encoder::open_with_device(
+                            codec,
+                            Some(c.device.clone()),
+                            Some(c.context.clone()),
+                            width as u32,
+                            height as u32,
+                            cfg.fps,
+                            bitrate,
+                        ) {
                             Ok(mut enc) => {
                                 enc.request_keyframe();
                                 let _ = enc.dimensions();
@@ -1143,12 +1315,9 @@ pub fn serve_slot_ex(
                                 sent_flags = enc.codec.flag_bit();
                                 sent_len = nal_buf.len();
                                 used_hw = true;
-                                ACTIVE_CODEC.store(1, Ordering::Relaxed);
+                                ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
                             }
-                            Ok(_) => {
-                                // Warming up pipeline; skip sending duplicate JPEG frame on first frame.
-                                continue;
-                            }
+                            Ok(_) => continue,
                             Err(_) => {
                                 hw_enc = None;
                                 hw_disabled = true;

@@ -1,6 +1,18 @@
 # PulseLune Studio · Windows
 
-รุ่นปัจจุบัน: **`v2.1.0`** (Latest Release) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+รุ่นปัจจุบัน: **`v2.2.0`** (Latest Release) · รายการตรวจสองเครื่องจริง: [two-pc-checklist.md](docs/two-pc-checklist.md) · รายงานส่งต่อ: [HANDOFF.md](HANDOFF.md)
+
+## สิ่งใหม่ใน `v2.2.0` (Phase 2.2A — True Zero-Copy GPU Video Pipeline)
+- **True Zero-Copy GPU Video Pipeline:** แปลงสี BGRA→NV12 และสเกลบน **`ID3D11VideoProcessor`** (พร้อม GPU-to-GPU `CopyResource` fallback) ส่งตรงเข้า **`MFCreateDXGISurfaceBuffer`** บน `IMFDXGIDeviceManager` ที่แชร์ device กับ DXGI Desktop Duplication — **Zero CPU Readback** (เฉพาะเฟรมที่ไม่มี Privacy Mask; ถ้ามีกรอบปิดบังจะ fallback มาปิดบังบน CPU เพื่อความปลอดภัย)
+- **Benchmark จริง 1080p (i5-12500H / Intel UHD Graphics, debug build):** CPU `bgra_to_nv12` = **`43.36 ms/frame`** → GPU 0-Copy `VP + QSV` = **`9.49 ms/frame`** (**เร็วขึ้น ~4.6×**, `emitted=8/8`, `err=None`)
+- **Live `/stream/screen` จริง (1920×1200):** `video_codec: "h264-gpu-0copy"`, `gpu_zero_copy: true`, `kbps: 1254`, `error: ""`
+- **Codec / FPS / Bitrate Controls:** เลือก `auto` / `hevc` / `h264` / `jpeg`, รองรับ **60 / 90 / 120 FPS**, Manual Bitrate **0–100 Mbps** (`0` = auto), และ Sparkline ปรับสเกลตาม FPS/Mbps อัตโนมัติ
+- **OBS Plugin HEVC Negotiation:** ส่ง header `X-PulseLune-HEVC: 1` คู่กับ `X-PulseLune-H264: 1` และ auto-fallback เป็น `jpeg` อย่างปลอดภัยหากเครื่องเกมไม่มี HEVC HW MFT
+- **ผลตรวจจริง:** `cargo test` **82/82 (0 warnings)**, Release & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E (`48380`) + live `h264-gpu-0copy` **PASS**
+
+---
+
+## ประวัติเดิม · **`v2.1.0`**
 
 ## สิ่งใหม่ใน `v2.1.0`
 - **PulseLune Deck Pro (มือถือ):** Touch Faders (Game/Chat/Music/Mic 0–200%), VU Meters สด, **Wake Lock กันจอดับ**, Haptic feedback, แถบสถานะ `Codec`/`FPS`/`Mbps`/`Mic Gate`/`Shield`, ไฟเรืองแสงปุ่มที่ทำงานอยู่, Smart Adaptive Polling 500ms (หยุดทันทีเมื่อพับจอ)

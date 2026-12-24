@@ -310,3 +310,20 @@
 - ผลตรวจจริง: `node --check` ผ่านครบ 4 ไฟล์, `cargo test --workspace --offline` **82/82 (0 warnings)**, release build & Inno Setup **0 warnings**, `libobs 33.0.3` **PASS**, Live E2E (`48380`) **PASS**
 - SHA-256: Setup `00de73626d1499bd221d8f51d1eafbe60496fff70c30bc0d9f40caa5746e3660`, source.zip `fe20ebec6870cf49aa4b205500a34ab71e35edddcee5e64e51f68b48bdf5d290`, Sender `331b5d70ad7ca58116971d0711ffcfc446690873a54988988fdf198f0ae67d0c`, OBS DLL `fba9a49375b2ca2df785d8aeae7e38867c2c63561847f50f6be610040518aba9`
 - สำรองก่อนแก้ไว้ที่ `dist/backups/v2.1.0-start/`
+
+## 2026-12-24 · **`v2.2.0`** · Phase 2.2A — True Zero-Copy GPU Video Pipeline
+- **Backend (`h264_mf.rs`, `screen.rs`, `config.rs`, `server.rs`, `pulselink-obs/src/lib.rs`):**
+  - เพิ่ม `GpuColorConverter` (`ID3D11VideoDevice` + `ID3D11VideoProcessor`) แปลง BGRA→NV12 และสเกลบน GPU พร้อม GPU-to-GPU `CopyResource` fallback เมื่อ texture ขาด `D3D11_BIND_RENDER_TARGET` (ไม่ดึงกลับ CPU)
+  - เพิ่ม `HwH264Encoder::open_with_device` และ `encode_d3d11_texture` (`MFCreateDXGISurfaceBuffer`) แชร์ `ID3D11Device`/`Context` กับ DXGI Desktop Duplication
+  - เพิ่ม `ScreenConfig::codec` (`auto`/`h264`/`hevc`/`jpeg`), `ScreenConfig::bitrate_kbps` (`0` = auto หรือ `2_000..=100_000`), รองรับ FPS `15/24/30/60/90/120`
+  - `server.rs` และ `pulselink-obs/src/lib.rs` รองรับ `X-PulseLune-HEVC: 1` คู่กับ `X-PulseLune-H264: 1` และเปิดเผย `screen.gpu_zero_copy` / `screen.video_codec`
+- **UI (`ui/index.html`, `ui/l10n.js`):** เพิ่ม `90`/`120 FPS`, `#videoCodec`, `#bitrateMbps`, ป้าย `H.264 0-Copy`/`HEVC 0-Copy`/`HW H.264`/`HW HEVC`/`JPEG`, Sparkline auto-scale และคำแปล EN ครบ
+- **ผลตรวจจริง:**
+  - `node --check` + inline `<script>` syntax check: ผ่านครบ (`index.html`, `deck.html`, `l10n.js`, `qr.js`)
+  - `cargo test --workspace --offline`: **82/82 (0 warnings)** (5 DSP + 22 OBS + 5 proto + 50 Sender) — `1080p BENCHMARK -> CPU_bgra_to_nv12=43.36 ms/frame | GPU_0copy_VP+QSV=9.49 ms/frame | emitted=8 | err=None`
+  - `scripts/build.ps1`: Release **0 warnings** (56.34s), Inno Setup **0 warnings** (3.41s)
+  - `libobs 33.0.3`: โหลด `pulselune-obs.dll` `v2.2.0` ครบ 4 รายการ + Tools panel (อัปเดต `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` ตรง SHA-256)
+  - Live E2E (พอร์ตแยก `48380`): `version == "2.2.0"`, `gpu_zero_copy` present, `120/hevc/15000` บันทึกผ่าน, reject `av9`/`77`/`999999`, `/api/screen/preview` `200 image/jpeg` (`9,747 B`), `/api/hardware/encoders` `200`, `/api/preflight/live` `200`, LAN `/api/obs/status` `403`, live `/stream/screen` → **`video_codec: "h264-gpu-0copy", gpu_zero_copy: true, kbps: 1254, frames: 11, error: ""`** (ส่วน `hevc` ไม่มี HW MFT บนเครื่องนี้จึง fallback `jpeg` อย่างปลอดภัย)
+- **SHA-256:** Setup `5d40486be5b85f5d71afda66f5f7f66bdd6c19de89ebf43cddf45ba16a6badb5`, source.zip `f9f53e6f785332bf1ac35f0d8f7d65a07cd5e04ce4afa93301f9234b9b6a401e`, Sender `d29f6330b8f964177fb93a5cfc199856e6c8e56e16a9fed2adb1bf2f3b7cec28`, OBS DLL `88952b4db83fa8071900ffb03338c7c9152d8d91758e924f6453e0d9417c7d5c`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **สำรองก่อนแก้:** `dist/backups/v2.2.0-start/` · **ข้อจำกัด:** ยังต้องทดสอบ 2 เครื่องจริง, การ์ดจอ NVENC/AMD AMF และ HEVC HW MFT จริง, ไมค์จริง, OBS GUI, และรัน `Setup.exe` (UAC) เพื่อแทนที่ Sender รุ่นเก่า (`1.0.0-rc.1`, PID 7148)
+- **ขั้นถัดไป:** Phase 2.2B (UDP Video + FEC + PLI keyframe recovery) / Phase 2.2C (Audio ASRC clock-drift compensation)

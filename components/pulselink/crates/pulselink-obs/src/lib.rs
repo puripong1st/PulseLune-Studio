@@ -996,7 +996,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         };
         let caps = pulselink_proto::video_capabilities_flags(true);
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nConnection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nX-PulseLune-HEVC: 1\r\nConnection: close\r\n\r\n"
         );
         if stream.write_all(req.as_bytes()).is_err() || !skip_http_headers(&mut stream, &shared) {
             thread::sleep(Duration::from_millis(500));

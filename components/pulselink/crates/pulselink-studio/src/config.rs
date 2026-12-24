@@ -255,6 +255,10 @@ impl ScreenSlotConfig {
     }
 }
 
+fn default_video_codec() -> String {
+    "auto".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenConfig {
     pub display: String,
@@ -263,6 +267,10 @@ pub struct ScreenConfig {
     pub quality: u8,
     #[serde(default = "default_true")]
     pub adaptive: bool,
+    #[serde(default = "default_video_codec")]
+    pub codec: String, // "auto" | "h264" | "hevc" | "jpeg"
+    #[serde(default)]
+    pub bitrate_kbps: u32, // 0 = auto, or 2000..=100000
     #[serde(default)]
     pub source_kind: CaptureSourceKind,
     #[serde(default = "default_primary_source_id")]
@@ -297,6 +305,8 @@ impl Default for ScreenConfig {
             max_width: 1920,
             quality: 85,
             adaptive: true,
+            codec: default_video_codec(),
+            bitrate_kbps: 0,
             source_kind: CaptureSourceKind::Display,
             source_id: default_primary_source_id(),
             target_hwnd: 0,
@@ -315,9 +325,11 @@ impl Default for ScreenConfig {
 
 impl ScreenConfig {
     pub fn valid(&self) -> bool {
-        matches!(self.fps, 15 | 24 | 30 | 60)
+        matches!(self.fps, 15 | 24 | 30 | 60 | 90 | 120)
             && matches!(self.max_width, 1280 | 1920 | 2560 | 3840)
             && (50..=95).contains(&self.quality)
+            && matches!(self.codec.as_str(), "auto" | "h264" | "hevc" | "jpeg")
+            && (self.bitrate_kbps == 0 || (2_000..=100_000).contains(&self.bitrate_kbps))
             && self.display.len() <= 128
             && self.target_exe.len() <= 260
             && self.target_title.len() <= 512

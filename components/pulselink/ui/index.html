@@ -79,7 +79,11 @@
    <label class="switch"><input id="adaptive" type="checkbox">ปรับคุณภาพอัตโนมัติเมื่อส่งภาพไม่ทัน</label>
    <details><summary>ตั้งค่าภาพขั้นสูง</summary><div class="pair">
      <div class="field"><label for="width">ความกว้างสูงสุด</label><select id="width"><option value="1280">1280 px</option><option value="1920">1920 px</option><option value="2560">2560 px</option><option value="3840">3840 px</option></select></div>
-     <div class="field"><label for="fps">เฟรมต่อวินาที</label><select id="fps"><option value="15">15 FPS</option><option value="24">24 FPS</option><option value="30">30 FPS</option><option value="60">60 FPS</option></select></div>
+     <div class="field"><label for="fps">เฟรมต่อวินาที</label><select id="fps"><option value="15">15 FPS</option><option value="24">24 FPS</option><option value="30">30 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option></select></div>
+    </div>
+    <div class="pair" style="margin-top:8px">
+     <div class="field"><label for="videoCodec">ตัวเข้ารหัส (Codec)</label><select id="videoCodec"><option value="auto">อัตโนมัติ (แนะนำ · GPU 0-Copy)</option><option value="hevc">HEVC / H.265 Hardware</option><option value="h264">H.264 Hardware</option><option value="jpeg">CPU JPEG fallback</option></select></div>
+     <div class="field"><label for="bitrateMbps">บิตเรต (Mbps · 0 = อัตโนมัติ)</label><input id="bitrateMbps" type="number" min="0" max="100" step="1" value="0"></div>
     </div>
     <div class="field"><label for="quality">คุณภาพ JPEG</label><div class="range-line"><input id="quality" type="range" min="50" max="95" value="85"><output id="qualityValue">85</output></div><div class="hint">ค่าสูงใช้เครือข่ายและ CPU มากขึ้น</div></div></details>
   </div>
@@ -449,15 +453,18 @@ function renderStatus(s){
   $("actualSize").textContent=sc.width+" × "+sc.height;
   $("actualFps").textContent=sc.fps+" fps";
   $("actualRate").textContent=(sc.kbps/1000).toFixed(1)+" Mbps";
-  const codecTag=sc.video_codec==="h264-hw"?"HW H.264":"JPEG";
+  const codecMap={"h264-gpu-0copy":"H.264 0-Copy","hevc-gpu-0copy":"HEVC 0-Copy","h264-hw":"HW H.264","hevc-hw":"HW HEVC","jpeg":"JPEG"};
+  const codecTag=codecMap[sc.video_codec]||sc.video_codec||"JPEG";
   $("actualQuality").textContent=codecTag+" · Q"+(sc.effective_quality||s.config.screen.quality);
   if($("shieldCount"))$("shieldCount").textContent=String(sc.privacy_shield_hits||0);
   if(!window.__plSpark)window.__plSpark=[];
   window.__plSpark.push({fps:Number(sc.fps)||0,mbps:(Number(sc.kbps)||0)/1000});
   if(window.__plSpark.length>40)window.__plSpark.shift();
+  const fpsMax=Math.max(60,Number($("fps").value)||60);
+  const mbpsMax=Math.max(20,Math.ceil(Math.max(...window.__plSpark.map(x=>x.mbps),20)/5)*5);
   const pts=(arr,fn,max)=>arr.map((v,i)=>`${(i/Math.max(1,arr.length-1)*240).toFixed(1)},${(40-Math.min(1,fn(v)/max)*36).toFixed(1)}`).join(" ");
-  if($("sparkFps"))$("sparkFps").setAttribute("points",pts(window.__plSpark,x=>x.fps,60));
-  if($("sparkMbps"))$("sparkMbps").setAttribute("points",pts(window.__plSpark,x=>x.mbps,20));
+  if($("sparkFps"))$("sparkFps").setAttribute("points",pts(window.__plSpark,x=>x.fps,fpsMax));
+  if($("sparkMbps"))$("sparkMbps").setAttribute("points",pts(window.__plSpark,x=>x.mbps,mbpsMax));
  }
  if(!window.__plPeakHold)window.__plPeakHold={};
  for(const row of document.querySelectorAll("[data-meter]")){
@@ -470,7 +477,7 @@ function renderStatus(s){
   const dbEl=row.parentElement?.parentElement?.querySelector(".db-readout");
   if(dbEl){const db=value>0.0005?(20*Math.log10(value)).toFixed(1)+" dB":"-∞ dB";dbEl.textContent=k==="mic_peak"?`${db} · Gate ${s.mic_gate_open?"OPEN":"CLOSED"} · GR ${(Number(s.mic_comp_gr_db)||0).toFixed(1)} · Duck ${(Number(s.duck_gain)||1).toFixed(2)}`:db}
  }}
-function initForm(s){const c=s.config;PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||30);$("quality").value=sc.quality||85;$("qualityValue").textContent=$("quality").value;$("target").value=c.target_ip==="auto"?"":c.target_ip;$("netTarget").value=$("target").value;if($("captureKind")){$("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";}
+function initForm(s){const c=s.config;PulseLocale.set(c.lang);$("language").value=c.lang==="en"?"en":"th";const sc=c.screen||{};$("adaptive").checked=sc.adaptive!==false;$("width").value=String(sc.max_width||1920);$("fps").value=String(sc.fps||30);$("quality").value=sc.quality||85;if($("videoCodec"))$("videoCodec").value=sc.codec||"auto";if($("bitrateMbps"))$("bitrateMbps").value=String(Math.round((Number(sc.bitrate_kbps)||0)/1000));$("qualityValue").textContent=$("quality").value;$("target").value=c.target_ip==="auto"?"":c.target_ip;$("netTarget").value=$("target").value;if($("captureKind")){$("captureKind").value=sc.source_kind||"display";$("windowPickWrap").hidden=$("captureKind").value!=="window";}
  const profiles=(c.profiles||[]).map(p=>({value:p.id,label:c.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)}));options($("profile"),profiles,c.active_profile);options($("gameProfile"),profiles,c.active_profile);
  renderMicDevices(s);
  options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(s.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],c.camera.device_sym_link||"");
@@ -544,9 +551,11 @@ function saveScreen(){
  if(!displayReady)return Promise.reject(Error("กรุณาเลือกจอที่พร้อมใช้งาน"));
  const kind=$("captureKind").value||"display";
  const winOpt=$("targetWindow").selectedOptions[0];
+ const brMbps=Math.max(0,Math.min(100,Math.round(Number($("bitrateMbps")?.value)||0)));
  const data={
   target_ip:ip||"auto",display:$("display").value,max_width:Number($("width").value),fps:Number($("fps").value),
   quality:Number($("quality").value),adaptive:$("adaptive").checked,source_kind:kind,
+  codec:$("videoCodec")?.value||"auto",bitrate_kbps:brMbps===0?0:Math.max(2000,brMbps*1000),
   target_hwnd:kind==="window"?Number(winOpt?.value||0):0,
   target_exe:kind==="window"?(winOpt?.dataset.exe||""):"",
   target_title:kind==="window"?(winOpt?.dataset.title||""):"",
@@ -573,7 +582,7 @@ for(const b of document.querySelectorAll("[data-preset]"))b.onclick=()=>{
  changed();
 };
 $("quality").oninput=()=>$("qualityValue").textContent=$("quality").value;
-for(const id of ["display","width","fps","quality","adaptive","target"])$(id).onchange=changed;
+for(const id of ["display","width","fps","quality","adaptive","target","videoCodec","bitrateMbps"])$(id).onchange=changed;
 $("start").onclick=()=>run(async()=>{
  if(!validIp($("target").value.trim())){$("target").focus();throw Error("กรุณาระบุ IPv4 ของเครื่อง OBS ก่อน")}
  changing=true;$("start").disabled=true;

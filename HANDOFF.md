@@ -1,6 +1,18 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v2.1.0`** (Deck Touch Mixer + Visual Crop/Mask + Pro Audio Readouts)
+## สถานะล่าสุด · 2026-12-24 · **`v2.2.0`** (Phase 2.2A — True Zero-Copy GPU Video Pipeline)
+
+**PulseLune Studio `v2.2.0`** เสร็จสมบูรณ์ (**0 compiler warnings, 0 Inno Setup warnings, 82/82 tests passed, Live E2E & GPU 0-Copy Stream PASS**):
+- **True Zero-Copy GPU Video Pipeline (`h264_mf.rs`, `screen.rs`):** แปลงสี BGRA→NV12 และสเกลบน **GPU `ID3D11VideoProcessor`** (พร้อม GPU-to-GPU `CopyResource` fallback เมื่อ texture ขาด `D3D11_BIND_RENDER_TARGET`) → ส่งเข้า **`MFCreateDXGISurfaceBuffer`** บน `IMFDXGIDeviceManager` ที่แชร์ device เดียวกับ DXGI Desktop Duplication (**Zero CPU Readback**)
+- **Benchmark จริง 1080p (i5-12500H / Intel UHD Graphics, debug build):** CPU `bgra_to_nv12` = **`43.36 ms/frame`** → GPU 0-Copy `VP + QSV` = **`9.49 ms/frame`** (**เร็วขึ้น ~4.6×**, `emitted=8/8`, `err=None`)
+- **Live `/stream/screen` จริงบน 1920×1200:** `video_codec: "h264-gpu-0copy"`, `gpu_zero_copy: true`, `kbps: 1254`, `frames: 11`, `error: ""` (ส่วน `hevc` บนเครื่องนี้ไม่มี HEVC HW MFT จึง fallback เป็น `jpeg` อย่างปลอดภัยโดยไม่ค้าง/ไม่จอดำ)
+- **Codec / FPS / Bitrate Selector (`config.rs`, `server.rs`, `pulselink-obs/src/lib.rs`, `ui/index.html`, `ui/l10n.js`):** เลือก `auto`/`hevc`/`h264`/`jpeg`, FPS `15/24/30/60/90/120`, Manual Bitrate `0..100 Mbps` (0 = auto), แจ้ง header `X-PulseLune-HEVC: 1` คู่กับ `X-PulseLune-H264: 1`, Sparkline ปรับสเกลอัตโนมัติตาม FPS/Mbps
+- **SHA-256 (`v2.2.0`):** Setup `5d40486be5b85f5d71afda66f5f7f66bdd6c19de89ebf43cddf45ba16a6badb5`, source.zip `f9f53e6f785332bf1ac35f0d8f7d65a07cd5e04ce4afa93301f9234b9b6a401e`, Sender `d29f6330b8f964177fb93a5cfc199856e6c8e56e16a9fed2adb1bf2f3b7cec28`, OBS DLL `88952b4db83fa8071900ffb03338c7c9152d8d91758e924f6453e0d9417c7d5c`, notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **ถัดไป (ถ้าต้องการต่อ):** Phase **2.2B** (UDP Video + FEC + PLI keyframe recovery เพื่อตัด TCP HoL blocking บน Wi-Fi) และ Phase **2.2C** (Audio Clock-Drift ASRC ±1 ms สำหรับไลฟ์ 8+ ชม.) · ผู้ใช้รัน `PulseLune-Studio-2.2.0-Setup.exe` (UAC) เพื่ออัปเกรด `PulseLune-Sender.exe` รุ่นเก่า (`1.0.0-rc.1`, PID 7148)
+
+---
+
+## ประวัติเดิม · **`v2.1.0`** (Deck Touch Mixer + Visual Crop/Mask + Pro Audio Readouts)
 
 **PulseLune Studio `v2.1.0`** เสร็จสมบูรณ์ (**0 warnings, 82/82 tests passed, Live E2E PASS**):
 - **Mobile Deck Pro (`ui/deck.html`):** Touch Faders (Game/Chat/Music/Mic 0–200%), VU meters, Wake Lock กันจอดับ, Haptic feedback, live health bar (`Codec`/`FPS`/`Mbps`/`Mic Gate`/`Shield`), active glow, Smart Adaptive Polling 500ms

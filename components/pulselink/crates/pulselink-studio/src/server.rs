@@ -259,13 +259,14 @@ mod authority_tests {
 fn read_http_request_with_auth(
     stream: &mut TcpStream,
     buf: &mut Vec<u8>,
-) -> Option<(String, String, String, bool, Option<String>, bool)> {
+) -> Option<(String, String, String, bool, Option<String>, bool, bool)> {
     let mut chunk = [0u8; 4096];
     let mut header_end = None;
     let mut content_len = 0usize;
     let mut keep_alive = true;
     let mut bearer: Option<String> = None;
     let mut prefer_h264 = false;
+    let mut prefer_hevc = false;
 
     loop {
         if header_end.is_none() {
@@ -292,6 +293,8 @@ fn read_http_request_with_auth(
                             }
                         } else if kl.eq_ignore_ascii_case("x-pulselune-h264") {
                             prefer_h264 = v.trim() == "1";
+                        } else if kl.eq_ignore_ascii_case("x-pulselune-hevc") {
+                            prefer_hevc = v.trim() == "1";
                         } else if kl.eq_ignore_ascii_case("content-length") {
                             content_len = v.trim().parse().ok()?;
                             if content_len > 262_144 { return None; }
@@ -335,7 +338,7 @@ fn read_http_request_with_auth(
     }
     let body = String::from_utf8_lossy(&buf[hend..total]).into_owned();
     buf.drain(..total);
-    Some((method, path, body, keep_alive, bearer, prefer_h264))
+    Some((method, path, body, keep_alive, bearer, prefer_h264, prefer_hevc))
 }
 
 fn url_decode_simple(s: &str) -> String {
@@ -509,7 +512,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
     let mut rx_buf = Vec::with_capacity(4096);
 
     loop {
-        let Some((method, raw_path, body, keep_alive, bearer, prefer_h264)) =
+        let Some((method, raw_path, body, keep_alive, bearer, prefer_h264, prefer_hevc)) =
             read_http_request_with_auth(&mut stream, &mut rx_buf)
         else {
             return;
@@ -559,7 +562,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
             if authorized && method == "GET" && path == "/stream/screen" {
                 let src = pulselink_proto::extract_query_param(query, "source").unwrap_or("primary");
-                screen::serve_slot_ex(stream, state, src, prefer_h264);
+                screen::serve_slot_ex(stream, state, src, prefer_h264, prefer_hevc);
                 return;
             }
             if authorized && method == "GET" && path == "/api/state" {
@@ -585,7 +588,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             }
             ("GET", "/stream/screen") => {
                 let src = pulselink_proto::extract_query_param(query, "source").unwrap_or("primary");
-                screen::serve_slot_ex(stream, state, src, prefer_h264);
+                screen::serve_slot_ex(stream, state, src, prefer_h264, prefer_hevc);
                 return;
             }
             ("GET", "/api/hardware/encoders") => {
