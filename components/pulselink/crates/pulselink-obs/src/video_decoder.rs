@@ -162,23 +162,39 @@ unsafe fn read_nv12_geometry(mt: &IMFMediaType, fallback_w: usize, fallback_h: u
     (disp_w, disp_h, coded_h, stride, bottom_up)
 }
 
-unsafe fn create_d3d11_for_decode() -> Option<(ID3D11Device, ID3D11DeviceContext, IMFDXGIDeviceManager)> {
+unsafe fn create_d3d11_for_decode(
+    obs_adapter: Option<&windows::Win32::Graphics::Dxgi::IDXGIAdapter1>,
+) -> Option<(ID3D11Device, ID3D11DeviceContext, IMFDXGIDeviceManager)> {
     let flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     let levels = [D3D_FEATURE_LEVEL_11_0];
     let mut dev = None;
     let mut ctx = None;
-    D3D11CreateDevice(
-        None,
-        D3D_DRIVER_TYPE_HARDWARE,
-        None,
-        flags,
-        Some(&levels),
-        D3D11_SDK_VERSION,
-        Some(&mut dev),
-        None,
-        Some(&mut ctx),
-    )
-    .ok()?;
+    let hr = if let Some(ad) = obs_adapter {
+        D3D11CreateDevice(
+            ad,
+            windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
+            None,
+            flags,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&mut dev),
+            None,
+            Some(&mut ctx),
+        )
+    } else {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            None,
+            flags,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&mut dev),
+            None,
+            Some(&mut ctx),
+        )
+    };
+    hr.ok()?;
     let dev = dev?;
     let ctx = ctx?;
     if let Ok(mt) = dev.cast::<ID3D11Multithread>() {
@@ -327,10 +343,33 @@ pub struct MfVideoDecoder {
     _teardown: MfComGuard,
 }
 
-/// Lazily checks once whether this Windows PC has a working HEVC decoder MFT (avoiding black/frozen streams).
+/// Fast lazy check whether this PC supports HEVC hardware decode (DXVA probe first, then MF check).
 pub fn hevc_decode_supported() -> bool {
     static HEVC_OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *HEVC_OK.get_or_init(|| MfVideoDecoder::open_with_fps(VideoCodec::Hevc, 1920, 1080, 60).is_ok())
+    *HEVC_OK.get_or_init(|| {
+        unsafe {
+            if let Some((dev, _, _)) = create_d3d11_for_decode(None) {
+                if !crate::d3d11_zerocopy::probe_hevc_dxva_on_device(&dev) {
+                    return false;
+                }
+            }
+        }
+        MfVideoDecoder::open_with_fps(VideoCodec::Hevc, 1920, 1080, 60).is_ok()
+    })
+}
+
+/// Zero-readback GPU frame returned directly from `IMFDXGIBuffer` (for `D3D11ZeroCopy`).
+pub struct D3D11DecodedFrame {
+    pub tex: ID3D11Texture2D,
+    pub subresource_idx: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub enum DecodeD3dResult {
+    Gpu(D3D11DecodedFrame),
+    CpuNv12(usize, usize),
+    None,
 }
 
 impl MfVideoDecoder {
@@ -339,6 +378,16 @@ impl MfVideoDecoder {
     }
 
     pub fn open_with_fps(codec: VideoCodec, width: u32, height: u32, fps: u32) -> Result<Self, String> {
+        Self::open_with_adapter(codec, width, height, fps, None)
+    }
+
+    pub fn open_with_adapter(
+        codec: VideoCodec,
+        width: u32,
+        height: u32,
+        fps: u32,
+        obs_adapter: Option<&windows::Win32::Graphics::Dxgi::IDXGIAdapter1>,
+    ) -> Result<Self, String> {
         let w = (width & !1).max(16);
         let h = (height & !1).max(16);
         let fps_hint = fps.clamp(1, 240);
@@ -356,21 +405,20 @@ impl MfVideoDecoder {
                 return Err(format!("MFStartup: {e}"));
             }
 
-            let d3d_triple = create_d3d11_for_decode();
+            let d3d_triple = create_d3d11_for_decode(obs_adapter);
             // Order:
-            // 1. Sync MFT (Microsoft Video Decoder MFT supports DXVA2/D3D11VA hardware when given IMFDXGIDeviceManager!)
-            // 2. Async HW MFT (vendor QSV/NVDEC/AMF decoders if sync HW unavailable)
-            // 3. Pure SW sync fallback
+            // 1. Vendor HW Sync MFT
+            // 2. Vendor HW Async MFT (QSV / NVDEC / AMF lowest-latency D3D11VA)
+            // 3. Microsoft Sync MFT (DXVA/D3D11VA accelerated when bound to IMFDXGIDeviceManager)
             let mut candidates: Vec<(IMFTransform, bool)> = Vec::with_capacity(3);
             if let Some(m) = enum_first_mft(&subtype, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER) {
                 candidates.push((m, false));
             }
-            if let Some(m) = enum_first_mft(&subtype, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER) {
-                // Microsoft H264/HEVC Decoder MFT is returned here and accelerates via D3D11 when bound!
-                candidates.push((m, false));
-            }
             if let Some(m) = enum_first_mft(&subtype, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER) {
                 candidates.push((m, true));
+            }
+            if let Some(m) = enum_first_mft(&subtype, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER) {
+                candidates.push((m, false));
             }
 
             let mut last_err = format!("No {codec:?} decoder MFT found");
@@ -613,6 +661,55 @@ impl MfVideoDecoder {
         self.decode_annexb_nv12_ex(nal, y_out, uv_out, false)
     }
 
+    pub fn d3d_pair(&self) -> Option<(ID3D11Device, ID3D11DeviceContext)> {
+        Some((self.d3d_device.clone()?, self.d3d_context.clone()?))
+    }
+
+    /// Decode returning raw `IMFDXGIBuffer` GPU texture directly (0 CPU copies!) when available,
+    /// falling back to CPU NV12 planes only for non-DXGI software MFT outputs.
+    pub fn decode_annexb_d3d11_or_nv12(
+        &mut self,
+        nal: &[u8],
+        is_keyframe: bool,
+        skip_output: bool,
+        y_out: &mut Vec<u8>,
+        uv_out: &mut Vec<u8>,
+    ) -> Result<DecodeD3dResult, String> {
+        if nal.is_empty() {
+            return Ok(DecodeD3dResult::None);
+        }
+        unsafe {
+            let Some(buf) = self.feed_and_pull_buf(nal, is_keyframe, skip_output)? else {
+                return Ok(DecodeD3dResult::None);
+            };
+            if skip_output {
+                return Ok(DecodeD3dResult::None);
+            }
+            if let Ok(dxgi_buf) = buf.cast::<IMFDXGIBuffer>() {
+                let mut raw_tex: *mut std::ffi::c_void = std::ptr::null_mut();
+                if dxgi_buf.GetResource(&ID3D11Texture2D::IID, &mut raw_tex).is_ok()
+                    && !raw_tex.is_null()
+                {
+                    let tex = ID3D11Texture2D::from_raw(raw_tex);
+                    let subresource_idx = dxgi_buf.GetSubresourceIndex().unwrap_or(0);
+                    let dw = (self.display_width & !1) as u32;
+                    let dh = (self.display_height & !1) as u32;
+                    return Ok(DecodeD3dResult::Gpu(D3D11DecodedFrame {
+                        tex,
+                        subresource_idx,
+                        width: dw,
+                        height: dh,
+                    }));
+                }
+            }
+            if self.copy_buf_to_nv12(&buf, y_out, uv_out) {
+                Ok(DecodeD3dResult::CpuNv12(self.display_width & !1, self.display_height & !1))
+            } else {
+                Ok(DecodeD3dResult::None)
+            }
+        }
+    }
+
     pub fn decode_annexb_nv12_ex(
         &mut self,
         nal: &[u8],
@@ -624,100 +721,7 @@ impl MfVideoDecoder {
             return Ok(None);
         }
         unsafe {
-            let need = nal.len() as u32;
-            if self.in_buf.is_none() || self.in_buf_cap < need {
-                let cap = need.max(64 * 1024).next_power_of_two().min(16 * 1024 * 1024);
-                let mem = MFCreateMemoryBuffer(cap).map_err(|e| e.to_string())?;
-                let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
-                sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
-                self.in_buf = Some(mem);
-                self.in_sample = Some(sample);
-                self.in_buf_cap = cap;
-            }
-            let mem = self.in_buf.as_ref().unwrap().clone();
-            let sample = self.in_sample.as_ref().unwrap().clone();
-            let mut ptr: *mut u8 = std::ptr::null_mut();
-            mem.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
-            std::ptr::copy_nonoverlapping(nal.as_ptr(), ptr, nal.len());
-            mem.Unlock().map_err(|e| e.to_string())?;
-            mem.SetCurrentLength(need).map_err(|e| e.to_string())?;
-
-            let dur = 10_000_000i64 / (self.fps_hint.max(1) as i64);
-            let _ = sample.SetSampleTime((self.frame_idx as i64) * dur);
-            let _ = sample.SetSampleDuration(dur);
-            self.frame_idx += 1;
-
-            let newest_buf: Option<IMFMediaBuffer> = if let Some(ev_gen) = self.event_gen.clone() {
-                let mut fed = false;
-                if self.need_input_tokens > 0 {
-                    self.need_input_tokens -= 1;
-                    self.mft.ProcessInput(0, &sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
-                    fed = true;
-                }
-                let mut got_buf: Option<IMFMediaBuffer> = None;
-                let deadline = Instant::now() + Duration::from_millis(12);
-                let mut spins = 0u32;
-                while Instant::now() < deadline {
-                    match ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
-                        Ok(ev) => {
-                            spins = 0;
-                            let Ok(ev_type) = ev.GetType() else { continue };
-                            if ev_type == METransformNeedInput.0 as u32 {
-                                if !fed {
-                                    self.mft.ProcessInput(0, &sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
-                                    fed = true;
-                                } else {
-                                    self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(4);
-                                }
-                            } else if ev_type == METransformHaveOutput.0 as u32 {
-                                if let Some(b) = self.pull_one_output()? {
-                                    if got_buf.is_some() {
-                                        self.drain_dropped += 1;
-                                    }
-                                    got_buf = Some(b);
-                                }
-                            } else if ev_type == MEError.0 as u32 {
-                                return Err("HW decoder reported MEError".into());
-                            }
-                        }
-                        Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
-                            if fed && (got_buf.is_some() || skip_copy) {
-                                break;
-                            }
-                            if spins < 16 {
-                                spins += 1;
-                                std::hint::spin_loop();
-                            } else if spins < 28 {
-                                spins += 1;
-                                std::thread::yield_now();
-                            } else {
-                                self.wait_timer.wait_us(400);
-                            }
-                        }
-                        Err(e) => return Err(format!("GetEvent: {e}")),
-                    }
-                }
-                got_buf
-            } else {
-                let mut out = None;
-                let mut pi = self.mft.ProcessInput(0, &sample, 0);
-                if let Err(ref e) = pi {
-                    if e.code() == MF_E_NOTACCEPTING {
-                        out = self.drain_outputs()?;
-                        pi = self.mft.ProcessInput(0, &sample, 0);
-                    }
-                }
-                pi.map_err(|e| format!("ProcessInput: {e}"))?;
-                if let Some(b) = self.drain_outputs()? {
-                    if out.is_some() {
-                        self.drain_dropped += 1;
-                    }
-                    out = Some(b);
-                }
-                out
-            };
-
-            let Some(buf) = newest_buf else {
+            let Some(buf) = self.feed_and_pull_buf(nal, false, skip_copy)? else {
                 return Ok(None);
             };
             if skip_copy {
@@ -735,6 +739,112 @@ impl MfVideoDecoder {
         }
     }
 
+    unsafe fn feed_and_pull_buf(
+        &mut self,
+        nal: &[u8],
+        is_keyframe: bool,
+        skip_copy: bool,
+    ) -> Result<Option<IMFMediaBuffer>, String> {
+        let need = nal.len() as u32;
+        if self.in_buf.is_none() || self.in_buf_cap < need {
+            let cap = need.max(64 * 1024).next_power_of_two().min(16 * 1024 * 1024);
+            let mem = MFCreateMemoryBuffer(cap).map_err(|e| e.to_string())?;
+            let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
+            sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
+            self.in_buf = Some(mem);
+            self.in_sample = Some(sample);
+            self.in_buf_cap = cap;
+        }
+        let mem = self.in_buf.as_ref().unwrap().clone();
+        let sample = self.in_sample.as_ref().unwrap().clone();
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        mem.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
+        std::ptr::copy_nonoverlapping(nal.as_ptr(), ptr, nal.len());
+        mem.Unlock().map_err(|e| e.to_string())?;
+        mem.SetCurrentLength(need).map_err(|e| e.to_string())?;
+
+        let dur = 10_000_000i64 / (self.fps_hint.max(1) as i64);
+        let _ = sample.SetSampleTime((self.frame_idx as i64) * dur);
+        let _ = sample.SetSampleDuration(dur);
+        const MF_CLEAN_POINT: windows::core::GUID =
+            windows::core::GUID::from_u128(0x9cdf01d8_a0f0_43ba_b077_eaa06cbd728a);
+        let _ = sample.SetUINT32(&MF_CLEAN_POINT, if is_keyframe { 1 } else { 0 });
+        self.frame_idx += 1;
+
+        let newest_buf: Option<IMFMediaBuffer> = if let Some(ev_gen) = self.event_gen.clone() {
+            let mut fed = false;
+            if self.need_input_tokens > 0 {
+                self.need_input_tokens -= 1;
+                self.mft.ProcessInput(0, &sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
+                fed = true;
+            }
+            let mut got_buf: Option<IMFMediaBuffer> = None;
+            let wait_ms = (1000u64 / self.fps_hint.max(1) as u64).clamp(6, 20);
+            let deadline = Instant::now() + Duration::from_millis(wait_ms);
+            let mut spins = 0u32;
+            while Instant::now() < deadline {
+                match ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
+                    Ok(ev) => {
+                        spins = 0;
+                        let Ok(ev_type) = ev.GetType() else { continue };
+                        if ev_type == METransformNeedInput.0 as u32 {
+                            if !fed {
+                                self.mft.ProcessInput(0, &sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
+                                fed = true;
+                            } else {
+                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(2);
+                            }
+                        } else if ev_type == METransformHaveOutput.0 as u32 {
+                            // Always drain EVERY output surface even when skip_copy=true!
+                            if let Some(b) = self.pull_one_output()? {
+                                if got_buf.is_some() {
+                                    self.drain_dropped += 1;
+                                }
+                                got_buf = Some(b);
+                            }
+                        } else if ev_type == MEError.0 as u32 {
+                            return Err("HW decoder reported MEError".into());
+                        }
+                    }
+                    Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
+                        if got_buf.is_some() || (fed && skip_copy) {
+                            break;
+                        }
+                        if spins < 16 {
+                            spins += 1;
+                            std::hint::spin_loop();
+                        } else if spins < 28 {
+                            spins += 1;
+                            std::thread::yield_now();
+                        } else {
+                            self.wait_timer.wait_us(350);
+                        }
+                    }
+                    Err(e) => return Err(format!("GetEvent: {e}")),
+                }
+            }
+            got_buf
+        } else {
+            let mut out = None;
+            let mut pi = self.mft.ProcessInput(0, &sample, 0);
+            if let Err(ref e) = pi {
+                if e.code() == MF_E_NOTACCEPTING {
+                    out = self.drain_outputs()?;
+                    pi = self.mft.ProcessInput(0, &sample, 0);
+                }
+            }
+            pi.map_err(|e| format!("ProcessInput: {e}"))?;
+            if let Some(b) = self.drain_outputs()? {
+                if out.is_some() {
+                    self.drain_dropped += 1;
+                }
+                out = Some(b);
+            }
+            out
+        };
+        Ok(newest_buf)
+    }
+
     /// Legacy RGBA helper (used by unit tests and optional callers).
     pub fn decode_annexb(&mut self, nal: &[u8], rgba_out: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
         let mut y = Vec::new();
@@ -744,6 +854,64 @@ impl MfVideoDecoder {
         };
         nv12_planes_to_rgba(&y, &uv, w, h, w, rgba_out);
         Ok(Some((w, h)))
+    }
+
+    pub fn copy_gpu_tex_to_nv12_pub(
+        &mut self,
+        tex: &ID3D11Texture2D,
+        sub_idx: u32,
+        y_out: &mut Vec<u8>,
+        uv_out: &mut Vec<u8>,
+    ) -> bool {
+        let (Some(dev), Some(ctx)) = (self.d3d_device.clone(), self.d3d_context.clone()) else {
+            return false;
+        };
+        unsafe {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            tex.GetDesc(&mut desc);
+            let dw = self.display_width & !1;
+            let dh = self.display_height & !1;
+            let uv_h = dh / 2;
+            y_out.resize(dw * dh, 0);
+            uv_out.resize(dw * uv_h, 0);
+            let key = (desc.Width, desc.Height, desc.Format.0 as u32);
+            if self.staging_tex.is_none() || self.staging_desc != key {
+                let st_desc = D3D11_TEXTURE2D_DESC {
+                    Width: desc.Width,
+                    Height: desc.Height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: desc.Format,
+                    SampleDesc: desc.SampleDesc,
+                    Usage: D3D11_USAGE_STAGING,
+                    BindFlags: 0,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    MiscFlags: 0,
+                };
+                let mut st = None;
+                if dev.CreateTexture2D(&st_desc, None, Some(&mut st)).is_ok() {
+                    self.staging_tex = st;
+                    self.staging_desc = key;
+                }
+            }
+            if let Some(ref st) = self.staging_tex {
+                ctx.CopySubresourceRegion(st, 0, 0, 0, 0, tex, sub_idx, None);
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                if ctx.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).is_ok() {
+                    let p = mapped.RowPitch as usize;
+                    let base = mapped.pData as *const u8;
+                    if !base.is_null() && p >= dw && (desc.Height as usize) >= dh {
+                        let ch = desc.Height as usize;
+                        copy_nv12_plane(base, p, y_out, dw, dh, false);
+                        copy_nv12_plane(base.add(ch * p), p, uv_out, dw, uv_h, false);
+                        ctx.Unmap(st, 0);
+                        return true;
+                    }
+                    ctx.Unmap(st, 0);
+                }
+            }
+        }
+        false
     }
 
     unsafe fn pull_one_output(&mut self) -> Result<Option<IMFMediaBuffer>, String> {
@@ -772,10 +940,13 @@ impl MfVideoDecoder {
         match res {
             Ok(()) => {
                 if let Some(os) = std::mem::ManuallyDrop::into_inner(odb.pSample) {
-                    // Use GetBufferByIndex(0) directly — avoids full-frame ConvertToContiguousBuffer copy!
-                    let buf = os
-                        .GetBufferByIndex(0)
-                        .or_else(|_| os.ConvertToContiguousBuffer());
+                    // Use GetBufferByIndex(0) only when sample has a single buffer (avoids truncating multi-buffer samples!).
+                    let buf = if os.GetBufferCount().ok() == Some(1) {
+                        os.GetBufferByIndex(0)
+                            .or_else(|_| os.ConvertToContiguousBuffer())
+                    } else {
+                        os.ConvertToContiguousBuffer()
+                    };
                     if let Ok(b) = buf {
                         return Ok(Some(b));
                     }
@@ -822,9 +993,12 @@ impl MfVideoDecoder {
             match res {
                 Ok(()) => {
                     if let Some(os) = std::mem::ManuallyDrop::into_inner(odb.pSample) {
-                        let buf = os
-                            .GetBufferByIndex(0)
-                            .or_else(|_| os.ConvertToContiguousBuffer());
+                        let buf = if os.GetBufferCount().ok() == Some(1) {
+                            os.GetBufferByIndex(0)
+                                .or_else(|_| os.ConvertToContiguousBuffer())
+                        } else {
+                            os.ConvertToContiguousBuffer()
+                        };
                         if let Ok(b) = buf {
                             if newest_buf.is_some() {
                                 self.drain_dropped += 1;

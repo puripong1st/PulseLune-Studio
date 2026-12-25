@@ -371,15 +371,16 @@ unsafe fn pick_and_configure_media_type(
             .unwrap_or(30)
             .clamp(5, 120);
 
-        // Score lower = better. Strongly prefer native MJPEG (0% CPU encode) + exact resolution/FPS.
+        // Score lower = better. Prefer native MJPEG (0% CPU encode), then NV12 (12 bpp) over YUY2 (16 bpp),
+        // and weight FPS strongly so requesting 60 fps never silently falls back to 720p30 over 1080p60!
         let fmt_penalty: i64 = match fmt {
             RawPixFmt::Mjpg => 0,
-            RawPixFmt::Yuy2 => 50_000,
-            RawPixFmt::Nv12 => 60_000,
+            RawPixFmt::Nv12 => 50_000,
+            RawPixFmt::Yuy2 => 60_000,
             RawPixFmt::Rgb24 => 70_000,
         };
         let res_diff = (w as i64 - req_w as i64).abs() * 12 + (h as i64 - req_h as i64).abs() * 12;
-        let fps_diff = (fps as i64 - req_fps as i64).abs() * 180;
+        let fps_diff = (fps as i64 - req_fps as i64).abs() * 2_600;
         let score = fmt_penalty + res_diff + fps_diff;
 
         let take = match &best {
@@ -538,12 +539,12 @@ fn clamp_u8(v: i32) -> u8 {
 
 #[inline]
 fn yuv_to_rgb(y: i32, u: i32, v: i32) -> [u8; 3] {
-    let c = y - 16;
+    // Full-range BT.601 matches typical UVC webcam YUY2/NV12 output without crushing blacks/whites.
     let d = u - 128;
     let e = v - 128;
-    let r = (298 * c + 409 * e + 128) >> 8;
-    let g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-    let b = (298 * c + 516 * d + 128) >> 8;
+    let r = y + ((359 * e + 128) >> 8);
+    let g = y - ((88 * d + 183 * e + 128) >> 8);
+    let b = y + ((454 * d + 128) >> 8);
     [clamp_u8(r), clamp_u8(g), clamp_u8(b)]
 }
 
@@ -614,7 +615,7 @@ fn encode_fallback_jpeg(
         }
     }
 
-    let mut out = Vec::with_capacity(65_536);
+    let mut out = Vec::with_capacity((w * h / 4).max(65_536));
     let enc = Encoder::new(&mut out, 82);
     enc.encode(rgb_scratch, w as u16, h as u16, ColorType::Rgb)
         .ok()?;
@@ -714,14 +715,21 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
         }
         sent_privacy_blank = false;
 
-        // Open Media Foundation webcam source + reader
+        // Open Media Foundation webcam source + low-latency reader (no hidden converters, minimal queue!)
         let opened = unsafe {
             open_media_source(&cfg.device_sym_link).and_then(|source| {
                 let (br, er, fr) = query_camera_props(&source);
-                apply_camera_props(&source, &cfg, &br, &er, &fr);
-                let reader = MFCreateSourceReaderFromMediaSource(&source, None)
+                let mut attrs: Option<windows::Win32::Media::MediaFoundation::IMFAttributes> = None;
+                let _ = MFCreateAttributes(&mut attrs, 2);
+                if let Some(ref a) = attrs {
+                    let _ = a.SetUINT32(&windows::Win32::Media::MediaFoundation::MF_LOW_LATENCY, 1);
+                    let _ = a.SetUINT32(&windows::Win32::Media::MediaFoundation::MF_READWRITE_DISABLE_CONVERTERS, 1);
+                }
+                let reader = MFCreateSourceReaderFromMediaSource(&source, attrs.as_ref())
                     .map_err(|e| format!("MFCreateSourceReader: {e}"))?;
                 let mode = pick_and_configure_media_type(&reader, cfg.width, cfg.height, cfg.fps)?;
+                // Apply exposure/brightness/focus AFTER SetCurrentMediaType so UVC doesn't reset them!
+                apply_camera_props(&source, &cfg, &br, &er, &fr);
                 Ok((source, reader, mode, (br, er, fr)))
             })
         };
@@ -761,6 +769,7 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
         let mut fps_window_start = Instant::now();
         let mut fps_frames = 0u32;
         let mut stream_failed = false;
+        let cam_timer = pulselink_proto::win_rt::HiResTimer::new();
 
         loop {
             let viewers_now = h.total_viewers();
@@ -813,12 +822,19 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
             }
 
             let Some(sample) = sample else {
-                thread::sleep(Duration::from_millis(5));
+                cam_timer.wait_us(2_000);
                 continue;
             };
 
             let jpeg_opt: Option<Vec<u8>> = unsafe {
-                if let Ok(buf) = sample.ConvertToContiguousBuffer() {
+                let buf_res = if sample.GetBufferCount().ok() == Some(1) {
+                    sample
+                        .GetBufferByIndex(0)
+                        .or_else(|_| sample.ConvertToContiguousBuffer())
+                } else {
+                    sample.ConvertToContiguousBuffer()
+                };
+                if let Ok(buf) = buf_res {
                     let mut ptr = std::ptr::null_mut();
                     let mut cur_len = 0u32;
                     let mut max_len = 0u32;
@@ -830,9 +846,9 @@ fn run_camera_capture_loop(state: Arc<SharedState>) {
                     {
                         let raw = std::slice::from_raw_parts(ptr, cur_len as usize);
                         let res = if pix_fmt == RawPixFmt::Mjpg {
-                            // Verify JPEG SOI (FF D8) and EOI (FF D9) in tail.
+                            // Verify JPEG SOI (FF D8) and EOI (FF D9) allowing cameras that pad >16 trailing zeros.
                             let has_soi = raw.len() >= 4 && raw[0] == 0xFF && raw[1] == 0xD8;
-                            let tail = &raw[raw.len().saturating_sub(16)..];
+                            let tail = &raw[raw.len().saturating_sub(128)..];
                             let has_eoi = tail.windows(2).any(|w| w == [0xFF, 0xD9]);
                             if has_soi && has_eoi {
                                 Some(raw.to_vec())

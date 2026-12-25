@@ -1,6 +1,20 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.6`** (Moonlight-Grade Low-Latency Video Pipeline — Enc+Dec `1080p60 p50 = 9.77 ms`!)
+## สถานะล่าสุด · 2026-12-25 · **`v3.5.0`** (All-Pipeline Ultra Zero-Latency — Screen D3D11 Zero-Copy Custom Draw, Audio/Mic 5 ms MTU-Safe, Camera Drain, WLAN/qWave QoS)
+
+- **ตรวจสอบครบ 6 ด้าน + Regression Audit (14 จุด) + แก้ 3 บั๊กจริงจาก benchmark/E2E สด:**
+  1. **Screen Receiver (`d3d11_zerocopy.rs`, `screen_zerocopy.rs`, `video_decoder.rs`):** อัปเกรดเป็น **`OBS_SOURCE_CUSTOM_DRAW` + 8-slot `D3D11_RESOURCE_MISC_SHARED` `BGRA8` ring → `gs_texture_open_shared`**, แยก 3 เธรด (Net RX / Decode+VP / OBS Render), DXGI adapter LUID match, DXVA HEVC pre-probe, safe `GS_DYNAMIC` / `ASYNC_VIDEO` fallback
+  2. **Screen Sender (`h264_mf.rs`, `screen.rs`):** GPU `source_rect` zero-copy สำหรับ Window/Region, transient non-cached `ID3D11VideoProcessorInputView` + `Flush()` (เร็วกว่า `CopyResource` **2×–8×** บน Intel UHD; ใช้ 3-slot `bgra_copy_ring` เฉพาะตอนมี privacy mask), คืน `if fed && produced`, `Drop` แบบ `FLUSH -> END_STREAMING` (แก้ QSV HEVC hang), `set_bitrate`, `CleanPoint`, `SO_SNDBUF=1MB`, smooth IDR pacing, `ABOVE_NORMAL`
+  3. **Game Audio & Mic (`audio.rs`, `pulselink-dsp`, `pulselink-obs`):** ค่าเริ่มต้น **`frame_ms = 5` (`976 B` MTU-safe)**, **`VoiceFX` ก่อน `asrc`**, negative-feedback ASRC sign + boundary interp, `OnceLock<RnnModel>`, `AUDCLNT_STREAMOPTIONS_RAW` + `IAudioClient3`, MMCSS `"Pro Audio"` + `SO_RCVBUF=32KB`, drain-before-pop 64 pkts, RFC 3550 `jitter_us`, และ **แก้ `run_mic_engine` `sleep(120 ms)` → kernel `recv_from(120 ms)` ลด Mic RTT `120.861 → 0.155 ms` (`780×`)**
+  4. **Camera & Server (`camera.rs`, `server.rs`, `obs_bridge.rs`, `pulselink-obs`):** `MF_LOW_LATENCY`, `NV12>YUY2`, `SO_SNDBUF/RCVBUF=128KB`, `try_lock` config snapshot, coalesced TCP write, non-blocking TCP JPEG drain + `50 ms` timeout + wakeable waits, `obs_bridge` `350/700 ms`
+  5. **Network/WLAN/QoS (`pulselink-proto/src/win_rt.rs`, `lib.rs`):** `WlanStreamingGuard` (opcode `3`), `QosFlowGuard` (`qWave` DSCP Voice/AV), interleaved XOR-1 (`VSHARD_FLAG_INTERLEAVED`) + `MTU_1392`, `expire_stale`, empty-heartbeat PLI
+- **ผลตรวจจริง:** `cargo test --workspace --offline` **94/94 (`0` warnings)** · JS/`l10n.js` PASS · `scripts/build.ps1` + Inno Setup 6.7.3 **`0` warnings** · `libobs 33.0.3` **`[PulseLune] v3.5.0` PASS (4/4)** · `32/32` Encode Matrix `0` hangs · `16/16` H.264 Decode Matrix **`is_hw=true, errs=0, drain_dropped=0`** (`1080p60 Dec 5.86 ms / 150.9 fps`, `1440p60 Enc 5.30 ms + Dec 9.16 ms`) · `UDP FEC 32/32 ok:true` · Live E2E: `VERSION=3.5.0`, `CONFIG_FRAME_MS=5`, `game=0.520 ms`, **`mic=0.155 ms`**, `IDLE=0.0781% CPU (16 threads) / 27.14 MB RAM`, `CLEAN_QUIT_RC=0`
+- **SHA-256 (`dist/stage/SHA256SUMS.txt`):** Setup `0a8a402a0ac427642351c30b76ffc72299be22bf9e41b6610e3c0cfaf01c29ca`, Source `2a8d321e51950171d90208df724c3f1d170dcd2509d539669b9a54918328747d`, Sender `749de5f60b5c07a30213417f652a1d5c6a992bb443658a4a0d21c851630690a5`, OBS DLL `99a0da9a8c0e1185a82055bb544bae02ccd4b950e194ae675653c9f3161983ec`, Notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **ข้อจำกัดที่โปร่งใส:** ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`) พร้อมไมค์/กล้องจริงหลังติดตั้ง Admin ทั้งสองเครื่อง · ดูรายละเอียดที่ [docs/phases/3.9-all-pipeline-ultra-zero-latency.md](docs/phases/3.9-all-pipeline-ultra-zero-latency.md)
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.6`** (Moonlight-Grade Low-Latency Video Pipeline — Enc+Dec `1080p60 p50 = 9.77 ms`!)
 
 - **สาเหตุจริงที่ภาพดีเลย์ 1–2 วินาที (เทียบกับ `moonlight-obs-main`):**
   1. **OBS Receiver:** `SO_RCVBUF = 4 MB` + `break` หลังเฟรมแรกใน thread เดียวกับ decode (ค้าง 1.0–3.3 s), **ไม่เรียก `obs_source_set_async_unbuffered(source, true)`** + `last_ts_ns += 1 ms` ratchet (ค้าง 100–950+ ms), Async MFT `decode_annexb_nv12` หยุดที่ output แรก (ค้าง FIFO 250–1,000+ ms), ขาด `CODECAPI_AVLowLatencyMode`, `flush()` ไม่ส่ง `START_OF_STREAM` ซ้ำ, single-drop PLI ถูกกลบ

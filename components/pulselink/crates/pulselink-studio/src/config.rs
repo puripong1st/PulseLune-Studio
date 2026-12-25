@@ -161,7 +161,7 @@ fn default_profile_id() -> String {
     "chatting".to_string()
 }
 fn default_frame_ms() -> u32 {
-    10
+    5
 }
 fn default_net_mode() -> String {
     "auto".to_string()

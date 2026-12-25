@@ -483,8 +483,11 @@ fn url_decode_simple(s: &str) -> String {
 
 fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
     let _ = stream.set_nodelay(true);
-    // Tighter write timeout (1.2s) + latest-frame drop prevents TCP bufferbloat lag on Wi-Fi 6!
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+    // Cap kernel TCP send buffer to 128 KB so congestion drops stale MJPEG instead of queuing 0.5-1.7 s!
+    pulselink_proto::tune_tcp_buffers(&stream, 128 * 1024, 0);
+    pulselink_proto::enable_tcp_keepalive(&stream, 2000, 1000);
+    // Tight 250 ms write timeout prevents stalling behind slow Wi-Fi sockets.
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
 
     let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselink-cam\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
     if stream.write_all(hdr.as_bytes()).is_err() {
@@ -496,11 +499,32 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
     let hub = camera::hub();
     let mut last_seq = 0u64;
     let mut last_keepalive = Instant::now();
+    let mut tx_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
+    let mut cfg_ver_seen = u64::MAX;
+    let mut snap_cam = state.config.lock().unwrap_or_else(|e| e.into_inner()).effective_camera();
+    let mut snap_panic = state.config.lock().unwrap_or_else(|e| e.into_inner()).panic_active;
+    let mut last_auth_check = Instant::now();
 
     loop {
         let peer = stream.peer_addr().ok().map(|a| a.ip());
-        if !obs_stream_authorized(&state, peer) { break; }
-        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(500)) {
+        let cur_ver = state.config_version.load(Ordering::Acquire);
+        if cur_ver != cfg_ver_seen {
+            cfg_ver_seen = cur_ver;
+            if let Ok(c) = state.config.try_lock() {
+                snap_panic = c.panic_active;
+                snap_cam = c.effective_camera();
+            }
+            if !obs_stream_authorized(&state, peer) {
+                break;
+            }
+            last_auth_check = Instant::now();
+        } else if last_auth_check.elapsed() >= Duration::from_millis(500) {
+            if !obs_stream_authorized(&state, peer) {
+                break;
+            }
+            last_auth_check = Instant::now();
+        }
+        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(300)) {
             // Wi-Fi Congestion Latest-Frame Drop: if a newer frame is already published, skip stale one!
             if hub.latest_seq() > frame.seq && !frame.privacy_muted {
                 last_seq = frame.seq;
@@ -508,11 +532,7 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
                 continue;
             }
             last_seq = frame.seq;
-            let (panic_active, cam_enabled, cam_priv) = {
-                let c = state.config.lock().unwrap();
-                (c.panic_active, c.camera.enabled, c.camera.privacy_muted)
-            };
-            let muted = frame.privacy_muted || panic_active || !cam_enabled || cam_priv;
+            let muted = frame.privacy_muted || snap_panic || !snap_cam.enabled || snap_cam.privacy_muted;
             let mut flags = 0u8;
             if muted {
                 flags |= CAM_FLAG_PRIVACY_MUTED;
@@ -533,29 +553,31 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
                 sync_offset_ms: frame.lip_sync_ms,
                 payload_len,
             };
-            if stream.write_all(&pkt_hdr.encode()).is_err() {
-                break;
+            // Coalesce 20-byte header + JPEG body into one TCP write (no tiny extra TCP segment!).
+            tx_buf.clear();
+            tx_buf.extend_from_slice(&pkt_hdr.encode());
+            if payload_len > 0 {
+                tx_buf.extend_from_slice(&frame.jpeg);
             }
-            if payload_len > 0 && stream.write_all(&frame.jpeg).is_err() {
+            if stream.write_all(&tx_buf).is_err() {
                 break;
             }
             last_keepalive = Instant::now();
-        } else if last_keepalive.elapsed() >= Duration::from_secs(1) {
-            // Periodic privacy/keepalive heartbeat detects closed OBS TCP socket promptly
-            let cfg = state.config.lock().unwrap().effective_camera();
+        } else if last_keepalive.elapsed() >= Duration::from_millis(500) {
+            // Periodic privacy/keepalive heartbeat detects closed OBS TCP socket promptly (faster LED-off!).
             let mut flags = 0u8;
-            if cfg.privacy_muted || !cfg.enabled {
+            if snap_cam.privacy_muted || !snap_cam.enabled || snap_panic {
                 flags |= CAM_FLAG_PRIVACY_MUTED;
             }
-            if cfg.mirror {
+            if snap_cam.mirror {
                 flags |= CAM_FLAG_MIRROR;
             }
             let hb = CamFrameHeader {
                 flags,
-                width: cfg.width.min(3840) as u16,
-                height: cfg.height.min(2160) as u16,
-                fps: cfg.fps.min(120) as u16,
-                sync_offset_ms: cfg.lip_sync_ms.clamp(-500, 500) as i16,
+                width: snap_cam.width.min(3840) as u16,
+                height: snap_cam.height.min(2160) as u16,
+                fps: snap_cam.fps.min(120) as u16,
+                sync_offset_ms: snap_cam.lip_sync_ms.clamp(-500, 500) as i16,
                 payload_len: 0,
             };
             if stream.write_all(&hb.encode()).is_err() {
@@ -568,7 +590,6 @@ fn serve_obs_cam_stream(mut stream: TcpStream, state: Arc<SharedState>) {
 
 fn is_tcp_peer_closed(stream: &TcpStream) -> bool {
     let mut b = [0u8; 1];
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
     match stream.peek(&mut b) {
         Ok(0) => true,
         Ok(_) => false,
@@ -584,7 +605,9 @@ fn is_tcp_peer_closed(stream: &TcpStream) -> bool {
 
 fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    pulselink_proto::tune_tcp_buffers(&stream, 128 * 1024, 0);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
     let hdr = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=pulselinkframe\r\nCache-Control: no-store, no-cache\r\nConnection: close\r\n\r\n";
     if stream.write_all(hdr.as_bytes()).is_err() {
@@ -595,33 +618,37 @@ fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
     let hub = camera::hub();
     let mut last_seq = 0u64;
     let mut last_sent = Instant::now() - Duration::from_millis(100);
+    let mut tx_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
 
     loop {
         if is_tcp_peer_closed(&stream) {
             break;
         }
-        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(400)) {
-            last_seq = frame.seq;
-            let blocked = {
-                let c = state.config.lock().unwrap();
-                c.panic_active || !c.camera.enabled || c.camera.privacy_muted
-            };
+        if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(250)) {
+            let blocked = state
+                .config
+                .try_lock()
+                .map(|c| c.panic_active || !c.camera.enabled || c.camera.privacy_muted)
+                .unwrap_or(false);
             if blocked || frame.privacy_muted || frame.jpeg.is_empty() {
+                last_seq = frame.seq;
                 continue;
             }
-            // Gently cap browser preview at ~20 fps so UI stays silky with negligible CPU
-            if last_sent.elapsed() < Duration::from_millis(48) {
+            // Only cap above ~30 fps; update `last_seq` ONLY when actually sent so 30 fps cams stay 30 fps!
+            if last_sent.elapsed() < Duration::from_millis(32) {
                 continue;
             }
+            last_seq = frame.seq;
             last_sent = Instant::now();
-            let part = format!(
+            tx_buf.clear();
+            let _ = write!(
+                tx_buf,
                 "--pulselinkframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
                 frame.jpeg.len()
             );
-            if stream.write_all(part.as_bytes()).is_err()
-                || stream.write_all(&frame.jpeg).is_err()
-                || stream.write_all(b"\r\n").is_err()
-            {
+            tx_buf.extend_from_slice(&frame.jpeg);
+            tx_buf.extend_from_slice(b"\r\n");
+            if stream.write_all(&tx_buf).is_err() {
                 break;
             }
         }

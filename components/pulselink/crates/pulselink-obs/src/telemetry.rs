@@ -206,6 +206,7 @@ pub struct AudioSourceMetrics {
     pub bus_preset: AtomicI64,
     pub port: AtomicU16,
     pub jitter_ms: AtomicU32,
+    pub measured_jitter_us: AtomicU32,
     pub sync_offset_ms: AtomicI64,
     pub bound_ok: AtomicBool,
     pub packets_received: AtomicU64,
@@ -227,6 +228,7 @@ impl AudioSourceMetrics {
             bus_preset: AtomicI64::new(bus_preset),
             port: AtomicU16::new(port),
             jitter_ms: AtomicU32::new(jitter_ms),
+            measured_jitter_us: AtomicU32::new(0),
             sync_offset_ms: AtomicI64::new(0),
             bound_ok: AtomicBool::new(false),
             packets_received: AtomicU64::new(0),
@@ -561,8 +563,9 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                         _ => "Custom UDP",
                     };
                     let jit = m.jitter_ms.load(Ordering::Relaxed);
+                    let meas_jit_ms = m.measured_jitter_us.load(Ordering::Relaxed) as f32 / 1000.0;
                     let est_latency_ms =
-                        ((rtt_ms.unwrap_or(2.0) * 0.5 + jit as f32 + 10.0) * 10.0).round() / 10.0;
+                        ((rtt_ms.unwrap_or(1.5) * 0.5 + jit as f32 + 5.0 + meas_jit_ms.min(20.0)) * 10.0).round() / 10.0;
                     AudioSourceSnapshot {
                         id: m.id,
                         bus_name,

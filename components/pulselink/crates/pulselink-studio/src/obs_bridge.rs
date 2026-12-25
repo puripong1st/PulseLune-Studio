@@ -8,8 +8,8 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(1000);
-const IO_TIMEOUT: Duration = Duration::from_millis(1800);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(350);
+const IO_TIMEOUT: Duration = Duration::from_millis(700);
 static REQ_SEQ: AtomicU64 = AtomicU64::new(1);
 /// Compensates cross-PC wall-clock skew (`server_time_ms - local_time_ms`) learned from `hello`/`pair`.
 static SERVER_CLOCK_OFFSET_MS: AtomicI64 = AtomicI64::new(0);

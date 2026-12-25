@@ -25,7 +25,8 @@
 | [3.5](3.5-ux-100-and-60fps-pacing.md) | UX/UI 63→100.0/100 + Smart 6-Key Deck + 60fps High-Res Timer | ผ่านครบ (`v3.3.0`) |
 | [3.6](3.6-video-lag-fix-and-obs-ui-redesign.md) | แก้อาการแลคภาพแชร์จอทุกความละเอียด/FPS + ออกแบบ OBS Plugin UI ใหม่ทั้งหมด | ผ่านครบ (`v3.4.0`) |
 | [3.7](3.7-connection-reliability-and-firewall-fix.md) | แก้ปัญหาการเชื่อมต่อ Gaming PC ↔ OBS PC ทั้งระบบ (Firewall/Reachability/Auth/Skew/Diagnostics) | ผ่านในเครื่อง + Released (`v3.4.5`) |
-| [3.8](3.8-zero-lag-video-pipeline.md) | ลดความหน่วงวิดีโอจาก 1–2 วินาทีลงระดับ Moonlight (Unbuffered/Drain/ICodecAPI/Wi-Fi) | ผ่านในเครื่อง (`v3.4.6`, releasing) |
+| [3.8](3.8-zero-lag-video-pipeline.md) | ลดความหน่วงวิดีโอจาก 1–2 วินาทีลงระดับ Moonlight (Unbuffered/Drain/ICodecAPI/Wi-Fi) | ผ่านในเครื่อง + Released (`v3.4.6`) |
+| [3.9](3.9-all-pipeline-ultra-zero-latency.md) | แก้ดีเลย์ครบทุกสายสัญญาณ (D3D11 Zero-Copy Custom Draw, Audio/Mic 5 ms MTU-Safe, Camera Drain, WLAN/qWave QoS) | ผ่านในเครื่อง + Released (`v3.5.0`) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

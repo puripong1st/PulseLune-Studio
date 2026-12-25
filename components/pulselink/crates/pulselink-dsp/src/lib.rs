@@ -9,10 +9,30 @@
 //! - Peak Limiter (-1.5 dB ceiling)
 //! - Optional Auto-Ducking Sidechain Envelope (default OFF)
 
-use nnnoiseless::DenoiseState;
+use nnnoiseless::{DenoiseState, RnnModel};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
+use std::sync::OnceLock;
+
+/// Shared immutable RNNoise weights (initialized lazily once; never cloned per PTT press!).
+fn shared_rnn_model() -> &'static RnnModel {
+    static MODEL: OnceLock<RnnModel> = OnceLock::new();
+    MODEL.get_or_init(RnnModel::default)
+}
+
+/// Algorithmic OLA delay added by RNNoise (`FRAME_SIZE = 480` = 10 ms) for a given `frame_ms`.
+#[inline]
+pub fn rnnoise_delay_ms(frame_ms: u32, enabled: bool) -> u32 {
+    if !enabled {
+        return 0;
+    }
+    if frame_ms <= 5 {
+        15
+    } else {
+        10
+    }
+}
 
 #[inline]
 fn sanitize_clamp(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
@@ -444,7 +464,7 @@ impl MicDspProcessor {
         let rn = self.rnnoise.get_or_insert_with(|| {
             self.rn_in.reserve(FS * 2);
             self.rn_out.reserve(FS * 2);
-            DenoiseState::new()
+            DenoiseState::with_model(shared_rnn_model())
         });
         // Scale [-1.0..1.0] -> i16 range [-32768..32767] required by RNNoise
         for &s in samples.iter() {
@@ -919,8 +939,11 @@ impl ClockDriftAsrc {
             self.drift_corrections += 1;
         }
 
-        let read_s = |idx: usize, c: usize| -> f32 {
-            let ui = idx.min(in_frames - 1);
+        let read_s = |idx: isize, c: usize| -> f32 {
+            if idx < 0 && self.has_prev {
+                return self.prev_sample[c] as f32;
+            }
+            let ui = idx.max(0).min(in_frames as isize - 1) as usize;
             let off = ui * bpf + c * 2;
             i16::from_le_bytes([input[off], input[off + 1]]) as f32
         };
@@ -934,8 +957,10 @@ impl ClockDriftAsrc {
         let mut out_frames = 0usize;
         let max_pos = in_frames as f64;
         while self.phase < max_pos {
-            let i0 = self.phase.floor().max(0.0) as usize;
-            let frac = (self.phase - i0 as f64) as f32;
+            // Interpolate continuously across the previous frame's tail when `has_prev` is set.
+            let pos_shifted = if self.has_prev { self.phase - 1.0 } else { self.phase };
+            let i0 = pos_shifted.floor() as isize;
+            let frac = (pos_shifted - i0 as f64) as f32;
             for c in 0..ch {
                 let s0 = read_s(i0, c);
                 let s1 = read_s(i0 + 1, c);
@@ -1155,5 +1180,40 @@ mod tests {
         assert_eq!(n, 480);
         assert_eq!(clean.ratio_ppm(), 0);
         assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn test_rnnoise_shared_model_reset_and_delay_ms() {
+        assert_eq!(rnnoise_delay_ms(5, false), 0);
+        assert_eq!(rnnoise_delay_ms(5, true), 15);
+        assert_eq!(rnnoise_delay_ms(10, true), 10);
+        let mut dsp = MicDspProcessor::new(48_000);
+        let mut cfg = MicDspConfig::default();
+        cfg.rnnoise_enabled = true;
+        cfg.input_mode = MicInputMode::AlwaysOpen;
+        let mut buf = vec![0.1f32; 240];
+        let _ = dsp.process_frame(&mut buf, &cfg, 1.0, false, false, false);
+        dsp.reset_privacy_state();
+        buf.fill(0.05);
+        let _ = dsp.process_frame(&mut buf, &cfg, 1.0, false, false, false);
+    }
+
+    #[test]
+    fn test_asrc_boundary_interpolation_smooth() {
+        let mut asrc = ClockDriftAsrc::new();
+        let mut frame1 = Vec::with_capacity(480 * 2);
+        let mut frame2 = Vec::with_capacity(480 * 2);
+        for i in 0..480i16 {
+            let v1 = i * 20;
+            let v2 = 9600 + i * 20;
+            frame1.extend_from_slice(&v1.to_le_bytes());
+            frame2.extend_from_slice(&v2.to_le_bytes());
+        }
+        let mut out = Vec::new();
+        let _ = asrc.process_i16(&frame1, 1, 5, 2, &mut out);
+        let n2 = asrc.process_i16(&frame2, 1, 5, 2, &mut out);
+        assert!(n2 >= 475 && n2 <= 485);
+        let first_s2 = i16::from_le_bytes([out[0], out[1]]);
+        assert!((first_s2 - 9580).abs() < 80, "expected smooth boundary sample near 9580, got {first_s2}");
     }
 }

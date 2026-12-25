@@ -568,9 +568,13 @@ fn process_line(
                         + cam.iter().map(|c| c.udp_fec_recovered).sum::<u64>();
                     let pli_total: u64 = cam.iter().map(|c| c.pli_sent).sum();
                     let decode_us_max: u32 = cam.iter().map(|c| c.decode_us).max().unwrap_or(0);
+                    let measured_jit_ms = audio
+                        .iter()
+                        .map(|a| (a.est_latency_ms - a.rtt_ms.unwrap_or(1.5) * 0.5 - a.jitter_ms as f32 - 5.0).max(0.0))
+                        .fold(0.0f32, f32::max);
                     let metrics = crate::self_heal::LinkMetrics {
                         rtt_ms: avg_rtt,
-                        jitter_ms: if worst_loss > 0.0 { cur_jitter as f32 * 0.25 } else if is_wifi { 2.5 } else { 0.6 },
+                        jitter_ms: if measured_jit_ms > 0.05 { measured_jit_ms } else if is_wifi { 1.5 } else { 0.4 },
                         loss_pct: worst_loss,
                         audio_video_drift_ms: (max_drift as i64) / 200,
                         current_jitter_buf_ms: cur_jitter,
