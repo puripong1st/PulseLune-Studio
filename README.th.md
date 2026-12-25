@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#-ดาวน์โหลด"><strong>ดาวน์โหลด v3.2.1</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-ดาวน์โหลด"><strong>ดาวน์โหลด v3.3.0</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-ภาพหน้าจอจริง">ภาพหน้าจอ</a> &nbsp;&bull;&nbsp;
   <a href="#-เทียบกับวิธีอื่น">ตารางเทียบ</a> &nbsp;&bull;&nbsp;
   <a href="#-ผลวัดประสิทธิภาพจริง">ผลทดสอบ</a> &nbsp;&bull;&nbsp;
@@ -52,13 +52,14 @@
 
 ---
 
-## ✨ สิ่งใหม่ใน `v3.2.1`
+## ✨ สิ่งใหม่ใน `v3.3.0`
 
-- **ออกแบบสี 60:30:10 ใหม่ทั้งระบบ:** ยุบ `index.html` และ `deck.html` มาใช้ `/glass.css` ชุดเดียว (`60%` `#090C12` / `#0C111A`, `30%` `#131A26` / `#1B2434` / `#2F3E56` / `#597193`, `10%` `#38BDF8` + สีสถานะ `#22C55E` Live / `#F59E0B` Warn / `#F87171`–`#DC2626` Danger) ลบสีม่วงหลุดธีมออกจากทั้ง UI และค่าเริ่มต้น `deck.rs`
-- **แก้ครบทั้ง 21 รายการจาก UI/UX Audit:** แก้หน้าต่างจำลองเสียงแสดง Panic `OBS 0%`, แก้คำแปล EN `"Mute"`/`"Live"` ไม่ชน `"Close"`/`"Open"`, แก้ `deck.html` แถบล่างยืดตอนซ่อน healthBar และรองรับแนวนอน `844×390`, ปรับ Desktop รองรับครบ 6 ขนาดจอ (`1280×800` → `390×844` / `844×390`), ปุ่มสัมผัสมือถือ `≥44px`, เพิ่ม `inFlight` + timeout `3 s` ให้ `sync()`, ส่ง `camera.privacy_muted`, แยกสี LED แดง/เขียวชัด, ป้องกันฟอร์มที่ยังไม่บันทึกถูกเขียนทับ, เปลี่ยน `confirm()` เป็น `<dialog>` ในแอพ และปรับหน้าเสียงเป็น **2 คอลัมน์สมดุล**
-- **README & SEO ใหม่ครบชุด:** แยก `README.md` (EN) + `README.th.md` (TH), ย้ายประวัติรุ่นไป [`CHANGELOG.md`](CHANGELOG.md), เพิ่ม `assets/banner.svg`, `assets/social-preview.png` และภาพหน้าจอสด `v3.2.1`
+- **อัปเกรด UX/UI เต็มรูปแบบ (ผลประเมิน `63.0 → 100.0 / 100`):** บันทึกสวิตช์/Dropdown/Preset ทันที (รวมโหมดซ่อนกล้องดับทันที), แถบ `"ยังไม่บันทึก · บันทึก / ยกเลิก"` + `beforeunload` เฉพาะช่องกรอกข้อความ/ตัวเลข (รวม Discard รีโหลด Deck Editor), แถบเช็กความพร้อมก่อนไลฟ์ 4 ช่อง, ปุ่มสลับภาษา `TH | EN` และคีย์ลัด `?`, ปุ่มไมค์ปุ่มเดียวเปลี่ยนสถานะ, ขีด 100% + สเกล `0% / 100% / 200%` (`12px`) ครบ 4 ช่องเหนือ fold, ค้นหา/ลบแอปเก่าพร้อม Undo toast, ปุ่มปรับค่าแนะนำพร้อมสรุปยืนยัน และ `l10n.js` **`485` คีย์ (`0` ซ้ำ)**
+- **Smart 6-Key Mobile Deck (`schema: 2`):** ยุบ 12 ปุ่มซ้ำซ้อนเหลือหน้า **`คุมสตรีม` 6 ปุ่ม** (`3×2` `fit-6` พอดีจอทั้งแนวตั้ง/แนวนอน ไม่ตัดขอบ) + หน้า **`โปรไฟล์` 4 ปุ่ม**, ไอคอนแยกชัดเจน, แตะสถานะ `Sender`/`OBS` เพื่อดูรายละเอียดหรือยกเลิกจับคู่ และยืนยันก่อนเริ่ม/หยุดไลฟ์หรือหยุดอัดคลิป
+- **High-Resolution 60fps Frame Pacing:** เปลี่ยนจาก `std::thread::sleep` ใน `screen.rs` เป็น Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` แบบ monotonic deadline และปรับ `h264_mf.rs` `CODECAPI_AVEncCommonQualityVsSpeed` จาก `65` → `40` เพื่อลดเวลาเข้ารหัสบน iGPU
+- **ล้างไฟล์ไม่ได้ใช้และลดขนาด Repo/Binary (`v3.2.2` รวมส่งมอบในรุ่นนี้):** ลบ 251 ไฟล์ที่ไม่ได้ใช้ออกจาก GitHub (`381 → 130` ไฟล์) และลบ dead routes ใน `server.rs` พร้อมคง `LICENSE-Moonlight.txt` และ `LICENSE-PulseLink.txt` ครบ
 
-ดูประวัติรุ่นเก่าทั้งหมด (`v3.2.0` → `0.3.0`) ได้ที่ **[`CHANGELOG.md`](CHANGELOG.md)**
+ดูประวัติรุ่นเก่าทั้งหมด (`v3.2.2` → `0.3.0`) ได้ที่ **[`CHANGELOG.md`](CHANGELOG.md)**
 
 ---
 
@@ -110,7 +111,7 @@
 
 ## 🆚 เทียบกับวิธีอื่น
 
-| ความสามารถ | **PulseLune Studio `v3.2.1`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+| ความสามารถ | **PulseLune Studio `v3.3.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|
 | **ราคา / ลิขสิทธิ์** | **ฟรี · MIT** | ~5,000–15,000 บาท | ฟรี (runtime หนัก) | บริจาค / ซื้อแพ็กเพิ่ม | ฟรี (GPLv3 + MIT, 2 โปรแกรม) |
 | **ต้องซื้อ Capture Card ไหม?** | **ไม่ต้อง** | ต้องซื้อ (อาจกระทบ VRR/DSC) | ไม่ต้อง | ไม่ต้อง (มีแต่เสียง) | ไม่ต้อง |
@@ -139,27 +140,27 @@
 | **1080p `GPU_0copy_VP + QSV`** | `11.63 ms/frame` | **`10.75 ms/frame`** | **−7.6%** (~4.86× เร็วกว่า CPU) |
 | **3 วิ `udp-fec` (`h264-gpu-0copy`)** | `103 frames / 31.5 fps / 8.07 Mbps` | **`135 frames / 53.1 fps / 10.49 Mbps`** (`gpu0c=True`) | **+68.6% FPS** |
 | **Rust Unit Tests** | `86/86` | **`87/87` (`0` warnings)** | ผ่านครบ |
-| **UI (`l10n.js` / 6 Viewports)** | `430–487` keys | **`590` keys (`0` ซ้ำ) · 6 ขนาดจอ** | 0 blur / 0 emoji |
+| **UI (`l10n.js` / 6 Viewports)** | `430–487` keys | **`485` keys (`0` ซ้ำ) · 6 ขนาดจอ** | 0 blur / 0 emoji |
 
 ---
 
 ## ⬇️ ดาวน์โหลด
 
-ดาวน์โหลดรุ่น **`v3.2.1`** ได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)**:
+ดาวน์โหลดรุ่น **`v3.3.0`** ได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)**:
 
-| ไฟล์ | การใช้งาน | SHA-256 (`v3.2.1`) |
+| ไฟล์ | การใช้งาน | ตรวจสอบความถูกต้อง |
 |---|---|---|
-| **`PulseLune-Studio-3.2.1-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (Obsidian Dark · การ์ดเลือกบทบาท 3 แบบ · ตั้ง Firewall อัตโนมัติ) | ดู `SHA256SUMS.txt` ในหน้า Release |
-| **`PulseLune-Sender.exe`** | ตัวโปรแกรมเครื่องเกมแบบไฟล์เดี่ยว | `1d4a55bd361891f907b1bf659dc97a24c0a469e99b0f81153f2d6d82d6d8ae70` |
-| **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` (ภาพ/เสียง/กล้อง/Return/Bridge) | `b981ba0e16ffd14f0c1d5af69c232613769ed02e4459ae730c863ffc078b5e52` |
-| **`PulseLune-Studio-3.2.1-source.zip`** | ซอร์สโค้ดฉบับแพ็กเกจ | `7611fabbfc65c893a17e73c3cbfe5fa23afda507e8fae0f0a0f5de0d5430422a` |
-| **`THIRD-PARTY-NOTICES.txt`** | ใบอนุญาตส่วนประกอบทั้งหมด 72 รายการ | `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9` |
+| **`PulseLune-Studio-3.3.0-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (Obsidian Dark · การ์ดเลือกบทบาท 3 แบบ · ตั้ง Firewall อัตโนมัติ) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`PulseLune-Sender.exe`** | ตัวโปรแกรมเครื่องเกมแบบไฟล์เดี่ยว | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` (ภาพ/เสียง/กล้อง/Return/Bridge) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`PulseLune-Studio-3.3.0-source.zip`** | ซอร์สโค้ดฉบับสะอาด (ไม่มีไฟล์ AI/ไม่ได้ใช้) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`THIRD-PARTY-NOTICES.txt`** | ใบอนุญาตส่วนประกอบทั้งหมด 72 รายการ | ดู `SHA256SUMS.txt` ในหน้า Release |
 
 ---
 
 ## 🚀 เริ่มต้นใช้งานด่วน
 
-1. **ติดตั้งทั้ง 2 เครื่อง:** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-3.2.1-Setup.exe`** บน **เครื่องเกม** (เลือก *Gaming PC*) และบน **เครื่องสตรีม** (เลือก *Streaming PC*) ตัวติดตั้งจะเพิ่มกฎ Windows Firewall เฉพาะเครือข่าย **Private** และล้างปลั๊กอินเก่า `bin\64bit\pulselune-obs.dll` ให้อัตโนมัติ
+1. **ติดตั้งทั้ง 2 เครื่อง:** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-3.3.0-Setup.exe`** บน **เครื่องเกม** (เลือก *Gaming PC*) และบน **เครื่องสตรีม** (เลือก *Streaming PC*) ตัวติดตั้งจะเพิ่มกฎ Windows Firewall เฉพาะเครือข่าย **Private** และล้างปลั๊กอินเก่า `bin\64bit\pulselune-obs.dll` ให้อัตโนมัติ
 2. **เพิ่ม Source ใน OBS (เครื่องสตรีม):**
    - **`PulseLune Screen Receiver`** — กรอก IPv4 ของเครื่องเกม (พอร์ต `48280`)
    - **`PulseLune Audio Receiver`** — เพิ่มแยกตามช่องที่ต้องการ (`Game`, `Chat`, `Music`, `Mic`)

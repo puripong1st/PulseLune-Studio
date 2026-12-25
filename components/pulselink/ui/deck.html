@@ -12,27 +12,26 @@
 <link rel="stylesheet" href="/glass.css">
 <script src="/l10n.js"></script>
 <style>
-/* Deck-specific layout consuming shared 60:30:10 tokens from /glass.css (zero forked palette) */
+/* Deck layout consuming shared 60:30:10 tokens from /glass.css */
 html,body{user-select:none;-webkit-tap-highlight-color:transparent;line-height:1.35}
 button{touch-action:manipulation}
 .icon{width:22px;height:22px;stroke-width:1.85}
 .icon-sm{width:16px;height:16px}
 
 .shell{display:flex;flex-direction:column;height:100dvh;width:100%;max-width:100vw;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:var(--canvas)}
-.deck-top{flex:none;min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 10px;background:var(--surface);border-bottom:1px solid var(--border);min-width:0;overflow:hidden}
+.deck-top{flex:none;min-height:50px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 10px;background:var(--surface);border-bottom:1px solid var(--border);min-width:0;overflow:hidden}
 .deck-brand{display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;flex:none;white-space:nowrap}
 .deck-brand img{width:22px;height:22px;border-radius:5px;flex:none}
 .deck-right{display:flex;align-items:center;gap:5px;min-width:0;flex:1;justify-content:flex-end}
 .live-pins{display:flex;align-items:center;gap:4px;flex:none}
-.chip{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;padding:4px 8px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface-raised);font-size:12px;font-weight:600;color:var(--text-muted);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
-.chip-btn{min-width:44px;min-height:44px;padding:0 9px}
+.chip{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:44px;min-width:44px;padding:4px 9px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface-raised);font-size:12px;font-weight:600;color:var(--text-muted);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
 .chip i{width:6px;height:6px;border-radius:50%;background:var(--text-subtle);flex:none}
 .chip.ok{color:var(--live-text);border-color:var(--live-border);background:var(--live-dim)}.chip.ok i{background:var(--live)}
 .chip.bad{color:var(--danger-text);border-color:var(--danger-border);background:var(--danger-dim)}.chip.bad i{background:var(--danger-icon)}
 .chip.on{color:var(--accent);border-color:var(--accent-border);background:var(--accent-dim)}.chip.on i{background:var(--accent)}
 
-/* Health strip */
-.health{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 12px;background:var(--recessed);border-bottom:1px solid var(--border);font-size:12px;color:var(--text-muted);overflow-x:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* Compact Streamer Health Strip (FPS · Rate · Mic) */
+.health{flex:none;display:flex;align-items:center;justify-content:space-around;gap:10px;padding:5px 12px;background:var(--recessed);border-bottom:1px solid var(--border);font-size:12px;color:var(--text-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .health b{color:var(--text);font-weight:600}
 
 /* Main workspace */
@@ -50,24 +49,22 @@ button{touch-action:manipulation}
 .primary-btn:active{transform:scale(.98)}
 #pairMsg{min-height:18px;font-size:12.5px;color:var(--danger-text)}
 
-/* Hardware Keycap Grid */
+/* Hardware Keycap Grid (Smart Toggle 6-key fit-6 on portrait AND landscape!) */
 .keys-wrap{display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;height:100%;overflow:hidden}
 .page-pills{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:none;padding:1px}
 .page-pills::-webkit-scrollbar{display:none}
-.page-pill{min-height:44px;min-width:56px;padding:6px 14px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface);color:var(--text-muted);font-size:12.5px;font-weight:600;white-space:nowrap;flex:none}
+.page-pill{min-height:44px;min-width:64px;padding:6px 14px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface);color:var(--text-muted);font-size:12.5px;font-weight:600;white-space:nowrap;flex:none}
 .page-pill.on{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
-.keys-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;min-width:0;flex:1;min-height:0;align-content:start;overflow-y:auto;padding:2px}
-.keycap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:94px;padding:10px 6px;border-radius:var(--r-key);border:1.5px solid var(--border-strong);background:linear-gradient(180deg,var(--surface-hover),var(--surface));color:var(--text);font-weight:600;font-size:12.5px;line-height:1.25;text-align:center;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:transform .08s,border-color .12s,background .12s}
+.keys-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%;min-width:0;flex:1;min-height:0;align-content:start;overflow-y:auto;padding:2px}
+.keys-grid.fit-6{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));align-content:stretch;overflow:hidden}
+.keycap{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:92px;padding:10px 8px;border-radius:var(--r-key);border:1.5px solid var(--border-strong);background:linear-gradient(180deg,var(--surface-hover),var(--surface));color:var(--text);font-weight:600;font-size:13px;line-height:1.25;text-align:center;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:transform .08s,border-color .12s,background .12s}
+.keys-grid.fit-6 .keycap{min-height:0}
 .keycap:active{transform:scale(.95);background:var(--surface-raised)}
-.keycap .key-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--recessed);color:var(--kcol,var(--accent))}
-.keycap .key-led{width:20px;height:3px;border-radius:999px;background:var(--kcol,var(--border-strong));opacity:.65}
-/* Semantic LED states: Live/Active Scene = Green, Recording/Muted/Privacy = Red */
+.keycap .key-ico{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--recessed);color:var(--kcol,var(--accent))}
+.keycap .key-led{width:24px;height:3.5px;border-radius:999px;background:var(--kcol,var(--border-strong));opacity:.6}
 .keycap.is-active{border-color:var(--live);background:linear-gradient(180deg,var(--live-card-a),var(--live-card-b))}
 .keycap.is-active .key-ico{background:var(--live-dim);color:var(--live-text)}
 .keycap.is-active .key-led{background:var(--live);opacity:1}
-.keycap.is-danger{border-color:var(--danger-border);background:linear-gradient(180deg,var(--danger-card-a),var(--danger-card-b))}
-.keycap.is-danger .key-ico{background:var(--danger-dim);color:var(--danger-icon)}
-.keycap.is-danger .key-led{background:var(--danger-icon);opacity:.9}
 .keycap.is-active-danger{border-color:var(--danger-icon);background:linear-gradient(180deg,var(--danger),var(--danger-hover));color:#fff}
 .keycap.is-active-danger .key-ico{background:rgba(255,255,255,.16);color:#fff}
 .keycap.is-active-danger .key-led{background:#fff;opacity:1}
@@ -75,18 +72,20 @@ button{touch-action:manipulation}
 /* Vertical Tactile Console Mixer */
 .mixer-rack{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%;min-width:0;height:100%;min-height:0}
 .strip{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:7px;padding:10px 5px;min-width:0;border-radius:var(--r-panel);border:1px solid var(--border);background:var(--surface);align-items:center;justify-items:center;min-height:0;overflow:hidden}
-.strip-title{font-size:12.5px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.strip-title{font-size:12.5px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:5px;white-space:nowrap}
+.strip-dot{width:7px;height:7px;border-radius:50%;flex:none}
 .strip-val{font-size:12.5px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
-.fader-well{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:100%;min-height:110px;padding:6px 0}
+.fader-well{display:flex;align-items:center;justify-content:center;gap:5px;width:100%;height:100%;min-height:100px;padding:6px 0}
 .v-meter{width:7px;height:100%;border-radius:999px;background:var(--recessed);border:1px solid var(--border);display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;flex:none}
 .v-meter>i{display:block;width:100%;height:0%;background:linear-gradient(0deg,var(--live),var(--accent) 76%,var(--danger-icon));transition:height .07s linear}
 .v-range-wrap{position:relative;height:100%;width:44px;display:flex;align-items:center;justify-content:center;flex:none}
-.v-range{-webkit-appearance:none;appearance:none;width:180px;height:44px;transform:rotate(-90deg);background:transparent;cursor:pointer;margin:0;flex:none}
-.v-range::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:var(--recessed);border:1px solid var(--border-strong)}
-.v-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:30px;height:24px;margin-top:-10px;border-radius:6px;background:var(--text);border:1px solid var(--canvas)}
-.v-range::-moz-range-track{height:6px;border-radius:999px;background:var(--recessed);border:1px solid var(--border-strong)}
-.v-range::-moz-range-thumb{width:30px;height:24px;border-radius:6px;background:var(--text);border:1px solid var(--canvas)}
-.mute-key{width:100%;min-height:44px;padding:0 4px;border-radius:10px;border:1.5px solid var(--border-strong);background:var(--surface-raised);color:var(--text-muted);font-size:12px;font-weight:700;white-space:nowrap}
+.v-range-wrap::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:48px;height:2px;border-radius:2px;background:var(--text-subtle);opacity:.8;pointer-events:none;z-index:0}
+.v-range{-webkit-appearance:none;appearance:none;width:180px;height:44px;transform:rotate(-90deg);background:transparent;cursor:pointer;margin:0;flex:none;position:relative;z-index:1}
+.v-range::-webkit-slider-runnable-track{height:8px;border-radius:999px;background:linear-gradient(90deg,var(--accent) 0%,var(--accent) var(--fill,50%),var(--recessed) var(--fill,50%));border:1px solid var(--border-strong)}
+.v-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:36px;height:26px;margin-top:-10px;border-radius:7px;background:var(--text);border:2px solid var(--canvas)}
+.v-range::-moz-range-track{height:8px;border-radius:999px;background:var(--recessed);border:1px solid var(--border-strong)}
+.v-range::-moz-range-thumb{width:36px;height:26px;border-radius:7px;background:var(--text);border:2px solid var(--canvas)}
+.mute-key{width:100%;min-height:44px;padding:0 4px;border-radius:10px;border:1.5px solid var(--border-strong);background:var(--surface-raised);color:var(--text);font-size:12px;font-weight:700;white-space:nowrap}
 .mute-key.is-muted{background:var(--danger);border-color:var(--danger-border);color:#fff}
 
 /* OBS Scenes View */
@@ -97,36 +96,38 @@ button{touch-action:manipulation}
 .obs-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:4px}
 
 /* Bottom Navigation + Isolated Panic BRB */
-.bottombar{flex:none;min-height:60px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;background:var(--surface);border-top:1px solid var(--border);min-width:0;width:100%}
+.bottombar{flex:none;min-height:62px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;background:var(--surface);border-top:1px solid var(--border);min-width:0;width:100%}
 .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;min-width:0}
-.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;color:var(--text-muted);font-size:12px;font-weight:600;min-height:46px;min-width:0;white-space:nowrap}
-.tab[aria-pressed="true"]{background:var(--accent-dim);color:var(--accent)}
-.brb-btn{min-width:68px;min-height:46px;padding:0 14px;border-radius:var(--r-panel);background:var(--danger);color:#fff;font-weight:700;font-size:13px;border:1.5px solid var(--danger-border);flex:none}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;color:var(--text-muted);font-size:12px;font-weight:600;min-height:48px;min-width:0;white-space:nowrap}
+.tab[aria-current="page"]{background:var(--accent-dim);color:var(--accent)}
+.brb-btn{min-width:68px;min-height:48px;padding:0 14px;border-radius:var(--r-panel);background:var(--danger);color:#fff;font-weight:700;font-size:13px;border:1.5px solid var(--danger-border);flex:none}
 .brb-btn:active{transform:scale(.95)}
-.toast-line{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);padding:7px 14px;border-radius:var(--r-pill);background:var(--surface-raised);border:1px solid var(--border-strong);font-size:12.5px;color:var(--text);z-index:20;max-width:90vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast-line{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);padding:8px 15px;border-radius:var(--r-pill);background:var(--surface-raised);border:1px solid var(--border-strong);font-size:12.5px;color:var(--text);z-index:20;max-width:90vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog .btn{min-height:44px;padding:8px 16px}
 
-/* Tablet breakpoint placed BEFORE landscape phone so 844x390 ALWAYS uses compact landscape rules */
 @media(min-width:768px){
  .keys-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+ .keys-grid.fit-6{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
  .keycap{min-height:112px;font-size:14px}
  .v-range{width:240px}
 }
 @media(max-width:480px){
  .deck-brand span{display:none}
- .chip{font-size:11.5px;padding:3px 7px;min-height:32px}
- .chip-btn{min-width:44px;min-height:44px;padding:0 6px}
- .health{gap:8px;font-size:11.5px;padding:4px 10px}
+ .chip{padding:3px 7px}
 }
+/* Landscape Phone (844x390): hide secondary health bar so 3x2 smart toggle deck fits cleanly with ZERO clipping! */
 @media(orientation:landscape) and (max-height:520px){
- .deck-top{min-height:44px;padding:0 10px}
- .bottombar{min-height:56px;padding:5px 8px}
- .workspace{padding:6px 10px}
+ .health{display:none!important}
+ .deck-top{min-height:46px;padding:1px 10px}
+ .bottombar{min-height:56px;padding:4px 8px}
+ .workspace{padding:4px 10px}
+ .page-pill{min-height:44px;padding:4px 12px}
  .keys-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
  .keys-grid.fit-6{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));align-content:stretch;height:100%;overflow:hidden}
  .keys-grid.fit-6 .keycap{min-height:0;padding:6px 8px;gap:4px;font-size:12.5px}
- .keys-grid.fit-6 .key-ico{width:28px;height:28px}
+ .keys-grid.fit-6 .key-ico{width:30px;height:30px}
  .keys-grid.fit-6 .key-ico .icon{width:18px;height:18px}
- .keycap{min-height:70px;padding:6px;font-size:12px}
+ .keycap{min-height:68px;padding:6px;font-size:12px}
  .fader-well{min-height:72px}
  .v-range{width:96px}
 }
@@ -142,6 +143,11 @@ button{touch-action:manipulation}
  <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></symbol>
  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></symbol>
  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
+ <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.5 18.5a9 9 0 0 1 0-13M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+ <symbol id="i-gamepad" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="5"/><path d="M6 12h4M8 10v4M15.5 11h.01M18 13h.01"/></symbol>
+ <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+ <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"/></symbol>
+ <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/></symbol>
  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6L3.2 9.4l6.1-.9z"/></symbol>
  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></symbol>
@@ -155,18 +161,16 @@ button{touch-action:manipulation}
    <span id="liveBadge" class="chip ok" hidden><i></i><span id="liveBadgeTxt">LIVE</span></span>
   </div>
   <div class="deck-right">
-   <span id="senderBadge" class="chip"><i></i><span>Sender</span></span>
-   <span id="obsBadge" class="chip"><i></i><span>OBS</span></span>
-   <button id="wakeBtn" class="chip chip-btn" title="กันจอมือถือดับ" aria-label="กันจอมือถือดับ"><svg class="icon icon-sm"><use href="#i-sun"/></svg><span id="wakeTxt">จอ</span></button>
-   <button id="langBtn" class="chip chip-btn" title="สลับภาษา TH/EN" aria-label="สลับภาษา TH/EN"><span id="langTxt" data-no-i18n>TH</span></button>
+   <button type="button" id="senderBadge" class="chip" aria-label="สถานะการเชื่อมต่อ"><i></i><span>Sender</span></button>
+   <button type="button" id="obsBadge" class="chip" aria-label="สถานะการเชื่อมต่อ"><i></i><span>OBS</span></button>
+   <button type="button" id="wakeBtn" class="chip" title="กันจอมือถือดับ" aria-label="กันจอมือถือดับ"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-sun"/></svg><span id="wakeTxt">จอ</span></button>
+   <button type="button" id="langBtn" class="chip" title="สลับภาษา TH/EN" aria-label="สลับภาษา TH/EN"><span id="langTxt" data-no-i18n>TH</span></button>
   </div>
  </header>
  <div id="healthBar" class="health" hidden>
-  <span><span id="hlCodec">Codec</span> <b id="hbCodec" data-no-i18n>—</b></span>
   <span>FPS <b id="hbFps" data-no-i18n>—</b></span>
   <span><span id="hlRate">Rate</span> <b id="hbRate" data-no-i18n>—</b></span>
   <span><span id="hlMic">Mic</span> <b id="hbMic">—</b></span>
-  <span><span id="hlShield">Shield</span> <b id="hbShield" data-no-i18n>0</b></span>
  </div>
  <main class="workspace">
   <section id="pairView" class="pair-card" hidden>
@@ -175,8 +179,8 @@ button{touch-action:manipulation}
    <p>สแกน QR จาก PulseLune Studio บนคอม หรือกรอกรหัส PIN 6 หลัก</p>
    <input id="pinInput" class="pair-input" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="PIN 6 หลัก">
    <input id="devName" class="pair-input" maxlength="48" placeholder="ชื่ออุปกรณ์ เช่น มือถือข้างคีย์บอร์ด" aria-label="ชื่ออุปกรณ์">
-   <button id="pairBtn" class="primary-btn">เชื่อมต่อ Deck</button>
-   <div id="pairMsg" role="status"></div>
+   <button type="button" id="pairBtn" class="primary-btn">เชื่อมต่อ Deck</button>
+   <div id="pairMsg" role="status" aria-live="polite"></div>
   </section>
   <section id="keysWrap" class="keys-wrap" hidden>
    <div id="pagePills" class="page-pills" hidden></div>
@@ -186,315 +190,234 @@ button{touch-action:manipulation}
   <section id="scenesView" class="scenes-wrap" hidden>
    <div id="sceneGrid" class="scene-grid"></div>
    <div class="obs-actions">
-    <button id="replayBtn" class="keycap" style="min-height:70px"><span class="key-ico" style="--kcol:var(--live)"><svg class="icon"><use href="#i-replay"/></svg></span><span>บันทึก Replay</span></button>
-    <button id="recToggleBtn" class="keycap is-danger" style="min-height:70px"><span class="key-ico" style="--kcol:var(--danger-icon)"><svg class="icon"><use href="#i-rec"/></svg></span><span id="recToggleTxt">เริ่มอัดคลิป</span></button>
+    <button type="button" id="replayBtn" class="keycap" style="min-height:70px"><span class="key-ico" style="--kcol:var(--live)"><svg class="icon" aria-hidden="true"><use href="#i-replay"/></svg></span><span>บันทึก Replay</span></button>
+    <button type="button" id="recToggleBtn" class="keycap" style="min-height:70px"><span class="key-ico" style="--kcol:var(--danger-icon)"><svg class="icon" aria-hidden="true"><use href="#i-rec"/></svg></span><span id="recToggleTxt">เริ่มอัดคลิป</span></button>
    </div>
   </section>
  </main>
  <footer id="bottomBar" class="bottombar" hidden>
-  <nav class="tabs" id="deckTabs">
-   <button class="tab" data-tab="keys" aria-pressed="true"><svg class="icon icon-sm"><use href="#i-grid"/></svg><span>ปุ่มคุม</span></button>
-   <button class="tab" data-tab="mixer" aria-pressed="false"><svg class="icon icon-sm"><use href="#i-sliders"/></svg><span>มิกเซอร์</span></button>
-   <button class="tab" data-tab="scenes" aria-pressed="false"><svg class="icon icon-sm"><use href="#i-layers"/></svg><span>ฉาก OBS</span></button>
+  <nav class="tabs" id="deckTabs" aria-label="หน้า Deck">
+   <button type="button" class="tab" data-tab="keys" aria-current="page"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-grid"/></svg><span>ปุ่มคุม</span></button>
+   <button type="button" class="tab" data-tab="mixer"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-sliders"/></svg><span>มิกเซอร์</span></button>
+   <button type="button" class="tab" data-tab="scenes"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-layers"/></svg><span>ฉาก OBS</span></button>
   </nav>
-  <button id="panicBtn" class="brb-btn">BRB</button>
+  <button type="button" id="panicBtn" class="brb-btn">BRB</button>
  </footer>
 </div>
-<dialog id="deckConfirm"><h2 id="deckConfirmTitle">ยืนยัน</h2><p class="hint" id="deckConfirmMsg" style="margin:10px 0 14px"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="deckConfirmCancel">ยกเลิก</button><button class="btn danger-solid" id="deckConfirmOk">ยืนยัน</button></div></dialog>
-<div id="toast" class="toast-line" role="status" hidden></div>
+<dialog id="statusDialog"><h2 id="statusDlgTitle">สถานะการเชื่อมต่อ</h2><p class="hint" id="statusDlgBody" style="margin:10px 0 14px"></p><div class="stack"><button type="button" class="btn primary" id="statusRetryBtn">ลองเชื่อมต่อใหม่</button><button type="button" class="btn danger" id="statusLogoutBtn">ออกจากระบบ Deck</button><button type="button" class="btn" id="statusCloseBtn">ปิดหน้าต่าง</button></div></dialog>
+<dialog id="deckConfirm"><h2 id="deckConfirmTitle">ยืนยัน</h2><p class="hint" id="deckConfirmMsg" style="margin:10px 0 14px"></p><div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="deckConfirmCancel">ยกเลิก</button><button type="button" class="btn danger-solid" id="deckConfirmOk">ยืนยัน</button></div></dialog>
+<div id="toast" class="toast-line" role="status" aria-live="polite" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
 const dt=m=>window.PulseLocale?PulseLocale.text(m):m;
-let token=localStorage.getItem("pl_deck_token")||"",lang=localStorage.getItem("pl_deck_lang")||((navigator.language||"").startsWith("en")?"en":"th"),layout=null,obsBridge=null,lastState=null,activeTab="keys",selectedPage="all",reqSeq=1,wakeLock=null,draggingBus=null,pollTimer=null,toastTimer=null,syncing=false;
-let lastSenderSig="",lastObsSig="";
+let token=localStorage.getItem("pl_deck_token")||"",lang=localStorage.getItem("pl_deck_lang")||((navigator.language||"").startsWith("en")?"en":"th"),layout=null,obsBridge=null,lastState=null,activeTab="keys",selectedPage="control",reqSeq=1,wakeLock=null,draggingBus=null,pollTimer=null,toastTimer=null,syncing=false;
+let lastSenderSig="",lastObsSig="",volTimers={};
 
 function askDeckConfirm(msg){
  return new Promise(resolve=>{
-  const dlg=$("deckConfirm");
-  $("deckConfirmMsg").textContent=dt(msg);
+  const dlg=$("deckConfirm");$("deckConfirmMsg").textContent=dt(msg);
   const done=v=>{dlg.close();$("deckConfirmOk").onclick=null;$("deckConfirmCancel").onclick=null;dlg.oncancel=null;resolve(v)};
-  $("deckConfirmOk").onclick=()=>done(true);
-  $("deckConfirmCancel").onclick=()=>done(false);
-  dlg.oncancel=e=>{e.preventDefault();done(false)};
-  dlg.showModal();
+  $("deckConfirmOk").onclick=()=>done(true);$("deckConfirmCancel").onclick=()=>done(false);
+  dlg.oncancel=e=>{e.preventDefault();done(false)};dlg.showModal();
  });
 }
 function setChip(el,cls,label,sigRef){
  const sig=cls+"|"+label;
  if(sigRef==="sender"){if(sig===lastSenderSig)return;lastSenderSig=sig}
  if(sigRef==="obs"){if(sig===lastObsSig)return;lastObsSig=sig}
- el.className="chip "+cls;
- el.querySelector("span").textContent=label;
+ el.className="chip "+cls;el.querySelector("span").textContent=label;
 }
+function openStatusSheet(){
+ const okObs=!!obsBridge?.reachable;
+ $("statusDlgBody").textContent=(lastState?"Sender: OK":"Sender: Offline")+" · "+(okObs?"OBS Bridge: OK":dt("ติดต่อ OBS ไม่ได้ — เปิด OBS Studio บนเครื่องสตรีม"));
+ $("statusDialog").showModal();
+}
+$("senderBadge").onclick=openStatusSheet;$("obsBadge").onclick=openStatusSheet;
+$("statusCloseBtn").onclick=()=>$("statusDialog").close();
+$("statusRetryBtn").onclick=()=>{$("statusDialog").close();sync()};
+$("statusLogoutBtn").onclick=async()=>{if(!(await askDeckConfirm("ออกจากระบบ Deck เครื่องนี้?")))return;token="";localStorage.removeItem("pl_deck_token");$("statusDialog").close();$("pairView").hidden=false;$("keysWrap").hidden=$("mixerView").hidden=$("scenesView").hidden=$("healthBar").hidden=$("bottomBar").hidden=true};
+
 function applyHealthLabels(){
  const isTh=lang!=="en";
- $("hlCodec").textContent=isTh?"โคเดก":"Codec";
  $("hlRate").textContent=isTh?"อัตรา":"Rate";
  $("hlMic").textContent=isTh?"ไมค์":"Mic";
- $("hlShield").textContent=isTh?"เกราะ":"Shield";
  $("recBadgeTxt").textContent=isTh?"อัดอยู่":"REC";
  $("liveBadgeTxt").textContent=isTh?"ไลฟ์":"LIVE";
 }
 function applyDeckLang(next){
- lang=next==="en"?"en":"th";
- localStorage.setItem("pl_deck_lang",lang);
- $("langTxt").textContent=lang==="en"?"EN":"TH";
- if(window.PulseLocale)PulseLocale.set(lang);
- applyHealthLabels();
+ lang=next==="en"?"en":"th";localStorage.setItem("pl_deck_lang",lang);$("langTxt").textContent=lang==="en"?"EN":"TH";
+ if(window.PulseLocale)PulseLocale.set(lang);applyHealthLabels();
  lastKeysSig="";lastScenesSig="";lastSenderSig="";lastObsSig="";
- if(token&&activeTab==="keys")renderKeys();
- if(token&&activeTab==="mixer")updateMixer(lastState);
- if(token&&activeTab==="scenes")renderScenes();
+ if(token&&activeTab==="keys")renderKeys();if(token&&activeTab==="mixer")updateMixer(lastState);if(token&&activeTab==="scenes")renderScenes();
 }
 $("langBtn").onclick=()=>{buzz();applyDeckLang(lang==="en"?"th":"en")};
 const hashPin=new URLSearchParams((location.hash||"").replace(/^#/,"")).get("pin");
 const queryPin=new URLSearchParams(location.search).get("pin");
 const urlPin=hashPin||queryPin;
-if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){
- $("pinInput").value=urlPin;$("pairMsg").style.color="var(--live-text)";$("pairMsg").textContent=dt("สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย");
- try{history.replaceState(null,"",location.pathname)}catch(_){}
-}
-function buzz(){try{navigator.vibrate?.(16)}catch(_){}}
+if(urlPin&&/^\d{6}$/.test(urlPin)&&!token){$("pinInput").value=urlPin;$("pairMsg").style.color="var(--live-text)";$("pairMsg").textContent=dt("สแกน QR สำเร็จ — กดเชื่อมต่อ Deck ได้เลย");try{history.replaceState(null,"",location.pathname)}catch(_){}}
+function buzz(ok=true){try{navigator.vibrate?.(ok?[14]:[24,40,24])}catch(_){}}
 function notify(msg){const el=$("toast");el.textContent=dt(msg);el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2200)}
 function headers(){return {"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})}}
 function reqId(){return Date.now()+"-"+(reqSeq++)+"-"+Math.random().toString(16).slice(2,8)}
 async function call(path,body,timeoutMs=3000){
  const ac=typeof AbortController!=="undefined"?new AbortController():null;
  const timer=ac?setTimeout(()=>ac.abort(),timeoutMs):null;
- try{
-  const r=await fetch(path,{method:body?"POST":"GET",headers:headers(),...(ac?{signal:ac.signal}:{}),...(body?{body:JSON.stringify(body)}:{})});
-  const d=await r.json().catch(()=>({ok:false,error:"HTTP "+r.status}));
-  if(!r.ok||d.ok===false)throw Error(d.error||"Failed");
-  return d;
- }finally{if(timer)clearTimeout(timer)}
+ try{const r=await fetch(path,{method:body?"POST":"GET",headers:headers(),...(ac?{signal:ac.signal}:{}),...(body?{body:JSON.stringify(body)}:{})});const d=await r.json().catch(()=>({ok:false,error:"HTTP "+r.status}));if(!r.ok||d.ok===false)throw Error(d.error||"Failed");return d}
+ finally{if(timer)clearTimeout(timer)}
 }
 function iconFor(action,icon){
- if(icon==="star")return "star";
- if(icon==="shield"||icon==="shield-alert")return "shield";
+ const allowed=new Set(["mic","mic-off","cam","replay","rec","layers","radio","gamepad","chat","volume-x","stop","shield","star"]);
+ if(allowed.has(icon))return icon;
  const a=(action||"").toLowerCase();
- if(a.includes("mic")&&a.includes("mute"))return "mic-off";
- if(a.includes("mic"))return "mic";
+ if(a.includes("mic")&&a.includes("mute"))return "mic";
  if(a.includes("cam"))return "cam";
  if(a.includes("replay"))return "replay";
  if(a.includes("record"))return "rec";
+ if(a.includes("live"))return "radio";
  if(a.includes("scene")||a.includes("brb"))return "layers";
+ if(a.includes("bus_muted"))return "volume-x";
+ if(a.includes("stop"))return "stop";
  return "bolt";
 }
 async function toggleWake(){
  buzz();
- try{
-  if(wakeLock){await wakeLock.release();wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent=dt("จอ");return}
-  if(navigator.wakeLock){
-   wakeLock=await navigator.wakeLock.request("screen");
-   $("wakeBtn").classList.add("on");$("wakeTxt").textContent=dt("ไม่ดับ");
-   wakeLock.addEventListener("release",()=>{wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent=dt("จอ")});
-  }else notify("เบราว์เซอร์ไม่รองรับ Wake Lock");
+ try{if(wakeLock){await wakeLock.release();wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent=dt("จอ");return}
+  if(navigator.wakeLock){wakeLock=await navigator.wakeLock.request("screen");$("wakeBtn").classList.add("on");$("wakeTxt").textContent=dt("ไม่ดับ");wakeLock.addEventListener("release",()=>{wakeLock=null;$("wakeBtn").classList.remove("on");$("wakeTxt").textContent=dt("จอ")})}
+  else notify("เบราว์เซอร์ไม่รองรับ Wake Lock");
  }catch(_){$("wakeBtn").classList.remove("on")}
 }
 $("wakeBtn").onclick=toggleWake;
 async function sendCmd(action,confirmed=false,label=""){
- buzz();
- try{
-  const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action,confirmed},5000);
-  notify((label?label+" · ":"")+(res.sender.ok&&res.obs.ok?dt("เรียบร้อย"):res.sender.ok?res.obs.detail:res.sender.detail));
-  setTimeout(sync,120);
- }catch(e){notify(e.message)}
+ try{const res=await call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action,confirmed},5000);buzz(true);notify((label?label+" · ":"")+(res.sender.ok&&res.obs.ok?dt("เรียบร้อย"):res.sender.ok?res.obs.detail:res.sender.detail));setTimeout(sync,120)}
+ catch(e){buzz(false);notify(e.message)}
 }
 function setTab(t){
  activeTab=t;
- document.querySelectorAll("#deckTabs .tab").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.tab===t)));
- $("keysWrap").hidden=!token||t!=="keys";
- $("mixerView").hidden=!token||t!=="mixer";
- $("scenesView").hidden=!token||t!=="scenes";
+ document.querySelectorAll("#deckTabs .tab").forEach(b=>{if(b.dataset.tab===t)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+ $("keysWrap").hidden=!token||t!=="keys";$("mixerView").hidden=!token||t!=="mixer";$("scenesView").hidden=!token||t!=="scenes";
  if(token&&t==="keys"){renderKeys();$("bottomBar").hidden=false}
  if(token&&t==="mixer")updateMixer(lastState);
  if(token&&t==="scenes")renderScenes();
 }
 document.querySelectorAll("#deckTabs .tab").forEach(b=>b.onclick=()=>{buzz();setTab(b.dataset.tab)});
+
 let lastKeysSig="",lastScenesSig="",lastLayoutJson="";
 function renderKeys(){
  const g=$("keysView"),pills=$("pagePills");
  const pages=Array.isArray(layout?.pages)?layout.pages:[];
  if(pages.length>1){
+  if(!selectedPage||(selectedPage!=="all"&&!pages.some(p=>p.id===selectedPage)))selectedPage=pages[0].id;
   pills.hidden=false;pills.replaceChildren();
-  const addPill=(id,lbl)=>{const p=document.createElement("button");p.className="page-pill"+(selectedPage===id?" on":"");p.textContent=lbl;p.onclick=()=>{buzz();selectedPage=id;lastKeysSig="";renderKeys()};pills.append(p)};
-  addPill("all",lang==="en"?"All":"ทั้งหมด");
+  const addPill=(id,lbl)=>{const p=document.createElement("button");p.type="button";p.className="page-pill"+(selectedPage===id?" on":"");p.textContent=lbl;p.onclick=()=>{buzz();selectedPage=id;lastKeysSig="";renderKeys()};pills.append(p)};
   for(const pg of pages)addPill(pg.id,lang==="en"?(pg.title_en||pg.title_th):(pg.title_th||pg.title_en));
- }else{pills.hidden=true;selectedPage="all"}
- const buttons=[];
- pages.forEach(p=>{if(selectedPage==="all"||selectedPage===p.id)(p.buttons||[]).forEach(b=>buttons.push(b))});
- if(!buttons.length){
-  buttons.push(
-   {label_th:"ปิด/เปิดไมค์",label_en:"Toggle Mic",action:"toggle_mic_mute",color:"#38bdf8"},
-   {label_th:"ปิด/เปิดกล้อง",label_en:"Toggle Cam",action:"toggle_cam_privacy",color:"#38bdf8"},
-   {label_th:"บันทึก Replay",label_en:"Save Replay",action:"obs_replay_save",color:"#22c55e"},
-   {label_th:"เริ่มอัดคลิป",label_en:"Start Rec",action:"obs_record_start",color:"#ef4444"},
-   {label_th:"ฉาก PulseLune BRB",label_en:"BRB Scene",action:"obs_scene:PulseLune BRB",color:"#f59e0b"},
-   {label_th:"ปิดเสียงเกม",label_en:"Mute Game",action:"set_bus_muted:game:true",color:"#38bdf8"}
-  );
- }
- const mixerMuted={
-  game:!!lastState?.mixer?.game?.muted,
-  chat:!!lastState?.mixer?.chat?.muted,
-  music:!!lastState?.mixer?.music?.muted,
-  mic:!!lastState?.mixer?.mic?.muted
- };
- const camPriv=!!lastState?.camera?.privacy_muted;
- const sig=JSON.stringify([lang,selectedPage,buttons,mixerMuted,camPriv,!!obsBridge?.status?.recording,obsBridge?.status?.current_scene||""]);
- if(sig===lastKeysSig)return;
- lastKeysSig=sig;
- g.replaceChildren();
+  addPill("all",lang==="en"?"All":"ทั้งหมด");
+ }else{pills.hidden=true;}
+ const buttons=[];pages.forEach(p=>{if(!selectedPage||selectedPage==="all"||pages.length===1||selectedPage===p.id)(p.buttons||[]).forEach(b=>buttons.push(b))});
+ if(!buttons.length){buttons.push({label_th:"สลับไมค์",label_en:"Mic Toggle",action:"toggle_mic_mute",icon:"mic",color:"#38bdf8"},{label_th:"สลับกล้อง",label_en:"Cam Privacy",action:"toggle_cam_privacy",icon:"cam",color:"#38bdf8"},{label_th:"บันทึก Replay",label_en:"Save Replay",action:"obs_replay_save",icon:"replay",color:"#22c55e"},{label_th:"อัดคลิป",label_en:"Record",action:"obs_record_toggle",icon:"rec",color:"#f87171"},{label_th:"ฉาก BRB",label_en:"BRB Scene",action:"obs_scene:PulseLune BRB",icon:"layers",color:"#f59e0b"},{label_th:"ไลฟ์สด",label_en:"Go Live",action:"live_toggle",icon:"radio",color:"#22c55e",confirm_required:true})}
+ const mixerMuted={game:!!lastState?.mixer?.game?.muted,chat:!!lastState?.mixer?.chat?.muted,music:!!lastState?.mixer?.music?.muted,mic:!!lastState?.mixer?.mic?.muted};
+ const camEnabled=!!lastState?.camera?.enabled,camPriv=!!lastState?.camera?.privacy_muted,isRec=!!obsBridge?.status?.recording,isLive=!!obsBridge?.status?.streaming;
+ const sig=JSON.stringify([lang,selectedPage,buttons,mixerMuted,camEnabled,camPriv,isRec,isLive,obsBridge?.status?.current_scene||""]);
+ if(sig===lastKeysSig)return;lastKeysSig=sig;g.replaceChildren();
  for(const b of buttons){
-  const el=document.createElement("button");
-  const isDanger=/panic|stop|record/i.test(b.action);
-  el.className="keycap"+(isDanger?" is-danger":"");
+  const el=document.createElement("button");el.type="button";el.className="keycap";
   const rawCol=(b.color||"").toLowerCase();
   const paletteMap={"#a855f7":"#38bdf8","#8b5cf6":"#f59e0b","#ef4444":"#f87171","#dc2626":"#f87171","#f97316":"#f59e0b","#64748b":"#94a3b8"};
-  const col=paletteMap[rawCol]||(/^#[0-9a-f]{6}$/.test(rawCol)?rawCol:"#38bdf8");
-  el.style.setProperty("--kcol",col);
-  if(lastState){
-   const a=b.action||"";
-   if((a==="toggle_mic_mute"||a==="set_mic_muted:true")&&mixerMuted.mic)el.classList.add("is-active-danger");
-   else if(a==="set_mic_muted:false"&&!mixerMuted.mic)el.classList.add("is-active");
-   else if(a==="toggle_cam_privacy"&&camPriv)el.classList.add("is-active-danger");
-   else if(a==="obs_record_start"&&obsBridge?.status?.recording)el.classList.add("is-active-danger");
-   else if(a==="obs_scene:"+obsBridge?.status?.current_scene)el.classList.add("is-active");
-   else{
-    const m=a.match(/^set_bus_muted:(game|chat|music|mic):(true|false)$/);
-    if(m&&mixerMuted[m[1]]===(m[2]==="true"))el.classList.add(m[2]==="true"?"is-active-danger":"is-active");
-   }
-  }
-  const lbl=lang==="en"?(b.label_en||b.label_th||b.action):(b.label_th||b.label_en||b.action);
-  el.innerHTML=`<span class="key-ico"><svg class="icon"><use href="#i-${iconFor(b.action,b.icon)}"/></svg></span><span data-no-i18n></span><span class="key-led"></span>`;
+  el.style.setProperty("--kcol",paletteMap[rawCol]||(/^#[0-9a-f]{6}$/.test(rawCol)?rawCol:"#38bdf8"));
+  const a=b.action||"";let ico=iconFor(a,b.icon);
+  if(a==="toggle_mic_mute"&&mixerMuted.mic){el.classList.add("is-active-danger");ico="mic-off"}
+  else if(a==="toggle_cam_privacy"&&camEnabled&&camPriv)el.classList.add("is-active-danger");
+  else if((a==="obs_record_toggle"||a==="obs_record_start")&&isRec)el.classList.add("is-active-danger");
+  else if(a==="live_toggle"&&isLive)el.classList.add("is-active");
+  else if(a==="obs_scene:"+obsBridge?.status?.current_scene)el.classList.add("is-active");
+  else{const m=a.match(/^set_bus_muted:(game|chat|music|mic):(true|false)$/);if(m&&mixerMuted[m[1]]===(m[2]==="true"))el.classList.add(m[2]==="true"?"is-active-danger":"is-active")}
+  let lbl=lang==="en"?(b.label_en||b.label_th||a):(b.label_th||b.label_en||a);
+  if(a==="obs_record_toggle"&&isRec)lbl=lang==="en"?"Stop Rec":"หยุดอัดคลิป";
+  if(a==="live_toggle"&&isLive)lbl=lang==="en"?"End Live":"หยุดไลฟ์";
+  if(a==="toggle_mic_mute"&&mixerMuted.mic)lbl=lang==="en"?"Mic Muted":"ไมค์ปิดอยู่";
+  if(a==="toggle_cam_privacy"&&!camEnabled){el.style.setProperty("--kcol","#94a3b8");lbl=lang==="en"?"Cam Off":"ปิดกล้องอยู่"}
+  else if(a==="toggle_cam_privacy"&&camPriv){lbl=lang==="en"?"Cam Hidden":"ซ่อนกล้องอยู่"}
+  el.innerHTML=`<span class="key-ico"><svg class="icon" aria-hidden="true"><use href="#i-${ico}"/></svg></span><span data-no-i18n></span><span class="key-led"></span>`;
   el.querySelector("span:nth-child(2)").textContent=lbl;
   el.onclick=async()=>{
-   const act=b.action;
-   if(b.confirm_required&&!(await askDeckConfirm(dt("ยืนยัน")+": "+lbl+"?")))return;
-   sendCmd(act,!!b.confirm_required,lbl);
+   let act=a,needConfirm=!!b.confirm_required,confirmMsg=dt("ยืนยัน")+": "+lbl+"?";
+   if(a==="obs_record_toggle"){act=isRec?"obs_record_stop":"obs_record_start";if(isRec){needConfirm=true;confirmMsg=dt("ยืนยันหยุดบันทึกวิดีโอใน OBS?")}}
+   if(a==="live_toggle"){act=isLive?"live_stop":"live_start";needConfirm=true;confirmMsg=dt("ยืนยันเริ่ม/หยุดไลฟ์?")}
+   if(needConfirm&&!(await askDeckConfirm(confirmMsg)))return;
+   sendCmd(act,needConfirm,lbl);
   };
   g.append(el);
  }
  g.classList.toggle("fit-6",buttons.length<=6);
 }
-const BUSES=[["game","เกม"],["chat","แชต"],["music","เพลง"],["mic","ไมค์"]];
-function sizeVerticalFaders(){
- document.querySelectorAll(".v-range-wrap").forEach(w=>{
-  const inp=w.querySelector(".v-range");
-  if(inp&&w.clientHeight>=32)inp.style.width=Math.max(48,w.clientHeight-10)+"px";
- });
-}
+const BUSES=[["game","เกม","#38bdf8"],["chat","แชต","#22c55e"],["music","เพลง","#f59e0b"],["mic","ไมค์","#f87171"]];
+function sizeVerticalFaders(){document.querySelectorAll(".v-range-wrap").forEach(w=>{const inp=w.querySelector(".v-range");if(inp&&w.clientHeight>=32)inp.style.width=Math.max(48,w.clientHeight-10)+"px"})}
 const faderRo=typeof ResizeObserver!=="undefined"?new ResizeObserver(sizeVerticalFaders):null;
 function ensureMixerDom(){
  const rack=$("mixerView");if(rack.dataset.ready==="1")return;rack.dataset.ready="1";
- for(const [k,label] of BUSES){
+ for(const [k,label,dotCol] of BUSES){
   const s=document.createElement("div");s.className="strip";s.dataset.bus=k;
-  s.innerHTML=`<div class="strip-title">${label}</div><div class="strip-val num" data-no-i18n>100%</div><div class="fader-well"><div class="v-meter"><i class="m-fill"></i></div><div class="v-range-wrap"><input class="v-range" type="range" min="0" max="200" step="1" aria-label="ระดับเสียง ${label}"></div></div><button class="mute-key">เปิดอยู่</button>`;
+  s.innerHTML=`<div class="strip-title"><span class="strip-dot" style="background:${dotCol}"></span><span>${label}</span></div><div class="strip-val num" data-no-i18n>100%</div><div class="fader-well"><div class="v-meter" role="meter" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="m-fill"></i></div><div class="v-range-wrap"><input class="v-range" type="range" min="0" max="200" step="1" aria-label="ระดับเสียง ${label}"></div></div><button type="button" class="mute-key">เปิดอยู่</button>`;
   const r=s.querySelector("input[type=range]"),val=s.querySelector(".strip-val"),m=s.querySelector(".mute-key");
   const endDrag=()=>{draggingBus=null};
-  r.onpointerdown=()=>{draggingBus=k};
-  r.onpointerup=endDrag;r.onpointercancel=endDrag;r.addEventListener("lostpointercapture",endDrag);
-  r.oninput=()=>{val.textContent=r.value+"%"};
-  r.onchange=async()=>{draggingBus=null;await sendCmd(`set_bus_vol:${k}:${r.value}`,false,dt(label))};
+  r.onpointerdown=()=>{draggingBus=k};r.onpointerup=endDrag;r.onpointercancel=endDrag;r.addEventListener("lostpointercapture",endDrag);
+  r.oninput=()=>{val.textContent=r.value+"%";r.style.setProperty("--fill",(r.value/2)+"%");clearTimeout(volTimers[k]);volTimers[k]=setTimeout(()=>call("/api/deck/command",{request_id:reqId(),issued_at_ms:Date.now(),ttl_ms:8000,action:`set_bus_vol:${k}:${r.value}`,confirmed:false},3000).catch(()=>{}),70)};
+  r.ondblclick=()=>{r.value=100;val.textContent="100%";r.style.setProperty("--fill","50%");sendCmd(`set_bus_vol:${k}:100`,false,dt(label))};
+  r.onchange=async()=>{draggingBus=null;clearTimeout(volTimers[k]);await sendCmd(`set_bus_vol:${k}:${r.value}`,false,dt(label))};
   m.onclick=async()=>{const cur=!!lastState?.mixer?.[k]?.muted;await sendCmd(`set_bus_muted:${k}:${!cur}`,false,dt(label))};
-  rack.append(s);
-  if(faderRo)faderRo.observe(s.querySelector(".v-range-wrap"));
+  rack.append(s);if(faderRo)faderRo.observe(s.querySelector(".v-range-wrap"));
  }
  requestAnimationFrame(sizeVerticalFaders);
 }
 function updateMixer(s){
- ensureMixerDom();
- if(!s?.mixer)return;
+ ensureMixerDom();if(!s?.mixer)return;
  for(const [k] of BUSES){
   const st=$("mixerView").querySelector(`[data-bus="${k}"]`);if(!st||!s.mixer[k])continue;
   const m=s.mixer[k],r=st.querySelector("input"),val=st.querySelector(".strip-val"),btn=st.querySelector(".mute-key"),fill=st.querySelector(".m-fill");
-  if(draggingBus!==k){r.value=Math.round(m.volume_pct);val.textContent=Math.round(m.volume_pct)+"%"}
+  if(draggingBus!==k){const pct=Math.round(m.volume_pct);r.value=pct;r.style.setProperty("--fill",(pct/2)+"%");val.textContent=pct+"%"}
   btn.textContent=dt(m.muted?"ปิดเสียงแล้ว":"เปิดอยู่");btn.classList.toggle("is-muted",!!m.muted);
-  fill.style.height=Math.min(100,Math.max(0,(m.peak||0)*100))+"%";
+  const pk=Math.min(100,Math.max(0,(m.peak||0)*100));fill.style.height=pk+"%";fill.parentElement?.setAttribute("aria-valuenow",String(Math.round(pk)));
  }
 }
 function renderScenes(){
- const g=$("sceneGrid");
- const st=obsBridge?.status;
- const scenes=Array.isArray(st?.scenes)?st.scenes:[];
+ const g=$("sceneGrid"),st=obsBridge?.status,scenes=Array.isArray(st?.scenes)?st.scenes:[];
  const paired=!!lastState?.permissions?.scene||!!obsBridge?.reachable||Array.isArray(st?.scenes);
  const emptyKey=obsBridge?.reachable?"ไม่พบฉากใน OBS":paired?"ติดต่อ OBS ไม่ได้ — เปิด OBS Studio บนเครื่องสตรีม":"ยังไม่ได้จับคู่ OBS Control Bridge — จับคู่ในหน้าแรกบนคอมก่อน";
  const sig=JSON.stringify([lang,scenes,st?.current_scene||"",!!st?.recording,emptyKey]);
- if(sig===lastScenesSig)return;
- lastScenesSig=sig;
- g.replaceChildren();
- if(!scenes.length){
-  const p=document.createElement("p");
-  p.style.cssText="color:var(--text-muted);font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";
-  p.textContent=dt(emptyKey);
-  g.append(p);
- }else{
-  for(const name of scenes){
-   const b=document.createElement("button");
-   b.className="scene-btn"+(st.current_scene===name?" current":"");
-   b.setAttribute("data-no-i18n","");
-   b.textContent=name;
-   b.onclick=()=>sendCmd("obs_scene:"+name,false,name);
-   g.append(b);
-  }
- }
+ if(sig===lastScenesSig)return;lastScenesSig=sig;g.replaceChildren();
+ if(!scenes.length){const p=document.createElement("p");p.style.cssText="color:var(--text-muted);font-size:13px;grid-column:1/-1;text-align:center;padding:24px 0";p.textContent=dt(emptyKey);g.append(p)}
+ else for(const name of scenes){const b=document.createElement("button");b.type="button";b.className="scene-btn"+(st.current_scene===name?" current":"");b.setAttribute("data-no-i18n","");b.textContent=name;b.onclick=()=>sendCmd("obs_scene:"+name,false,name);g.append(b)}
  $("recToggleTxt").textContent=dt(st?.recording?"หยุดอัดคลิป":"เริ่มอัดคลิป");
  $("recToggleBtn").classList.toggle("is-active-danger",!!st?.recording);
 }
 $("replayBtn").onclick=()=>sendCmd("obs_replay_save",false,"Replay");
-$("recToggleBtn").onclick=async()=>{
- if(obsBridge?.status?.recording){if(await askDeckConfirm("ยืนยันหยุดบันทึกวิดีโอใน OBS?"))sendCmd("obs_record_stop",true,"Stop REC")}
- else sendCmd("obs_record_start",false,"Start REC");
-};
+$("recToggleBtn").onclick=async()=>{if(obsBridge?.status?.recording){if(await askDeckConfirm("ยืนยันหยุดบันทึกวิดีโอใน OBS?"))sendCmd("obs_record_stop",true,"Stop REC")}else sendCmd("obs_record_start",false,"Start REC")};
 $("panicBtn").onclick=async()=>{if(await askDeckConfirm("เปิดโหมดฉุกเฉิน BRB ทันที?"))sendCmd("panic_on",true,"BRB")};
 async function sync(){
- if(!token||document.hidden||syncing)return;
- syncing=true;
+ if(!token||document.hidden||syncing)return;syncing=true;
  try{
   const s=await call("/api/deck/state",undefined,3000);lastState=s;obsBridge=s.obs_bridge||null;
-  if(s.layout){
-   const lj=JSON.stringify(s.layout);
-   if(lj!==lastLayoutJson){lastLayoutJson=lj;layout=s.layout;lastKeysSig=""}
-  }
+  if(s.layout){const lj=JSON.stringify(s.layout);if(lj!==lastLayoutJson){lastLayoutJson=lj;layout=s.layout;lastKeysSig=""}}
   $("pairView").hidden=true;$("healthBar").hidden=false;$("deckTabs").hidden=false;$("bottomBar").hidden=false;
   if($("keysWrap").hidden&&$("mixerView").hidden&&$("scenesView").hidden)setTab(activeTab);
   setChip($("senderBadge"),"ok",lang==="en"?"Sender":"ส่งสัญญาณ","sender");
-  const okObs=!!obsBridge?.reachable;
-  const obsLbl=okObs?"OBS":s.obs_connected?"OBS (A/V)":"OBS —";
-  setChip($("obsBadge"),okObs?"ok":s.obs_connected?"on":"bad",obsLbl,"obs");
-  $("recBadge").hidden=!obsBridge?.status?.recording;
-  $("liveBadge").hidden=!obsBridge?.status?.streaming;
-  if(s.screen){
-   const cMap={"h264-gpu-0copy":"H264 0C","hevc-gpu-0copy":"HEVC 0C","h264-hw":"H264","hevc-hw":"HEVC","jpeg":"JPEG"};
-   $("hbCodec").textContent=cMap[s.screen.video_codec]||s.screen.video_codec||"JPEG";
-   $("hbFps").textContent=(s.screen.fps||0)+" fps";
-   $("hbRate").textContent=((s.screen.kbps||0)/1000).toFixed(1)+" Mbps";
-   $("hbShield").textContent=String(s.screen.privacy_shield_hits||0);
-  }
-  $("hbMic").textContent=s.mixer?.mic?.muted?dt("เงียบ"):s.mic_gate_open?dt("เปิด"):dt("ดับ");
-  if(activeTab==="mixer")updateMixer(s);
-  else if(activeTab==="keys")renderKeys();
-  else if(activeTab==="scenes")renderScenes();
+  const okObs=!!obsBridge?.reachable;setChip($("obsBadge"),okObs?"ok":s.obs_connected?"on":"bad",okObs?"OBS":s.obs_connected?"OBS (A/V)":"OBS —","obs");
+  $("recBadge").hidden=!obsBridge?.status?.recording;$("liveBadge").hidden=!obsBridge?.status?.streaming;
+  if(s.screen){$("hbFps").textContent=(s.screen.fps||0)+" fps";$("hbRate").textContent=((s.screen.kbps||0)/1000).toFixed(1)+" Mbps"}
+  $("hbMic").textContent=s.mic_selected===false?dt("ยังไม่ได้เลือกไมค์"):s.mixer?.mic?.muted?dt("ปิดเสียงแล้ว"):s.mic_gate_open?dt("กำลังพูด"):dt("พร้อมพูด");
+  if(activeTab==="mixer")updateMixer(s);else if(activeTab==="keys")renderKeys();else if(activeTab==="scenes")renderScenes();
  }catch(e){
   setChip($("senderBadge"),"bad",dt("ออฟไลน์"),"sender");
-  if(/unauthorized|401|revoked/i.test(e.message)){
-   token="";localStorage.removeItem("pl_deck_token");
-   $("pairView").hidden=false;$("keysWrap").hidden=true;$("mixerView").hidden=true;$("scenesView").hidden=true;$("healthBar").hidden=true;$("bottomBar").hidden=true;
-  }
+  if(/unauthorized|401|revoked/i.test(e.message)){token="";localStorage.removeItem("pl_deck_token");$("pairView").hidden=false;$("keysWrap").hidden=$("mixerView").hidden=$("scenesView").hidden=$("healthBar").hidden=$("bottomBar").hidden=true}
  }finally{syncing=false}
 }
-async function loadLayout(){
- if(!token)return;
- try{const r=await call("/api/deck/layout");layout=r.layout||r;lastLayoutJson=JSON.stringify(layout);if(activeTab==="keys")renderKeys()}catch(_){}
-}
+async function loadLayout(){if(!token)return;try{const r=await call("/api/deck/layout");layout=r.layout||r;lastLayoutJson=JSON.stringify(layout);if(activeTab==="keys")renderKeys()}catch(_){}}
 $("pairBtn").onclick=async()=>{
- buzz();$("pairMsg").style.color="var(--danger-text)";$("pairMsg").textContent="";
- const dname=$("devName").value.trim()||"Mobile Deck";
- try{
-  const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),device_name:dname,name:dname},5000);
-  token=r.token;localStorage.setItem("pl_deck_token",token);
-  await loadLayout();setTab("keys");await sync();startPoll();
- }catch(e){$("pairMsg").textContent=e.message}
+ buzz();$("pairMsg").style.color="var(--danger-text)";$("pairMsg").textContent="";const dname=$("devName").value.trim()||"Mobile Deck";
+ try{const r=await call("/api/deck/pair",{pin:$("pinInput").value.trim(),device_name:dname,name:dname},5000);token=r.token;localStorage.setItem("pl_deck_token",token);await loadLayout();setTab("keys");await sync();startPoll()}
+ catch(e){buzz(false);$("pairMsg").textContent=e.message}
 };
+$("pinInput").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("pairBtn").click()}};
+$("devName").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("pairBtn").click()}};
 function startPoll(){clearInterval(pollTimer);pollTimer=setInterval(sync,750)}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&token)sync()});
 applyDeckLang(lang);

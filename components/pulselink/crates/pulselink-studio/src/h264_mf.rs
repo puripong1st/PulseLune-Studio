@@ -589,7 +589,7 @@ impl HwH264Encoder {
                     let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &windows_core::VARIANT::from(0u32));
                     let gop = (fps * 2).clamp(30, 120);
                     let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &windows_core::VARIANT::from(gop));
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(65u32));
+                    let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(40u32));
                     let vbv = (bitrate_bps / fps.max(1)).saturating_mul(2).max(256 * 1024);
                     let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
                     if codec == HwCodec::H264 {

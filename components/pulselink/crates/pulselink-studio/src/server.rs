@@ -19,8 +19,6 @@ const QR_JS: &[u8] = include_bytes!("../../../ui/qr.js");
 const APP_ICO: &[u8] = include_bytes!("../app.ico");
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../../../assets/pulselune-mark.png");
 const WEB_MANIFEST: &[u8] = br##"{"name":"PulseLune Studio","short_name":"PulseLune","start_url":"/","display":"standalone","background_color":"#090c12","theme_color":"#090c12","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"},{"src":"/favicon.ico","sizes":"64x64 32x32 16x16","type":"image/x-icon"}]}"##;
-const I18N_TH: &[u8] = include_bytes!("../../../ui/i18n/th.json");
-const I18N_EN: &[u8] = include_bytes!("../../../ui/i18n/en.json");
 const FONT_CSS: &[u8] = include_bytes!("../../../ui/fonts/sarabun.css");
 
 const F_400_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-400-thai.woff2");
@@ -69,6 +67,7 @@ struct StateResponse {
     update_info: crate::config::UpdateInfo,
     has_update_token: bool,
     has_obs_bridge_token: bool,
+    can_undo: bool,
     config: crate::config::StudioConfig,
     apps: Vec<crate::config::AudioAppInfo>,
     running_exes: Vec<String>,
@@ -855,8 +854,6 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             ("GET", "/glass.css") => send(&mut stream, "200 OK","text/css; charset=utf-8",include_bytes!("../../../ui/glass.css"),false,keep_alive),
             ("GET", "/l10n.js") => send(&mut stream, "200 OK","text/javascript; charset=utf-8",L10N_JS,false,keep_alive),
             ("GET", "/qr.js") => send(&mut stream, "200 OK","text/javascript; charset=utf-8",QR_JS,true,keep_alive),
-            ("GET", "/lune.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/lune.svg"),false,keep_alive),
-            ("GET", "/mark.svg") => send(&mut stream, "200 OK","image/svg+xml",include_bytes!("../../../ui/mark.svg"),true,keep_alive),
             ("GET", "/favicon.ico") => send(&mut stream, "200 OK","image/x-icon",APP_ICO,true,keep_alive),
             ("GET", "/icon.png") => send(&mut stream, "200 OK","image/png",APP_ICON_PNG,true,keep_alive),
             ("GET", "/manifest.webmanifest") => send(&mut stream, "200 OK","application/manifest+json",WEB_MANIFEST,true,keep_alive),
@@ -1088,22 +1085,6 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     keep_alive,
                 )
             }
-            ("GET", "/i18n/th.json") => send(
-                &mut stream,
-                "200 OK",
-                "application/json",
-                I18N_TH,
-                false,
-                keep_alive,
-            ),
-            ("GET", "/i18n/en.json") => send(
-                &mut stream,
-                "200 OK",
-                "application/json",
-                I18N_EN,
-                false,
-                keep_alive,
-            ),
             ("GET", "/fonts/sarabun.css") => send(
                 &mut stream,
                 "200 OK",
@@ -1199,6 +1180,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     update_info: state.update_info.lock().unwrap().clone(),
                     has_update_token,
                     has_obs_bridge_token,
+                    can_undo: state.previous_mix.lock().map(|g| g.is_some()).unwrap_or(false),
                     config: cfg_clone,
                     apps: state.apps.lock().unwrap().clone(),
                     running_exes: state.running_exes.lock().unwrap().clone(),
@@ -1550,6 +1532,29 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                         }
                     } else {
                         save_result = Err("Invalid executable name".into());
+                    }
+                }
+                send_save_result(&mut stream, save_result, keep_alive)
+            }
+            ("POST", "/api/app_remove") => {
+                #[derive(Deserialize)]
+                struct AppRemoveReq { exe_name: String }
+                let mut save_result = Err("Invalid executable name".to_string());
+                if let Ok(r) = serde_json::from_str::<AppRemoveReq>(&body) {
+                    let key = r.exe_name.trim().to_lowercase();
+                    if !key.is_empty() && key.len() <= 260 && key.ends_with(".exe") {
+                        let mut current = state.config.lock().unwrap();
+                        let mut cfg = current.clone();
+                        cfg.app_routes.remove(&key);
+                        cfg.app_volumes_pct.remove(&key);
+                        cfg.app_controls.remove(&key);
+                        cfg.private_audio_apps.remove(&key);
+                        save_result = cfg.save_into_active_profile();
+                        if save_result.is_ok() {
+                            *current = cfg;
+                            state.sync_hot_atomics_from_cfg(&current);
+                            state.config_dirty.store(true, Ordering::Relaxed);
+                        }
                     }
                 }
                 send_save_result(&mut stream, save_result, keep_alive)
@@ -2212,6 +2217,7 @@ fn handle_deck_state(stream: &mut TcpStream, state: &SharedState, bearer: Option
         "ok": true,
         "panic_active": cfg.panic_active,
         "mic_muted": cfg.mic_muted,
+        "mic_selected": !cfg.mic_device_id.is_empty(),
         "mic_gate_open": state.mic_gate_open.load(Ordering::Relaxed),
         "mic_input_db": SharedState::get_f32(&state.mic_input_db_bits),
         "active_profile": cfg.active_profile,

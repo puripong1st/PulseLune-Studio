@@ -21,6 +21,8 @@
 | [2.3](2.3-voicefx-privacy-replay.md) | Offloaded VoiceFX/Soundboard + Zero-Lag Privacy Shield + 9:16 Replay Clip Wall | **`v2.0.0`** 250ms cache + 9:16 ClipWall ผ่านครบ |
 | [3.2](3.2-full-audit-fixes-and-upgrades.md) | Full 6-Agent Audit Fixes + CPU/RAM/GPU Cuts + Security & Pro Upgrades | ผ่านครบ (`v3.2.0`) |
 | [3.3](3.3-ui-603010-audit-and-readme-seo.md) | 60:30:10 UI Redesign + 21 UI Audit Fixes + README/SEO/Assets | ผ่านครบ (`v3.2.1`) |
+| [3.4](3.4-repo-cleanup-and-local-update.md) | Repo Cleanup + Disk Cleanup (`8.96 GB`) + Local Upgrade | เสร็จสมบูรณ์ (รวมใน `v3.3.0`) |
+| [3.5](3.5-ux-100-and-60fps-pacing.md) | UX/UI 63→100.0/100 + Smart 6-Key Deck + 60fps High-Res Timer | ผ่านครบ (`v3.3.0`) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

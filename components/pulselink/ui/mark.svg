@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
-  <title id="title">PulseLune Studio</title>
-  <desc id="desc">A cyan crescent moon crossed by a green signal pulse on a dark square.</desc>
-  <rect x="8" y="8" width="240" height="240" rx="52" fill="#091321"/>
-  <path d="M169 38a87 87 0 1 0 49 139A82 82 0 0 1 169 38Z" fill="#38bdf8"/>
-  <path d="M38 139h49l14-22 20 49 25-68 19 41h53" fill="none" stroke="#091321" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M38 139h49l14-22 20 49 25-68 19 41h53" fill="none" stroke="#4ade80" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

@@ -152,88 +152,71 @@ pub struct DeckLayout {
 impl Default for DeckLayout {
     fn default() -> Self {
         Self {
-            schema: 1,
-            name: "PulseLune Default Deck".into(),
+            schema: 2,
+            name: "PulseLune Smart Deck".into(),
             pages: vec![
                 DeckPage {
-                    id: "gaming".into(),
-                    title_th: "เล่นเกม".into(),
-                    title_en: "Gaming".into(),
+                    id: "control".into(),
+                    title_th: "คุมสตรีม".into(),
+                    title_en: "Controls".into(),
                     buttons: vec![
                         DeckButton {
-                            id: "mic_mute".into(), label_th: "ปิดไมค์".into(), label_en: "Mute Mic".into(),
-                            icon: "mic-off".into(), color: "#f87171".into(), target: DeckTarget::Sender,
-                            action: "set_mic_muted:true".into(), required_perm: "audio".into(), confirm_required: false,
+                            id: "mic_mute_toggle".into(), label_th: "สลับไมค์".into(), label_en: "Mic Toggle".into(),
+                            icon: "mic".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
+                            action: "toggle_mic_mute".into(), required_perm: "audio".into(), confirm_required: false,
                         },
                         DeckButton {
-                            id: "mic_unmute".into(), label_th: "เปิดไมค์".into(), label_en: "Unmute Mic".into(),
-                            icon: "mic".into(), color: "#22c55e".into(), target: DeckTarget::Sender,
-                            action: "set_mic_muted:false".into(), required_perm: "audio".into(), confirm_required: false,
-                        },
-                        DeckButton {
-                            id: "prof_fps".into(), label_th: "โปรไฟล์ FPS".into(), label_en: "FPS Profile".into(),
-                            icon: "gamepad".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
-                            action: "profile:competitive".into(), required_perm: "mixer".into(), confirm_required: false,
-                        },
-                        DeckButton {
-                            id: "prof_chat".into(), label_th: "คุยกับแชท".into(), label_en: "Just Chatting".into(),
-                            icon: "chat".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
-                            action: "profile:chatting".into(), required_perm: "mixer".into(), confirm_required: false,
-                        },
-                    ],
-                },
-                DeckPage {
-                    id: "broadcast".into(),
-                    title_th: "ออกอากาศ".into(),
-                    title_en: "Broadcast".into(),
-                    buttons: vec![
-                        DeckButton {
-                            id: "stop_share".into(), label_th: "หยุดแชร์ภาพ".into(), label_en: "Stop Screen".into(),
-                            icon: "stop".into(), color: "#f59e0b".into(), target: DeckTarget::Sender,
-                            action: "stop_screen".into(), required_perm: "obs_control".into(), confirm_required: false,
+                            id: "cam_privacy_toggle".into(), label_th: "สลับกล้อง".into(), label_en: "Cam Privacy".into(),
+                            icon: "cam".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
+                            action: "toggle_cam_privacy".into(), required_perm: "camera".into(), confirm_required: false,
                         },
                         DeckButton {
                             id: "obs_replay_save".into(), label_th: "บันทึก Replay".into(), label_en: "Save Replay".into(),
-                            icon: "bookmark".into(), color: "#38bdf8".into(), target: DeckTarget::Obs,
+                            icon: "replay".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
                             action: "obs_replay_save".into(), required_perm: "obs_control".into(), confirm_required: false,
                         },
                         DeckButton {
-                            id: "obs_rec_start".into(), label_th: "เริ่มอัดคลิป".into(), label_en: "Start Rec".into(),
-                            icon: "circle".into(), color: "#f87171".into(), target: DeckTarget::Obs,
-                            action: "obs_record_start".into(), required_perm: "obs_control".into(), confirm_required: false,
-                        },
-                        DeckButton {
-                            id: "obs_rec_stop".into(), label_th: "หยุดอัดคลิป".into(), label_en: "Stop Rec".into(),
-                            icon: "square".into(), color: "#f87171".into(), target: DeckTarget::Obs,
-                            action: "obs_record_stop".into(), required_perm: "obs_control".into(), confirm_required: true,
+                            id: "obs_rec_toggle".into(), label_th: "อัดคลิป".into(), label_en: "Record".into(),
+                            icon: "rec".into(), color: "#f87171".into(), target: DeckTarget::Obs,
+                            action: "obs_record_toggle".into(), required_perm: "obs_control".into(), confirm_required: false,
                         },
                         DeckButton {
                             id: "obs_brb_scene".into(), label_th: "ฉาก BRB".into(), label_en: "BRB Scene".into(),
-                            icon: "eye-off".into(), color: "#f59e0b".into(), target: DeckTarget::Obs,
+                            icon: "layers".into(), color: "#f59e0b".into(), target: DeckTarget::Obs,
                             action: format!("obs_scene:{}", pulselink_proto::PANIC_BRB_SCENE_NAME),
                             required_perm: "scene".into(), confirm_required: false,
                         },
                         DeckButton {
-                            id: "obs_live_start".into(), label_th: "เริ่มไลฟ์".into(), label_en: "Go Live".into(),
+                            id: "obs_live_toggle".into(), label_th: "ไลฟ์สด".into(), label_en: "Go Live".into(),
                             icon: "radio".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
-                            action: "live_start".into(), required_perm: "broadcast".into(), confirm_required: true,
-                        },
-                        DeckButton {
-                            id: "obs_live_stop".into(), label_th: "หยุดไลฟ์".into(), label_en: "End Live".into(),
-                            icon: "stop".into(), color: "#f59e0b".into(), target: DeckTarget::Obs,
-                            action: "live_stop".into(), required_perm: "broadcast".into(), confirm_required: true,
+                            action: "live_toggle".into(), required_perm: "broadcast".into(), confirm_required: true,
                         },
                     ],
                 },
                 DeckPage {
-                    id: "emergency".into(),
-                    title_th: "ฉุกเฉิน".into(),
-                    title_en: "Emergency".into(),
+                    id: "presets".into(),
+                    title_th: "โปรไฟล์".into(),
+                    title_en: "Presets".into(),
                     buttons: vec![
                         DeckButton {
-                            id: "panic_now".into(), label_th: "โหมดฉุกเฉิน (Panic)".into(), label_en: "Panic Mode".into(),
-                            icon: "shield-alert".into(), color: "#f87171".into(), target: DeckTarget::Both,
-                            action: "panic_on".into(), required_perm: "emergency".into(), confirm_required: false,
+                            id: "prof_fps".into(), label_th: "โหมดเล่นเกม".into(), label_en: "Gaming".into(),
+                            icon: "gamepad".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
+                            action: "profile:competitive".into(), required_perm: "mixer".into(), confirm_required: false,
+                        },
+                        DeckButton {
+                            id: "prof_chat".into(), label_th: "โหมดคุยแชท".into(), label_en: "Chatting".into(),
+                            icon: "chat".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
+                            action: "profile:chatting".into(), required_perm: "mixer".into(), confirm_required: false,
+                        },
+                        DeckButton {
+                            id: "mute_game".into(), label_th: "ปิดเสียงเกม".into(), label_en: "Mute Game".into(),
+                            icon: "volume-x".into(), color: "#f59e0b".into(), target: DeckTarget::Sender,
+                            action: "set_bus_muted:game:true".into(), required_perm: "mixer".into(), confirm_required: false,
+                        },
+                        DeckButton {
+                            id: "stop_share".into(), label_th: "หยุดแชร์ภาพ".into(), label_en: "Stop Share".into(),
+                            icon: "stop".into(), color: "#f87171".into(), target: DeckTarget::Sender,
+                            action: "stop_screen".into(), required_perm: "obs_control".into(), confirm_required: true,
                         },
                     ],
                 },
@@ -307,9 +290,6 @@ fn validate_single_action(perms: &DeckPermissions, action: &str, confirmed: bool
             if perms.audio { Ok(()) } else { Err("Audio permission is disabled".into()) }
         }
         x if x.starts_with("set_bus_muted:") => {
-            if !perms.audio {
-                return Err("Audio permission is disabled".into());
-            }
             let mut it = x.split(':');
             let _ = it.next();
             let bus = it.next().unwrap_or("");
@@ -319,6 +299,13 @@ fn validate_single_action(perms: &DeckPermissions, action: &str, confirmed: bool
                 || it.next().is_some()
             {
                 return Err("Invalid set_bus_muted syntax".into());
+            }
+            if bus == "mic" {
+                if !perms.audio {
+                    return Err("Audio permission is disabled".into());
+                }
+            } else if !perms.mixer && !perms.audio {
+                return Err("Mixer permission is disabled".into());
             }
             Ok(())
         }
@@ -699,5 +686,9 @@ mod tests {
         let mixer_perms = DeckPermissions::default(); // audio + mixer enabled
         assert!(deck.validate_command(&mixer_perms, &cmd("m3", "set_bus_vol:game:75"), now).is_ok());
         assert!(deck.validate_command(&mixer_perms, &cmd("m4", "set_bus_muted:music:true"), now).is_ok());
+
+        let mixer_only = DeckPermissions { audio: false, mixer: true, ..Default::default() };
+        assert!(deck.validate_command(&mixer_only, &cmd("m5", "set_bus_muted:game:true"), now).is_ok());
+        assert!(deck.validate_command(&mixer_only, &cmd("m6", "set_bus_muted:mic:true"), now).is_err());
     }
 }

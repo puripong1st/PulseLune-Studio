@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#-download"><strong>Download v3.2.1</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-download"><strong>Download v3.3.0</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-screenshots">Screenshots</a> &nbsp;&bull;&nbsp;
   <a href="#-why-pulselune-studio">Comparison</a> &nbsp;&bull;&nbsp;
   <a href="#-measured-benchmarks">Benchmarks</a> &nbsp;&bull;&nbsp;
@@ -52,13 +52,14 @@
 
 ---
 
-## ✨ What's New in `v3.2.1`
+## ✨ What's New in `v3.3.0`
 
-- **60:30:10 Obsidian + Electric Sky Redesign:** Unified Desktop (`index.html`) and Mobile Deck (`deck.html`) onto one `/glass.css` design system with WCAG-verified contrast (`≥3.12:1` interactive borders, `≥4.66:1` subtle text, `5.63–6.27:1` dark-surface danger icons) and removed off-palette purple accents from both UI and `deck.rs` defaults.
-- **21 UI/UX Audit Fixes:** Fixed Silent Audio Model Panic Mute display (`OBS 0%`), EN `"Mute"`/`"Live"` translation collisions, Mobile Deck `flex` shell & landscape `844×390` clipping, Desktop responsive breakpoints across 6 viewports (`1280×800` → `390×844` / `844×390`), `≥44px` mobile touch targets, `sync()` in-flight + 3 s timeout guard, `camera.privacy_muted` LED state, dirty-form protection, in-app `<dialog>` confirmations, and balanced 2-pane Audio Desk.
-- **Full Bilingual Documentation & SEO:** Added `README.th.md`, moved full release history to [`CHANGELOG.md`](CHANGELOG.md), and refreshed `assets/banner.svg`, `assets/social-preview.png`, and screenshots.
+- **UX/UI Usability Overhaul (`63.0 → 100.0 / 100` verified):** Instant auto-save on toggles/dropdowns/presets (including camera privacy blackout), sticky unsaved bar + `beforeunload` warning for text/numeric inputs (incl. Deck Editor discard/reload), Pre-Live 4-chip readiness bar, global `TH | EN` toggle + `?` keyboard shortcuts dialog, single stateful Mic toggle button, unity 100% slider ticks + `12px` `0% / 100% / 200%` scale above fold, per-app search/filter + stale app removal with Undo toast, 1-click recommended settings confirmation, and `485`-key bilingual `l10n.js` parity (`0` duplicates).
+- **Smart 6-Key Mobile Deck (`schema: 2`):** Consolidated 12 duplicate opposite buttons into a clean 6-key `Controls` (`3×2` `fit-6` on portrait & landscape with zero clipping) + 4-key `Presets` page, distinct icons, clickable `Sender`/`OBS` status sheet with Unpair, and smart confirmations for `Record`/`Live`.
+- **High-Resolution 60fps Frame Pacing:** Replaced coarse `std::thread::sleep` in `screen.rs` with Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` monotonic deadline pacing and tuned `h264_mf.rs` `CODECAPI_AVEncCommonQualityVsSpeed` from `65` → `40` for lower iGPU encode time.
+- **Clean Repo & Lean Binary (`v3.2.2` rolled in):** Removed 251 unused/non-product files from GitHub (`381 → 130` tracked files) and dead embedded routes in `server.rs` while preserving `LICENSE-Moonlight.txt` and `LICENSE-PulseLink.txt`.
 
-Read prior releases (`v3.2.0` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
+Read prior releases (`v3.2.2` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
 
 ---
 
@@ -112,7 +113,7 @@ Read prior releases (`v3.2.0` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**
 
 Most Dual-PC streamers combine **2–4 separate tools** (a capture card or NDI runtime, VoiceMeeter + VB-Cable/VBAN, a webcam bridge, and a Stream Deck app). PulseLune Studio consolidates the entire stack into one free, open-source Windows + OBS package:
 
-| Capability | **PulseLune Studio `v3.2.1`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+| Capability | **PulseLune Studio `v3.3.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|
 | **Price / License** | **Free · MIT** | $150–$400 hardware | Free (heavy runtime) | Donationware / paid packs | Free (GPLv3 + MIT, 2 repos) |
 | **Capture Card Required?** | **No** | Yes (can affect VRR/DSC) | No | No (audio only) | No |
@@ -143,7 +144,7 @@ Measured on the development machine (**Intel Core i5-12500H 12C/16T · ~8 GB RAM
 | **1080p `GPU_0copy_VP + QSV` encode** | `11.63 ms/frame` | **`10.75 ms/frame`** | **−7.6%** (~4.86× faster vs CPU) |
 | **3 s `udp-fec` (`h264-gpu-0copy`)** | `103 frames / 31.5 fps / 8.07 Mbps` | **`135 frames / 53.1 fps / 10.49 Mbps`** (`gpu0c=True`) | **+68.6% FPS** |
 | **Rust Unit Tests** | `86/86` | **`87/87` (`0` warnings)** | All pass |
-| **UI Validation (`l10n.js` / Edge)** | `430–487` keys | **`590` keys (`0` dups) · 6 viewports** | Zero blur / zero emoji |
+| **UI Validation (`l10n.js` / Edge)** | `430–487` keys | **`485` keys (`0` dups) · 6 viewports** | Zero blur / zero emoji |
 
 ---
 
@@ -179,15 +180,15 @@ flowchart LR
 
 ## ⬇️ Download
 
-Get `v3.2.1` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
+Get `v3.3.0` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
 
-| File | Purpose | SHA-256 (`v3.2.1`) |
+| File | Purpose | Verification |
 |---|---|---|
-| **`PulseLune-Studio-3.2.1-Setup.exe`** | Recommended Windows installer (Obsidian Dark · 3 visual role cards · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
-| **`PulseLune-Sender.exe`** | Standalone Gaming PC app (Screen + 4-Bus Audio + Camera + Mobile Deck host) | `1d4a55bd361891f907b1bf659dc97a24c0a469e99b0f81153f2d6d82d6d8ae70` |
-| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (Screen, Audio, Camera, Return Filter & Control Bridge) | `b981ba0e16ffd14f0c1d5af69c232613769ed02e4459ae730c863ffc078b5e52` |
-| **`PulseLune-Studio-3.2.1-source.zip`** | Packaged source snapshot | `7611fabbfc65c893a17e73c3cbfe5fa23afda507e8fae0f0a0f5de0d5430422a` |
-| **`THIRD-PARTY-NOTICES.txt`** | Bundled notices for 72 dependencies | `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9` |
+| **`PulseLune-Studio-3.3.0-Setup.exe`** | Recommended Windows installer (Obsidian Dark · 3 visual role cards · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Sender.exe`** | Standalone Gaming PC app (Screen + 4-Bus Audio + Camera + Mobile Deck host) | See `SHA256SUMS.txt` on release |
+| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (Screen, Audio, Camera, Return Filter & Control Bridge) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Studio-3.3.0-source.zip`** | Clean packaged source snapshot (no AI/unused files) | See `SHA256SUMS.txt` on release |
+| **`THIRD-PARTY-NOTICES.txt`** | Bundled notices for 72 dependencies | See `SHA256SUMS.txt` on release |
 
 > **System Requirements:** Windows 10 (`Build 17763+` / `20348+` for per-app WASAPI loopback) or Windows 11 x64 · OBS Studio `30–33+` on the Streaming PC · Same trusted LAN or Wi-Fi network.
 
@@ -195,7 +196,7 @@ Get `v3.2.1` binaries from **[GitHub Releases](https://github.com/puripong1st/Pu
 
 ## 🚀 Quick Start
 
-1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.2.1-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
+1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.3.0-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
 2. **Add OBS Sources (Streaming PC):** Open OBS Studio and add:
    - **`PulseLune Screen Receiver`** — enter your Gaming PC IPv4 (port `48280`).
    - **`PulseLune Audio Receiver`** — add one per bus (`Game`, `Chat`, `Music`, `Mic`) with your Gaming PC IP.

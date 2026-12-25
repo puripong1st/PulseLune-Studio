@@ -5,6 +5,29 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v3.3.0` — 2026-12-25 (UX/UI Usability Overhaul · Smart 6-Key Deck · High-Res 60fps Frame Pacing)
+
+- **UX/UI Usability Overhaul (Desktop `index.html`, `glass.css`, `l10n.js`, `server.rs`):**
+  - **Persistence & Safety:** Instant auto-save for all switches, dropdowns, and presets (including camera `Enable`, `Mirror`, and `Privacy blackout`), sticky `#dirtyBar` (`Save changes / Discard`) for text/numeric inputs + `beforeunload` warning, `can_undo` button state, and confirmation dialogs for `Revoke`, `Unpair`, and `Clear masks`.
+  - **Onboarding & Navigation:** Global `TH | EN` toggle + `?` keyboard shortcuts dialog + skip link, Pre-Live 4-chip readiness bar, single stateful Mic toggle (`#micToggleBtn`), self-IP copy/rescan/install hint in Wizard Step 1, neutral `192.168.1.50` placeholders + `checkNotSelfIp()`, Wizard Step 5 skip + 120s QR countdown.
+  - **Mixer, Screen & Camera Polish:** Mic card above fold on `1280×800`, Profile rename/delete, slider active fill + 100% unity tick + double-click reset + `%` suffixes, per-app search/`Running apps only`/stale `.exe` removal (`POST /api/app_remove`), `WIDTH_TO_P` fixing `Up to 1080p`, always-visible `#drawTools` + window refresh + sparkline axis + capture timestamp, camera disabled preview when hidden/off, Settings search bar + `running_exes` datalist + 1-click recommended settings.
+  - **Clean Bilingual Dictionary:** Cleaned `l10n.js` (`485` unique keys, `0` duplicates, `0` missing HTML/JS keys) and fixed Deck RBAC (`set_bus_muted` checks `mixer` for Game/Chat/Music and `audio` for Mic), `mic_selected` status on Mobile Deck, `Cam Off` idle state, and desktop-only `.ico-sm`/`.ico-xs` classes so mobile touch targets stay `≥44px`.
+- **Smart 6-Key Mobile Deck (`deck.rs`, `deck.html`):**
+  - Replaced 12 duplicate opposite buttons with `schema: 2` Smart Deck: Page 1 **`Controls`** (6 keys: `Mic Toggle`, `Cam Privacy`, `Save Replay`, `Record`, `BRB Scene`, `Go Live` — `3×2` `fit-6` on portrait & landscape with zero clipping) and Page 2 **`Presets`** (4 keys: `Gaming`, `Chatting`, `Mute Game`, `Stop Share`).
+  - Distinct icons across all 10 keys, clickable `Sender`/`OBS` status sheet with **Unpair / Sign out**, smart confirmations on `Record`/`Live`, throttled `70 ms` vertical faders with unity ticks + double-click reset, `Enter` submit on PIN/device name, and double-buzz error haptics.
+- **High-Resolution 60fps Frame Pacing (`screen.rs`, `h264_mf.rs`):**
+  - Replaced coarse `std::thread::sleep` with Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` monotonic deadline pacing (`next_frame_at += frame_dur`).
+  - Lowered `CODECAPI_AVEncCommonQualityVsSpeed` from `65` → `40` to cut iGPU encode time.
+
+---
+
+## `v3.2.2` — 2026-12-24 (Repository Cleanup · Dead Routes Removed · Lean Source & Binary)
+
+- **Repository Cleanup (381 → 130 tracked files):** Untracked `.agents/` and `skills-lock.json` (added to `.gitignore`), removed unbuilt `components/moonlight/` reference copy (preserving `LICENSE-Moonlight.txt`), removed legacy `components/pulselink/assets/`, removed unused `ui/{lune.svg, mark.svg, i18n/th.json, i18n/en.json}`, removed `scripts/fetch-moonlight-dependency.ps1`, and updated `scripts/package-source.py` to exclude AI tooling and include `README.th.md`, `CHANGELOG.md`, `LICENSE`, and `design-system`.
+- **Smaller Sender Binary:** Removed dead embedded assets and HTTP routes (`/lune.svg`, `/mark.svg`, `/i18n/th.json`, `/i18n/en.json`) from `server.rs`.
+
+---
+
 ## `v3.2.1` — 2026-12-24 (60:30:10 UI Redesign · 21 UI/UX Audit Fixes · New README & SEO)
 
 - **60:30:10 Obsidian + Electric Sky Design System:** Consolidated all UI surfaces across Desktop (`index.html`) and Mobile Deck (`deck.html`) onto a single shared `/glass.css` stylesheet (`60%` `#090C12` / `#0C111A`, `30%` `#131A26` / `#1B2434` / `#2F3E56` / `#597193`, `10%` `#38BDF8` + semantic `#22C55E` Live / `#F59E0B` Warn / `#EF4444`–`#DC2626` Danger). Removed forked tokens in `deck.html` and off-palette purple (`#A855F7`).

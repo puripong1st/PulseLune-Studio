@@ -1,6 +1,19 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-24 · **`v3.2.1`** (60:30:10 UI Redesign + 21 UI/UX Audit Fixes + Bilingual README/SEO/Assets)
+## สถานะล่าสุด · 2026-12-25 · **`v3.3.0`** (UX/UI `63.0 → 100.0/100` + Smart 6-Key Deck + High-Res 60fps Timer + Repo/Disk Cleanup `8.96 GB`)
+
+**PulseLune Studio `v3.3.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 87/87 tests passed, `libobs 33.0.3` PASS, 6-Viewport Headless Edge Audit PASS, independent `UX/UI Usability Evaluator` `100.0 / 100` Verified, `8.96 GB` local disk reclaimed**):
+- **UX/UI Usability Overhaul (`63.0 → 90.0 → 98.0 → 100.0 / 100`, `+37.0` คะแนน):**
+  - ครบ 10/10 ทั้ง 10 หมวด: Onboarding (`wizReachBadge`, optional Bridge PIN, `Copy IP`/`Rescan`, `TH|EN`, QR countdown), Workflow (`rcObs`/`rcMic`/`rcAudio`/`rcBridge` readiness bar, single `micToggleBtn`, `WIDTH_TO_P` `1080p`), Copy/TH-EN (`l10n.js` **`485` unique keys, `0` dups, `0` EN leaks**, `mic_selected` บน Mobile Deck), Audio (Mic + Voice preset + 4 buses + `12px` `0%/100%/200%` scale เหนือ fold `1280×800`, `saveMic` คง preset เมื่อไม่แก้ DSP, `rm-app` Undo toast, profile Rename/Delete, `can_undo`), Screen/Mask (`Undo last`, always-visible `#drawTools`), Camera/Deck (`Cam Off` ไม่ติดแดงเมื่อปิดกล้อง, `deck.rs` RBAC `set_bus_muted` + `mixer_only` unit test, Smart 6-Key `Controls` + 4-Key `Presets` `fit-6` ไร้ตัดขอบ), Error/Feedback (`#dirtyBar` + `beforeunload` + `dirty.deck` + `dirtyDiscardBtn` reset `editLayout`), Visual 60:30:10 (clean `48px` unity detent tick), A11y/Touch (`.ico-sm`/`.ico-xs` ให้มือถือขยาย `>=44px`, landscape `.page-pill` `44px`, `?` shortcuts), Settings (`applyRecBtn` สรุปยืนยันก่อนปรับและคง `fps` บน LAN)
+- **High-Res 60fps Frame Pacing (`screen.rs`, `h264_mf.rs`):** เปลี่ยนจาก `std::thread::sleep` เป็น `ScreenHiResTimer` (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) monotonic deadline (`next_frame_at += frame_dur`) และลด `QualityVsSpeed` `65 → 40`
+- **Repo & Disk Cleanup (รวมเฟส 3.4 / `v3.2.2`):** Git tracked `381 → 130` ไฟล์ (นำ `.agents/`, `skills-lock.json`, `components/moonlight/`, `components/pulselink/assets/`, `lune.svg`, `mark.svg`, `ui/i18n/` และ dead routes ใน `server.rs` ออก, คง `LICENSE-Moonlight.txt` และ `LICENSE-PulseLink.txt`); ล้าง `target/debug` (`8.66 GB`) + `dist/` เก่า (`309.48 MB`) = คืนพื้นที่ **`8.96 GB`**
+- **ผลตรวจจริง:** `check_ui.js` PASS (`485` keys, `0` dups, `0` blur, `0` emoji), `cargo test --workspace --offline` **87/87 (0 warnings)**, `scripts/build.ps1` + Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` **PASS** (`[PulseLune] v3.3.0`), `verify_ui_6vp.py` **`ALL_6VP_AND_SCREENSHOTS_PASSED`**, Evaluator **`100.0 / 100`**
+- **ดูรายละเอียด:** [docs/phases/3.5-ux-100-and-60fps-pacing.md](docs/phases/3.5-ux-100-and-60fps-pacing.md) · [docs/phases/3.4-repo-cleanup-and-local-update.md](docs/phases/3.4-repo-cleanup-and-local-update.md) · SHA-256 อยู่ที่ `dist/stage/SHA256SUMS.txt` และหน้า GitHub Release `v3.3.0`
+- **ข้อจำกัดที่โปร่งใส:** ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`), ไมค์จริง, กล้องจริง, มือถือจริง (LAN plain HTTP) และวัดเทียบ 60fps หลังใช้ Hi-Res timer ใน [`docs/two-pc-checklist.md`](docs/two-pc-checklist.md); ไบนารียัง unsigned (ตรวจผ่าน `SHA256SUMS.txt`)
+
+---
+
+## ประวัติเดิม · 2026-12-24 · **`v3.2.1`** (60:30:10 UI Redesign + 21 UI/UX Audit Fixes + Bilingual README/SEO/Assets)
 
 **PulseLune Studio `v3.2.1`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 87/87 tests passed, `libobs 33.0.3` PASS, 6-Viewport Headless Edge Audit PASS + Visual Screenshot Check PASS**):
 - **60:30:10 Obsidian + Electric Sky (`design-system/pulselune-studio/MASTER.md`, `ui/glass.css`, `ui/deck.html`, `deck.rs`):** ยุบสีเหลือชุดเดียวทั้ง Desktop และ Mobile Deck (`60%` `#090C12` / `#0C111A`, `30%` `#131A26` / `#1B2434` / `#2F3E56` / `#597193`, `10%` `#38BDF8` + `#22C55E` / `#F59E0B` / `#F87171`–`#DC2626`) ลบสีม่วง `#A855F7`/`#8B5CF6` ออกทั้งหมด และตรวจ WCAG จริง (`≥3.12:1` borders, `≥4.66:1` subtle text, `5.63–6.27:1` dark-surface danger icons)

@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, HMODULE, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, CloseHandle, HANDLE, HMODULE, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -31,8 +31,53 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    CreateWaitableTimerExW, OpenProcess, QueryFullProcessImageNameW, SetWaitableTimer,
+    WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
+
+struct ScreenHiResTimer(Option<HANDLE>);
+impl ScreenHiResTimer {
+    fn new() -> Self {
+        let h = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                0x001F_0003,
+            )
+            .ok()
+        };
+        Self(h)
+    }
+    #[inline]
+    fn wait_until(&self, deadline: Instant) {
+        let now = Instant::now();
+        if deadline <= now {
+            return;
+        }
+        let rem = deadline - now;
+        if let Some(h) = self.0 {
+            let due_100ns = -((rem.as_nanos() / 100).max(1) as i64);
+            unsafe {
+                if SetWaitableTimer(h, &due_100ns, 0, None, None, false).is_ok() {
+                    let _ = WaitForSingleObject(h, 50);
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(rem);
+    }
+}
+impl Drop for ScreenHiResTimer {
+    fn drop(&mut self) {
+        if let Some(h) = self.0 {
+            unsafe {
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible,
@@ -1415,6 +1460,8 @@ pub fn serve_slot_ex(
     let mut cfg_ver_seen = u64::MAX;
     let mut studio_snapshot = state.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut cfg = slot_config_for(&studio_snapshot, &source_id).unwrap_or_else(|| studio_snapshot.screen.clone());
+    let hi_timer = ScreenHiResTimer::new();
+    let mut next_frame_at = Instant::now();
 
     loop {
         let cur_ver = state.config_version.load(Ordering::Acquire);
@@ -1838,9 +1885,13 @@ pub fn serve_slot_ex(
             sample_frames = 0;
             sample_bytes = 0;
         }
-        std::thread::sleep(
-            Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64).saturating_sub(tick.elapsed()),
-        );
+        let frame_dur = Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64);
+        next_frame_at += frame_dur;
+        let now = Instant::now();
+        if next_frame_at + frame_dur < now {
+            next_frame_at = now;
+        }
+        hi_timer.wait_until(next_frame_at);
     }
 }
 

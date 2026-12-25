@@ -1,4 +1,4 @@
-"""Package corresponding source without build artifacts or Git metadata."""
+"""Package corresponding source without build artifacts, AI tooling, or Git metadata."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import os
@@ -7,14 +7,38 @@ import re
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-version = re.search(r'^version = "([^"]+)"', (root / "components/pulselink/crates/pulselink-studio/Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
+version = re.search(
+    r'^version = "([^"]+)"',
+    (root / "components/pulselink/crates/pulselink-studio/Cargo.toml").read_text(encoding="utf-8"),
+    re.M,
+)[1]
 parser.add_argument("--output", type=Path, default=root / "dist" / f"PulseLune-Studio-{version}-source.zip")
 out = parser.parse_args().output.resolve()
 out.parent.mkdir(exist_ok=True)
-excluded = {".git", "target", "build", "build_x64", "__pycache__", ".deps"}
+excluded = {".git", "target", "build", "build_x64", "__pycache__", ".deps", ".agents"}
+include_items = [
+    "AGENTS.md",
+    "HANDOFF.md",
+    "GLOSSARY.md",
+    "CHANGELOG.md",
+    "README.md",
+    "README.th.md",
+    "LICENSE",
+    "LICENSE-Moonlight.txt",
+    "LICENSE-PulseLink.txt",
+    ".gitignore",
+    "design-system",
+    "docs",
+    "assets",
+    "scripts",
+    "installer",
+    "components",
+]
 with ZipFile(out, "w", ZIP_DEFLATED, compresslevel=6) as archive:
-    for name in ["AGENTS.md", "HANDOFF.md", "GLOSSARY.md", "docs", "README.md", ".gitignore", "LICENSE-Moonlight.txt", "LICENSE-PulseLink.txt", "assets", "scripts", "installer", "components", ".agents/skills/low-resource-engineering", ".agents/skills/karpathy-guidelines"]:
+    for name in include_items:
         path = root / name
+        if not path.exists():
+            continue
         if path.is_dir():
             files = []
             for directory, dirs, names in os.walk(path):
