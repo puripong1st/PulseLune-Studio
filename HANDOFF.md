@@ -17,6 +17,7 @@
 - **ข้อจำกัดที่โปร่งใส & หมายเหตุสำคัญสำหรับผู้ใช้:**
   - `settings.json` เดิมบนเครื่องผู้ใช้มี `private_new_apps: true`, `mic_device_id: ""`, และโปรไฟล์ `competitive` ตั้ง `push_to_talk (N)` — หลังอัปเดตให้กด `"ปลดล็อกให้เสียงเข้าทันที"`, เลือกไมค์, และเปลี่ยนโหมดไมค์เป็น `"จับเสียงพูด"`
   - ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`) พร้อมไมค์/กล้องจริงหลังติดตั้ง Admin ทั้งสองเครื่อง · ไบนารียัง unsigned · ดูรายละเอียดที่ [docs/phases/3.10-audio-fix-realtime-meters-and-ux.md](docs/phases/3.10-audio-fix-realtime-meters-and-ux.md)
+- **เอกสาร & ภาพประกอบ (`3.11`, 2026-12-25):** อัปเกรด `README.md` (EN), `README.th.md` (TH), `CHANGELOG.md` (`v4.0.0/v3.5.0/v3.4.6/v3.4.5`), `assets/banner.svg`, `assets/social-preview.png`, และภาพหน้าจอชี้จุดเด่น **`v4.0.0` ครบ 26 ภาพ (13 EN + 13 TH)** + ตรวจลิงก์/รูป `28 imgs / 15 links / 0 errors` + อัปเดต GitHub About/20 SEO Topics/Release notes (ไม่สร้าง tag ใหม่) ดู [docs/phases/3.11-readme-visual-showcase-and-seo.md](docs/phases/3.11-readme-visual-showcase-and-seo.md)
 
 ---
 

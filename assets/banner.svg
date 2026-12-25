@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title desc">
-  <title id="title">PulseLune Studio — Free Open-Source Dual-PC Streaming Suite for Windows &amp; OBS Studio</title>
-  <desc id="desc">Zero-Copy D3D11 GPU video with UDP XOR-FEC and PLI, 4-bus separated WASAPI audio with Clock-Drift ASRC, OBS Control Bridge, built-in Mobile Stream Deck, and GPU Privacy Shield.</desc>
+  <title id="title">PulseLune Studio v4.0.0 — Free Open-Source Dual-PC Streaming Suite for Windows &amp; OBS Studio</title>
+  <desc id="desc">No capture card, no VoiceMeeter, no virtual cables. Zero-Copy D3D11 H.264/HEVC video, UDP XOR-FEC + PLI, real-time 4-bus WASAPI audio mixer with visual RNNoise mic gate, GPU Privacy Shield, and built-in Mobile Stream Deck.</desc>
   <defs>
     <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1b2434" stroke-width="1"/>
@@ -15,23 +15,20 @@
       <stop offset="100%" stop-color="#090c12" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="glow2" cx="88%" cy="55%" r="36%">
-      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.10"/>
+      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.11"/>
       <stop offset="100%" stop-color="#090c12" stop-opacity="0"/>
     </radialGradient>
   </defs>
 
-  <!-- 60% Obsidian Base -->
   <rect width="1200" height="320" rx="16" fill="#090c12"/>
   <rect width="1200" height="320" rx="16" fill="url(#grid)" opacity="0.65"/>
   <rect width="1200" height="320" rx="16" fill="url(#glow)"/>
   <rect width="1200" height="320" rx="16" fill="url(#glow2)"/>
   <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="15.5" fill="none" stroke="#2f3e56" stroke-width="1.5"/>
 
-  <!-- Top precision accent strip -->
-  <rect x="44" y="0" width="240" height="3" rx="1.5" fill="url(#accentBar)"/>
+  <rect x="44" y="0" width="248" height="3" rx="1.5" fill="url(#accentBar)"/>
 
-  <!-- PulseLune Mark (168x168 centered left) -->
-  <g transform="translate(56, 76)">
+  <g transform="translate(52, 76)">
     <rect x="0" y="0" width="168" height="168" rx="34" fill="#131a26" stroke="#2f3e56" stroke-width="1.5"/>
     <g transform="scale(0.65625)">
       <path d="M169 38a87 87 0 1 0 49 139A82 82 0 0 1 169 38Z" fill="#38bdf8"/>
@@ -40,50 +37,56 @@
     </g>
   </g>
 
-  <!-- Main Heading & Positioning -->
-  <g transform="translate(262, 108)" font-family="'Segoe UI', 'Sarabun', system-ui, -apple-system, sans-serif">
+  <g transform="translate(254, 108)" font-family="'Segoe UI', 'Sarabun', system-ui, -apple-system, sans-serif">
     <g transform="translate(0, -32)">
-      <rect x="0" y="-14" width="174" height="24" rx="12" fill="#131a26" stroke="#2f3e56" stroke-width="1"/>
+      <rect x="0" y="-14" width="196" height="24" rx="12" fill="#131a26" stroke="#2f3e56" stroke-width="1"/>
       <circle cx="14" cy="-2" r="4" fill="#22c55e"/>
-      <text x="26" y="2" fill="#a8b6ca" font-size="11.5" font-weight="600" letter-spacing="0.4">OPEN SOURCE · MIT · v3.4.4</text>
+      <text x="26" y="2" fill="#a8b6ca" font-size="11.5" font-weight="600" letter-spacing="0.4">OPEN SOURCE · MIT · v4.0.0</text>
     </g>
 
     <text x="0" y="34" fill="#f1f5f9" font-size="52" font-weight="800" letter-spacing="-1">PulseLune Studio</text>
     <text x="0" y="70" fill="#a8b6ca" font-size="20" font-weight="500">All-in-One Dual-PC Streaming Suite for Windows &amp; OBS Studio</text>
     <text x="0" y="99" fill="#94a3b8" font-size="14.5" font-weight="400">No Capture Card  ·  No VoiceMeeter  ·  No Virtual Cables  ·  Pure Rust + Zero-Copy D3D11</text>
 
-    <!-- 4 Crisp Feature Pills -->
     <g transform="translate(0, 128)" font-size="12.5" font-weight="600">
-      <rect x="0" y="0" width="154" height="30" rx="8" fill="#131a26" stroke="#38bdf8" stroke-opacity="0.45"/>
-      <text x="77" y="20" fill="#38bdf8" text-anchor="middle">0-Copy H.264 / HEVC</text>
+      <rect x="0" y="0" width="154" height="30" rx="8" fill="#131a26" stroke="#38bdf8" stroke-opacity="0.5"/>
+      <text x="77" y="20" fill="#38bdf8" text-anchor="middle">D3D11 0-Copy Video</text>
 
-      <rect x="166" y="0" width="156" height="30" rx="8" fill="#131a26" stroke="#2f3e56"/>
-      <text x="244" y="20" fill="#f1f5f9" text-anchor="middle">UDP XOR-FEC + PLI</text>
+      <rect x="166" y="0" width="166" height="30" rx="8" fill="#131a26" stroke="#2f3e56"/>
+      <text x="249" y="20" fill="#f1f5f9" text-anchor="middle">4-Bus Faders + Gate</text>
 
-      <rect x="334" y="0" width="174" height="30" rx="8" fill="#131a26" stroke="#2f3e56"/>
-      <text x="421" y="20" fill="#f1f5f9" text-anchor="middle">4-Bus Audio + ASRC</text>
+      <rect x="344" y="0" width="162" height="30" rx="8" fill="#131a26" stroke="#2f3e56"/>
+      <text x="425" y="20" fill="#f1f5f9" text-anchor="middle">UDP XOR-FEC + PLI</text>
 
-      <rect x="520" y="0" width="150" height="30" rx="8" fill="#131a26" stroke="#22c55e" stroke-opacity="0.45"/>
-      <text x="595" y="20" fill="#86efac" text-anchor="middle">Mobile Deck + QR</text>
+      <rect x="518" y="0" width="146" height="30" rx="8" fill="#131a26" stroke="#22c55e" stroke-opacity="0.5"/>
+      <text x="591" y="20" fill="#86efac" text-anchor="middle">Mobile Deck + QR</text>
     </g>
   </g>
 
-  <!-- Right-side mini telemetry card (decorative precision console readout) -->
-  <g transform="translate(972, 68)" font-family="ui-monospace, Consolas, 'Cascadia Mono', monospace">
-    <rect x="0" y="0" width="178" height="184" rx="12" fill="#131a26" stroke="#2f3e56" stroke-width="1.2"/>
-    <text x="16" y="26" fill="#94a3b8" font-size="10.5" font-weight="600" letter-spacing="0.8">MEASURED · IDLE 5s</text>
-    <line x1="16" y1="36" x2="162" y2="36" stroke="#2f3e56" stroke-width="1"/>
+  <g transform="translate(920, 44)" font-family="ui-monospace, Consolas, 'Cascadia Mono', monospace">
+    <rect x="0" y="0" width="236" height="232" rx="14" fill="#131a26" stroke="#2f3e56" stroke-width="1.2"/>
+    <text x="18" y="27" fill="#94a3b8" font-size="10.5" font-weight="600" letter-spacing="0.6">MEASURED · WIN11 i5-12500H</text>
+    <line x1="18" y1="38" x2="218" y2="38" stroke="#2f3e56" stroke-width="1"/>
 
-    <text x="16" y="59" fill="#a8b6ca" font-size="11">Idle RAM (WS)</text>
-    <text x="16" y="81" fill="#f1f5f9" font-size="22" font-weight="700">19.9 MiB</text>
+    <text x="18" y="61" fill="#a8b6ca" font-size="11">Idle CPU (5s)</text>
+    <text x="218" y="61" fill="#86efac" font-size="15.5" font-weight="700" text-anchor="end">0.00%</text>
 
-    <text x="16" y="109" fill="#a8b6ca" font-size="11">Idle Private</text>
-    <text x="16" y="130" fill="#38bdf8" font-size="19" font-weight="700">3.74 MiB</text>
+    <text x="18" y="92" fill="#a8b6ca" font-size="11">Idle RAM (WS)</text>
+    <text x="218" y="92" fill="#f1f5f9" font-size="15.5" font-weight="700" text-anchor="end">25.2 MB</text>
 
-    <text x="16" y="156" fill="#a8b6ca" font-size="11">Idle CPU (16T)</text>
-    <text x="162" y="156" fill="#86efac" font-size="13" font-weight="700" text-anchor="end">0.04%</text>
+    <line x1="18" y1="108" x2="218" y2="108" stroke="#1b2434" stroke-width="1"/>
 
-    <circle cx="20" cy="171" r="3" fill="#22c55e"/>
-    <text x="29" y="174" fill="#94a3b8" font-size="9.5">Zero-Blur · 60:30:10</text>
+    <text x="18" y="131" fill="#a8b6ca" font-size="11">Audio Frame</text>
+    <text x="218" y="131" fill="#38bdf8" font-size="15" font-weight="700" text-anchor="end">5 ms</text>
+
+    <text x="18" y="161" fill="#a8b6ca" font-size="11">Meters RTT</text>
+    <text x="218" y="161" fill="#38bdf8" font-size="15" font-weight="700" text-anchor="end">0.49 ms</text>
+
+    <text x="18" y="191" fill="#a8b6ca" font-size="11">1080p60 Enc+Dec</text>
+    <text x="218" y="191" fill="#f1f5f9" font-size="15" font-weight="700" text-anchor="end">9.77 ms</text>
+
+    <line x1="18" y1="205" x2="218" y2="205" stroke="#1b2434" stroke-width="1"/>
+    <circle cx="22" cy="218" r="3" fill="#22c55e"/>
+    <text x="31" y="221.5" fill="#94a3b8" font-size="9.5">Zero-Blur · 95/95 Tests</text>
   </g>
 </svg>

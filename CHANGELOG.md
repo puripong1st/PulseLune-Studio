@@ -5,6 +5,49 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.0.0` — 2026-12-25 (Audio Fix, Real-Time PulseLink-Style Meters, Visual Mic Gate & UX Overhaul)
+
+- **No-Sound Fixes (`config.rs`, `main.rs`, `audio.rs`, `server.rs`, `index.html`):**
+  - Added actionable Audio Diagnostics Banners (`#ovAudioDiagBanner` / `#audioDiagBanner`) surfacing `last_error`, Panic, Standby, and Strict Privacy holds.
+  - Added 1-click **`POST /api/audio/unlock_privacy`** (`unlock_audio_privacy_to`) clearing `private_new_apps`, `private_audio_apps`, and `AppRoute::Private` holds cleanly.
+  - Updated `in_standby` to keep capture/meters live while Studio UI is open (`&& !state.is_ui_active()`), added `src.ip().is_loopback()` to desktop standby wake, and added a non-RAW `IAudioClient` fallback for mics rejecting RAW mode.
+- **PulseLink-Style Real-Time Meters (`server.rs`, `audio.rs`, `ui/index.html`, `ui/glass.css`):**
+  - Added zero-lock stack-buffered **`GET /api/meters`** (`110 B`, **`0.492 ms`** warm avg RTT, does not call `mark_ui_active()`), relaxing `/api/state` polling to `2000 ms`.
+  - Replaced horizontal bars with a **4-Bus Vertical Fader Console** + live OBS Return bar using GPU-composited `transform: scaleY()/scaleX()` (`45 ms` active / `0 Hz` hidden), single-writer `65 ms` peak envelopes, and Return `50 ms` timeout decay.
+- **Visual Draggable Mic Noise Gate (`ui/index.html`, `server.rs`, `config.rs`, `audio.rs`):**
+  - Added **`#vadBar` & `#wizVadBar`** driven by pre-gate `mic_input_db` (`-60..0 dB`) with `-3 dB` hysteresis, peak-hold tick, 3 room presets, **`Auto-detect noise (2s)`**, silent **`POST /api/mic_meter`**, and zero-disk-I/O **`POST /api/mic/live`** (preserves `voice_preset`).
+  - Added 3 voice cards, 1-click RNNoise card, 3 input mode pills, and click-to-bind PTT Key (incl. Mouse4/5).
+- **Simplified Settings & OBS UX (`ui/index.html`, `ui/l10n.js`, `tools_ui.html`):**
+  - Added Settings 1-click Quick Presets (`Stable Wi-Fi` / `Lowest-Latency LAN` / `Ultra-Low Resource`), persisted **Advanced Mode** toggle (`.adv-only`), per-app **4-segment route pills**, zero-packet troubleshooting hints in `tools_ui.html`, and 191 unique TH/EN `l10n.js` keys (`0` duplicates, `0` emoji, `0` blur).
+- **Verification:** `95/95` Rust unit tests (`0` warnings), `scripts/build.ps1` + Inno Setup 6.7.3 (`0` warnings), `libobs 33.0.3` `[PulseLune] v4.0.0` 4/4 OK, `IDLE_5S = 0.0000% CPU / 25.21 MB RAM`, `CLEAN_QUIT_RC=0`, `7/7` Headless Edge CDP screenshots (`0` JS errors / `0` overflow).
+
+---
+
+## `v3.5.0` — 2026-12-25 (All-Pipeline Ultra Zero-Latency)
+
+- **Screen Receiver (`d3d11_zerocopy.rs`, `screen_zerocopy.rs`, `video_decoder.rs`):** Upgraded to `OBS_SOURCE_CUSTOM_DRAW` + 8-slot `D3D11_RESOURCE_MISC_SHARED` `BGRA8` ring → `gs_texture_open_shared`, split 3 threads (Net RX / Decode+VP / Render), DXGI adapter LUID match, DXVA HEVC pre-probe, safe `GS_DYNAMIC` / `ASYNC_VIDEO` fallback.
+- **Screen Sender (`h264_mf.rs`, `screen.rs`):** GPU `source_rect` zero-copy for Window/Region, transient non-cached `ID3D11VideoProcessorInputView` + `Flush()` (2×–8× faster than `CopyResource` on Intel UHD), restored `if fed && produced`, `Drop` `FLUSH -> END_STREAMING` (fixes QSV HEVC hang).
+- **Audio & Mic (`audio.rs`, `pulselink-dsp`, `pulselink-obs`):** Default **`frame_ms = 5`** (`976 B` MTU-safe), `VoiceFX` before `asrc`, negative-feedback ASRC sign fix, `OnceLock<RnnModel>`, `AUDCLNT_STREAMOPTIONS_RAW` + `IAudioClient3`, MMCSS `"Pro Audio"`, kernel `sock.recv_from(120 ms)` standby wake (**`120.861 → 0.155 ms`**, `780×` faster).
+- **Network / QoS (`pulselink-proto/src/win_rt.rs`, `lib.rs`):** `WlanStreamingGuard`, `QosFlowGuard` (`qWave` DSCP), interleaved XOR-1 (`MTU_1392`), `expire_stale`, empty-heartbeat PLI.
+- **Verification:** `94/94` tests (`0` warnings), `32/32` Encode Matrix `0` hangs, `16/16` H.264 Decode Matrix `is_hw=true, errs=0, drain_dropped=0`, `UDP FEC 32/32 ok:true`.
+
+---
+
+## `v3.4.6` — 2026-12-25 (Moonlight-Grade Low-Latency Video Pipeline)
+
+- **OBS Receiver & Async MFT (`pulselink-obs/src/lib.rs`, `video_decoder.rs`):** Enabled `obs_source_set_async_unbuffered(source, true)`, stopped `last_ts_ns += 1 ms` ratchet, lowered UDP `SO_RCVBUF` `4 MB → 1 MB`, drained full UDP queue, enabled `CODECAPI_AVLowLatencyMode`, single-drop PLI (`220 ms`), and `START_OF_STREAM` after `flush()`.
+- **Sender (`h264_mf.rs`, `screen.rs`):** Configured `ICodecAPI` before+after type negotiation, `GOP <= 60`, `QualityVsSpeed=0`, `need_input_tokens <= 1`, UDP `SO_SNDBUF 256 KB`, TCP `write_timeout 150 ms`, Wi-Fi bitrate cap.
+- **Measured (`i5-12500H`):** `1080p60` Enc `3.21 ms` (−57%) + Dec `6.56 ms` = **`9.77 ms` total**.
+
+---
+
+## `v3.4.5` — 2026-12-25 (Connection Reliability & Public/Private Firewall Fix)
+
+- **Firewall (`installer/PulseLune.iss`):** Expanded Windows Firewall rules to `LocalSubnet` across both **`Private,Public`** profiles (fixes `Public` Wi-Fi blocking TCP `48286` and UDP `48300–48304`).
+- **Connection & Diagnostics (`companion.rs`, `obs_bridge.rs`, `screen.rs`, `control_bridge.rs`, `telemetry.rs`, `tools_panel.rs`, `ui/index.html`):** Unified `obs_stream_authorized`, fixed `state.companion.obs_connected` UI mismatch, added clock-skew auto-resync (`server_time_ms`), fixed Moonlight duplicate audio polarity check, multi-threaded `tools_panel.rs`, and added `Test Connection` + `Copy Firewall Fix` buttons on both PCs.
+
+---
+
 ## `v3.4.4` — 2026-12-25 (Installer Visual Layout, Thai Label & Wrapping Fixes)
 
 - **Windows Installer (`installer/PulseLune.iss`):**

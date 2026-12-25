@@ -475,3 +475,10 @@
 - ข้อจำกัด: ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`) พร้อมไมค์/กล้องจริงหลังติดตั้ง Admin ทั้งสองเครื่อง, `run_mic_loop` เมื่อยังไม่เลือกไมค์ (`mic_device_id == ""`) จะ sleep `500 ms` ต่อรอบ retry ทำให้ `PLKH` บน `48302` ช้าระหว่างยังไม่มีไมค์, ไบนารียัง unsigned
 - วิธีคืนค่า: ย้อน git กลับไปยัง `b221e22` (`v3.5.0`)
 - ขั้นต่อไป: commit + annotated tag `v4.0.0` + push `main`/`v4.0.0` + publish GitHub Release `v4.0.0` (6 assets) แล้วทดสอบจริง 2 เครื่อง (พร้อมปลดล็อก `private_new_apps` / เลือกไมค์ / เปลี่ยน PTT บน `settings.json` ของเครื่องจริง)
+
+## 2026-12-25 · 3.11 (`v4.0.0` Docs/Visual/SEO) · อัปเกรด `README.md`, `README.th.md`, ภาพหน้าจอชี้จุดเด่น EN/TH และ SEO · completed / releasing
+- คำขอ (`/grill-me`): อัปเกรด `README.md` ใหม่ เพิ่ม SEO แก้ไขรูปภาพให้เห็นรายละเอียดโปรแกรมมากขึ้น และทำให้น่าอ่าน/อ่านง่าย (เลือกครบชุด EN+TH, ภาพใหญ่มีป้ายชี้จุดเด่น, แยกชุดภาพ EN/TH, Landing Page + `<details>`, SEO ครบทุกกลุ่มค้นหา, commit/push `main` + อัปเดต GitHub About/20 Topics/Release notes)
+- ไฟล์ที่เปลี่ยน: `assets/{banner.svg,social-preview.png}`, `assets/screenshots/*.png` (13 EN), `assets/screenshots/th/*.png` (13 TH), `README.md`, `README.th.md`, `CHANGELOG.md`, `docs/phases/{README,3.11-readme-visual-showcase-and-seo}.md`, `HANDOFF.md`
+- ผลตรวจจริง: ตรวจภาพจริง `banner.svg`, `social-preview.png` (`1280×640`), และชุดภาพ EN/TH (`read_file`); `CHECKED_LOCAL_IMGS=28 CHECKED_LOCAL_LINKS=15 ERRORS=0 ALL_DOCS_VALIDATED_OK`; ไม่แก้ไขซอร์ส Rust หรือ repo ข้างเคียง
+- ข้อจำกัด: ภาพหน้าจอใช้ `simulated live telemetry` เพื่อแสดงสถานะ `LIVE` และหลอด VU ชัดเจน (ระบุแจ้งไว้ใต้หัวข้อ Feature Walkthrough)
+- วิธีคืนค่า: `git revert HEAD` (ไม่กระทบไบนารี `v4.0.0`)
