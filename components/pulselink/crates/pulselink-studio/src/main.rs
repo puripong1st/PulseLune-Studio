@@ -122,6 +122,7 @@ fn perform_graceful_stop() {
     if let Some(st) = STATE.get() {
         st.streaming.store(false, Ordering::Release);
         st.mic_test_enabled.store(false, Ordering::Release);
+        st.mic_meter_enabled.store(false, Ordering::Release);
         crate::screen::set_active(false);
         crate::camera::notify_camera_config_changed();
         crate::companion::stop_discovery();
@@ -134,6 +135,7 @@ pub fn request_app_quit() {
     if let Some(st) = STATE.get() {
         st.streaming.store(false, Ordering::Release);
         st.mic_test_enabled.store(false, Ordering::Release);
+        st.mic_meter_enabled.store(false, Ordering::Release);
         crate::screen::set_active(false);
     }
     let hwnd_raw = TRAY_HWND.load(Ordering::Acquire);

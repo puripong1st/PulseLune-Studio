@@ -40,7 +40,10 @@ struct StateResponse {
     audio_capabilities: serde_json::Value,
     streaming: bool,
     mic_test: bool,
+    mic_meter: bool,
     mic_gate_open: bool,
+    obs_audio_active: bool,
+    obs_mic_active: bool,
     capture_mode: String,
     obs_peer: String,
     obs_peer_is_wifi: bool,
@@ -310,6 +313,90 @@ mod authority_tests {
     fn malformed_url_encoding_does_not_panic() {
         assert_eq!(url_decode_simple("%E0%B8%81"), "ก");
         assert_eq!(url_decode_simple("%ก"), "%ก");
+    }
+
+    #[test]
+    fn api_meters_and_live_mic_and_unlock_privacy() {
+        let mut cfg = crate::config::StudioConfig::default();
+        cfg.private_new_apps = true;
+        cfg.app_routes.insert("game.exe".into(), AppRoute::Private);
+        cfg.mic_dsp.voice_preset = "broadcast".into();
+        cfg.mic_dsp.threshold_db = -40.0;
+        let state = SharedState::new(cfg);
+        assert!(!state.app_audio_allowed.load(Ordering::Acquire));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let st_srv = state.clone();
+        let srv = thread::spawn(move || {
+            for _ in 0..3 {
+                if let Ok((stream, _)) = listener.accept() {
+                    handle_client(stream, st_srv.clone());
+                }
+            }
+        });
+
+        let send_http = |req: &str| -> String {
+            let mut c = TcpStream::connect(addr).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            c.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = c.read_to_string(&mut out);
+            out
+        };
+
+        // 1. GET /api/meters (zero-lock, compact, no mark_ui_active)
+        state.mic_meter_enabled.store(true, Ordering::Relaxed);
+        SharedState::set_f32(&state.game_peak_bits, 0.5);
+        SharedState::set_f32(&state.mic_input_db_bits, -28.4);
+        let r1 = send_http(&format!("GET /api/meters HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", addr.port()));
+        assert!(r1.starts_with("HTTP/1.1 200 OK"), "unexpected meters resp: {r1}");
+        let b1 = r1.split("\r\n\r\n").nth(1).unwrap_or("");
+        assert!(b1.len() < 220, "meters JSON too large: {b1}");
+        let v1: serde_json::Value = serde_json::from_str(b1).unwrap();
+        assert!((v1["g"].as_f64().unwrap() - 0.5).abs() < 0.01);
+        assert!((v1["idb"].as_f64().unwrap() - (-28.4)).abs() < 0.2);
+        assert_eq!(v1["fl"].as_u64().unwrap() & (1 << 8), 1 << 8);
+        assert_eq!(v1["fl"].as_u64().unwrap() & (1 << 7), 0); // app_audio_allowed still false
+        assert!(!state.is_ui_active());
+
+        // 2. POST /api/mic/live updates threshold_db without overwriting voice_preset
+        let before_ver = state.config_version.load(Ordering::Acquire);
+        let live_body = r#"{"threshold_db":-32.5,"gain_db":3.0}"#;
+        let r2 = send_http(&format!(
+            "POST /api/mic/live HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{live_body}",
+            addr.port(),
+            live_body.len()
+        ));
+        assert!(r2.starts_with("HTTP/1.1 200 OK"), "unexpected mic/live resp: {r2}");
+        assert!(state.config_version.load(Ordering::Acquire) > before_ver);
+        {
+            let c = state.config.lock().unwrap();
+            assert!((c.mic_dsp.threshold_db - (-32.5)).abs() < 0.01);
+            assert!((c.mic_dsp.gain_db - 3.0).abs() < 0.01);
+            assert_eq!(c.mic_dsp.voice_preset, "broadcast");
+        }
+
+        // 3. POST /api/mic_meter toggles flag cleanly
+        let mm_body = r#"{"enabled":false}"#;
+        let r3 = send_http(&format!(
+            "POST /api/mic_meter HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{mm_body}",
+            addr.port(),
+            mm_body.len()
+        ));
+        assert!(r3.starts_with("HTTP/1.1 200 OK"));
+        assert!(!state.mic_meter_enabled.load(Ordering::Relaxed));
+        let _ = srv.join();
+
+        // 4. unlock_audio_privacy_to clears strict holds against an isolated temp file
+        let tmp_path = std::env::temp_dir().join(format!("pulselune-unlock-priv-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&tmp_path);
+        unlock_audio_privacy_to(&state, &tmp_path).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+        assert!(state.app_audio_allowed.load(Ordering::Acquire));
+        let c = state.config.lock().unwrap();
+        assert!(!c.private_new_apps);
+        assert_eq!(c.route_for("game.exe"), AppRoute::Game);
     }
 
     #[test]
@@ -653,6 +740,28 @@ fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
             }
         }
     }
+}
+
+fn unlock_audio_privacy_to(state: &SharedState, path: &std::path::Path) -> Result<(), String> {
+    let mut current = state.config.lock().unwrap();
+    let mut cfg = current.clone();
+    cfg.private_new_apps = false;
+    cfg.private_audio_apps.clear();
+    for route in cfg.app_routes.values_mut() {
+        if *route == crate::config::AppRoute::Private {
+            *route = crate::config::AppRoute::Game;
+        }
+    }
+    for ctrl in cfg.app_controls.values_mut() {
+        ctrl.obs_muted = false;
+    }
+    let res = cfg.save_into_active_profile_to(path);
+    if res.is_ok() {
+        *current = cfg;
+        state.sync_hot_atomics_from_cfg(&current);
+        state.config_dirty.store(true, Ordering::Relaxed);
+    }
+    res
 }
 
 fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
@@ -1291,7 +1400,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     }),
                     streaming: state.streaming.load(Ordering::Relaxed),
                     mic_test: state.mic_test_enabled.load(Ordering::Relaxed),
+                    mic_meter: state.mic_meter_enabled.load(Ordering::Relaxed),
                     mic_gate_open: state.mic_gate_open.load(Ordering::Relaxed),
+                    obs_audio_active: state.obs_audio_active.load(Ordering::Relaxed),
+                    obs_mic_active: state.obs_mic_active.load(Ordering::Relaxed),
                     capture_mode: state.capture_mode_text.lock().unwrap().clone(),
                     obs_peer: state.obs_peer_text.lock().unwrap().clone(),
                     obs_peer_is_wifi: obs_wifi,
@@ -1340,6 +1452,117 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     false,
                     keep_alive,
                 )
+            }
+            ("GET", "/api/meters") => {
+                // Zero-lock, zero-heap-alloc real-time VU meter snapshot (do NOT call mark_ui_active()).
+                let mut flags: u32 = 0;
+                if state.streaming.load(Ordering::Relaxed) { flags |= 1 << 0; }
+                if state.mic_test_enabled.load(Ordering::Relaxed) { flags |= 1 << 1; }
+                if state.mic_gate_open.load(Ordering::Relaxed) { flags |= 1 << 2; }
+                if state.obs_audio_active.load(Ordering::Relaxed) { flags |= 1 << 3; }
+                if state.obs_mic_active.load(Ordering::Relaxed) { flags |= 1 << 4; }
+                if state.return_active.load(Ordering::Relaxed) { flags |= 1 << 5; }
+                if state.mic_muted_atomic.load(Ordering::Relaxed) { flags |= 1 << 6; }
+                if state.app_audio_allowed.load(Ordering::Relaxed) { flags |= 1 << 7; }
+                if state.mic_meter_enabled.load(Ordering::Relaxed) { flags |= 1 << 8; }
+                let mut jbuf = [0u8; 320];
+                let blen = {
+                    let mut cur = std::io::Cursor::new(&mut jbuf[..]);
+                    let _ = write!(
+                        cur,
+                        "{{\"v\":{},\"g\":{:.3},\"c\":{:.3},\"m\":{:.3},\"i\":{:.3},\"r\":{:.3},\"idb\":{:.1},\"gr\":{:.1},\"dk\":{:.3},\"gp\":{},\"mp\":{},\"fl\":{}}}",
+                        state.config_version.load(Ordering::Acquire),
+                        SharedState::get_f32(&state.game_peak_bits),
+                        SharedState::get_f32(&state.chat_peak_bits),
+                        SharedState::get_f32(&state.music_peak_bits),
+                        SharedState::get_f32(&state.mic_peak_bits),
+                        SharedState::get_f32(&state.return_peak_bits),
+                        SharedState::get_f32(&state.mic_input_db_bits),
+                        SharedState::get_f32(&state.mic_comp_gr_bits),
+                        SharedState::get_f32(&state.duck_gain_bits),
+                        state.game_packets_sent.load(Ordering::Relaxed),
+                        state.mic_packets_sent.load(Ordering::Relaxed),
+                        flags,
+                    );
+                    cur.position() as usize
+                };
+                let conn = if keep_alive { "keep-alive\r\nKeep-Alive: timeout=15" } else { "close" };
+                let mut pkt = [0u8; 640];
+                let plen = {
+                    let mut cur = std::io::Cursor::new(&mut pkt[..]);
+                    let _ = write!(
+                        cur,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {blen}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: {conn}\r\n\r\n"
+                    );
+                    let hlen = cur.position() as usize;
+                    pkt[hlen..hlen + blen].copy_from_slice(&jbuf[..blen]);
+                    hlen + blen
+                };
+                stream.write_all(&pkt[..plen]).is_ok()
+            }
+            ("POST", "/api/mic_meter") => {
+                match serde_json::from_str::<MicTestReq>(&body) {
+                    Ok(r) => {
+                        let panic = state.config.lock().unwrap().panic_active;
+                        if panic && r.enabled {
+                            send_bad_request(&mut stream, "Exit Panic Mode before testing", keep_alive)
+                        } else {
+                            state.mic_meter_enabled.store(r.enabled, Ordering::Relaxed);
+                            send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                        }
+                    }
+                    Err(e) => send_bad_request(&mut stream, &e.to_string(), keep_alive),
+                }
+            }
+            ("POST", "/api/mic/live") => {
+                // Zero disk I/O live mic DSP update while dragging Noise Gate threshold / gain sliders.
+                match serde_json::from_str::<serde_json::Value>(&body) {
+                    Ok(v) => {
+                        let mut cfg = state.config.lock().unwrap();
+                        if let Some(x) = v.get("threshold_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.threshold_db = (x as f32).clamp(-60.0, 0.0);
+                        }
+                        if let Some(x) = v.get("gain_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.gain_db = (x as f32).clamp(-12.0, 18.0);
+                        }
+                        if let Some(x) = v.get("gate_hold_ms").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.gate_hold_ms = (x as f32).clamp(20.0, 800.0);
+                        }
+                        if let Some(x) = v.get("gate_release_ms").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.gate_release_ms = (x as f32).clamp(20.0, 800.0);
+                        }
+                        if let Some(x) = v.get("ptt_release_ms").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.ptt_release_ms = (x as f32).clamp(0.0, 800.0);
+                        }
+                        if let Some(x) = v.get("eq_low_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.eq_low_db = (x as f32).clamp(-12.0, 12.0);
+                        }
+                        if let Some(x) = v.get("eq_mid_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.eq_mid_db = (x as f32).clamp(-12.0, 12.0);
+                        }
+                        if let Some(x) = v.get("eq_high_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.eq_high_db = (x as f32).clamp(-12.0, 12.0);
+                        }
+                        if let Some(x) = v.get("comp_threshold_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.comp_threshold_db = (x as f32).clamp(-40.0, -2.0);
+                        }
+                        if let Some(x) = v.get("comp_ratio").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.comp_ratio = (x as f32).clamp(1.0, 10.0);
+                        }
+                        if let Some(x) = v.get("comp_makeup_db").and_then(|x| x.as_f64()).filter(|x| x.is_finite()) {
+                            cfg.mic_dsp.comp_makeup_db = (x as f32).clamp(-6.0, 15.0);
+                        }
+                        drop(cfg);
+                        state.bump_config_version();
+                        send(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", false, keep_alive)
+                    }
+                    Err(e) => send_bad_request(&mut stream, &e.to_string(), keep_alive),
+                }
+            }
+            ("POST", "/api/audio/unlock_privacy") => {
+                // Explicit 1-click user action: clear Strict Privacy / private holds so desktop audio flows immediately.
+                let save_result = unlock_audio_privacy_to(&state, &crate::config::StudioConfig::config_path());
+                send_save_result(&mut stream, save_result, keep_alive)
             }
             ("POST", "/api/stream") => {
                 let result = serde_json::from_str::<StreamReq>(&body).map_err(|e| e.to_string())

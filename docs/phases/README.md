@@ -27,6 +27,7 @@
 | [3.7](3.7-connection-reliability-and-firewall-fix.md) | แก้ปัญหาการเชื่อมต่อ Gaming PC ↔ OBS PC ทั้งระบบ (Firewall/Reachability/Auth/Skew/Diagnostics) | ผ่านในเครื่อง + Released (`v3.4.5`) |
 | [3.8](3.8-zero-lag-video-pipeline.md) | ลดความหน่วงวิดีโอจาก 1–2 วินาทีลงระดับ Moonlight (Unbuffered/Drain/ICodecAPI/Wi-Fi) | ผ่านในเครื่อง + Released (`v3.4.6`) |
 | [3.9](3.9-all-pipeline-ultra-zero-latency.md) | แก้ดีเลย์ครบทุกสายสัญญาณ (D3D11 Zero-Copy Custom Draw, Audio/Mic 5 ms MTU-Safe, Camera Drain, WLAN/qWave QoS) | ผ่านในเครื่อง + Released (`v3.5.0`) |
+| [3.10](3.10-audio-fix-realtime-meters-and-ux.md) | แก้เสียงไม่เข้า + หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink + Noise Gate ลากสด + ปรับ UX/UI ตั้งค่าง่าย | ผ่านในเครื่อง + Released (`v4.0.0`) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

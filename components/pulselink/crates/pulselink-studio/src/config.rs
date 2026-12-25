@@ -1063,6 +1063,10 @@ impl StudioConfig {
     }
 
     pub fn save_into_active_profile(&mut self) -> Result<(), String> {
+        self.save_into_active_profile_to(&Self::config_path())
+    }
+
+    pub fn save_into_active_profile_to(&mut self, path: &Path) -> Result<(), String> {
         let mut next = self.clone();
         if let Some(p) = next
             .profiles
@@ -1078,7 +1082,7 @@ impl StudioConfig {
             p.ducking = next.ducking.clone();
             p.mic_dsp = next.mic_dsp.clone();
         }
-        next.save()?;
+        next.save_to(path)?;
         *self = next;
         Ok(())
     }
@@ -1307,6 +1311,7 @@ pub struct SharedState {
     pub app_audio_allowed: AtomicBool,
     pub mic_muted_atomic: AtomicBool,
     pub mic_test_enabled: AtomicBool,
+    pub mic_meter_enabled: AtomicBool,
     pub config_dirty: AtomicBool,
     pub camera_dirty: AtomicBool,
     pub config_version: AtomicU64,
@@ -1384,6 +1389,7 @@ impl SharedState {
             app_audio_allowed: AtomicBool::new(app_audio_allowed),
             mic_muted_atomic: AtomicBool::new(mic_muted),
             mic_test_enabled: AtomicBool::new(false),
+            mic_meter_enabled: AtomicBool::new(false),
             config_dirty: AtomicBool::new(false),
             camera_dirty: AtomicBool::new(false),
             config_version: AtomicU64::new(1),
@@ -1523,6 +1529,7 @@ impl SharedState {
             cfg.camera.privacy_muted = true;
             self.streaming.store(false, Ordering::Release);
             self.mic_test_enabled.store(false, Ordering::Release);
+            self.mic_meter_enabled.store(false, Ordering::Release);
             crate::screen::set_active(false);
             self.sync_hot_atomics_from_cfg(&cfg);
             self.camera_dirty.store(true, Ordering::Relaxed);
@@ -1557,7 +1564,7 @@ impl SharedState {
     }
 
     pub fn needs_microphone_devices(&self, ui_active: bool, obs_apps_active: bool) -> bool {
-        ui_active || self.mic_test_enabled.load(Ordering::Relaxed)
+        ui_active || self.mic_test_enabled.load(Ordering::Relaxed) || self.mic_meter_enabled.load(Ordering::Relaxed)
             || (self.streaming.load(Ordering::Relaxed)
                 && (obs_apps_active || self.obs_mic_active.load(Ordering::Relaxed)
                     || !self.config.lock().unwrap().obs_auto_standby))

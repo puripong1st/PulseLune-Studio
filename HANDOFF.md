@@ -1,6 +1,26 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.5.0`** (All-Pipeline Ultra Zero-Latency — Screen D3D11 Zero-Copy Custom Draw, Audio/Mic 5 ms MTU-Safe, Camera Drain, WLAN/qWave QoS)
+## สถานะล่าสุด · 2026-12-25 · **`v4.0.0`** (แก้เสียงไม่เข้า + หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink + Noise Gate ลากสด + UX/UI ตั้งค่าง่าย)
+
+- **สิ่งที่แก้ไขหลัก (4 ด้าน):**
+  1. **แก้เสียงไม่เข้า (`config.rs`, `main.rs`, `audio.rs`, `server.rs`):** ปรับ `in_standby` ให้หลอดและเสียงทำงานเมื่อ UI เปิด (`&& !state.is_ui_active()`), เพิ่ม `src.ip().is_loopback()` ใน desktop standby wake, เพิ่ม non-RAW `IAudioClient` fallback สำหรับไมค์ USB/virtual ที่ปฏิเสธ RAW mode, เพิ่ม **`POST /api/audio/unlock_privacy`** (`unlock_audio_privacy_to`) ปลดล็อก Strict Privacy / `private_audio_apps` / `AppRoute::Private` ได้ใน 1 คลิก และแสดง **`#ovAudioDiagBanner` + `#audioDiagBanner`** (พร้อม `last_error`) ชัดเจน
+  2. **หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink (`server.rs`, `audio.rs`, `ui/index.html`, `ui/glass.css`):** เพิ่ม zero-lock stack-buffered **`GET /api/meters`** (`110 B`, ไม่เรียก `mark_ui_active()`), `65 ms` peak envelopes + Return `50 ms` timeout decay, **4-Bus Vertical Fader Console** + live OBS Return bar, GPU-composited `transform: scaleY()/scaleX()` (`45 ms` poll เฉพาะตอนดูแท็บ / `0 Hz` เมื่อซ่อน), ผ่อน `/api/state` เป็น `2000 ms`
+  3. **Mic Noise Gate ลากสด (`ui/index.html`, `server.rs`, `config.rs`, `audio.rs`):** เพิ่ม **`#vadBar` + `#wizVadBar`** อิง pre-gate `mic_input_db` (`-60..0 dB`) พร้อมเส้น `-3 dB` hysteresis, peak-hold tick, 3 room presets, ปุ่ม `"วัดเสียงห้องอัตโนมัติ (2 วิ)"`, silent meter-only **`POST /api/mic_meter`**, zero-disk-I/O **`POST /api/mic/live`** (ไม่ทับ `voice_preset`), 3 voice cards, 1-click RNNoise card, 3 input mode pills, click-to-bind PTT Key (รวม Mouse4/5)
+  4. **UX/UI ตั้งค่าง่าย (`ui/index.html`, `ui/glass.css`, `ui/l10n.js`, `tools_ui.html`):** Settings **1-Click Quick Presets**, สวิตช์ **โหมดขั้นสูง (Advanced Mode)** (`.adv-only`), per-app 4-segment route pills (`เกม | แชต | เพลง | ส่วนตัว`), `frame_ms = 5 ms (แนะนำ · หน่วงต่ำสุด)`, `tools_ui.html` zero-packet troubleshooting hint, `l10n.js` 191 unique keys (`0` dups, `0` emoji, `0` blur)
+- **ผลตรวจจริง (`i5-12500H / 16 threads / Win11 Build 26200 / libobs 33.0.3`):**
+  - Static UI: `node --check` PASS (`index.html`, `deck.html`, `tools_ui.html`), `L10N_KEYS=191 UNIQUE=191 DUPS=[]`, `INDEX_IDS=371 UNIQUE=371 DUPS=[]`, `ZERO_BLUR_OK`, `ZERO_EMOJI_OK`
+  - Unit Tests: `cargo test --workspace --offline` **95/95 (`0` warnings)** (`8 DSP + 23 OBS + 12 proto + 52 Sender`, แก้ `Host: 127.0.0.1:{addr.port()}` ใน `api_meters_and_live_mic_and_unlock_privacy`)
+  - Build & OBS: `scripts/build.ps1` + Inno Setup `6.7.3` **`0` warnings** · `libobs 33.0.3` **`[PulseLune] v4.0.0` PASS (4/4, `Clean shutdown`)**
+  - Live Loopback E2E (isolated `LOCALAPPDATA`): `VERSION=4.0.0`, `FRAME_MS=5`, `GET /api/meters` `110 B` (`avg=0.492 ms / max=0.686 ms` warm keep-alive), `POST /api/mic_meter` `fl=256/0`, `POST /api/mic/live` (`-31.5 dB / +4.0 dB`, คง `voice_preset=broadcast`), `POST /api/audio/unlock_privacy` (`fl=128`, `testgame.exe → game`), **5 s idle `0.0000% CPU / 25.21 MB RAM`**, **`CLEAN_QUIT_RC=0`**; UDP `PLKH(0xFE) -> PLKP` ตอบครบทั้ง 5 พอร์ต `48300..48304` (หมายเหตุ: `48300` หลัง worker init เหลือ `9.1–9.8 ms`; `48302` รอ `290–500 ms` เพราะไม่มีไมค์ในระบบจึงติด `sleep(500 ms)` retry backoff)
+  - Visual & Responsive UI (Headless Edge CDP): **`0` JS errors / `0` overflow** ครบ **7/7 ภาพ** (`1280×800` Wizard Step 3 + Overview Diagnostics + Audio Simple/Advanced + Settings Simple, `1024×768` Audio, `390×844` Mobile Audio)
+- **SHA-256 (`dist/stage/SHA256SUMS.txt`):** Setup `a75a8a8cb6e7d5983e808c31c970430f156c93f05f2ac5a816bde17bdef48a1f`, Source `500e4e992d8419a249bc4748e7623aa50011cffa74d3d49f86917dcfd4a572a5`, Sender `5f2a12ca3ecf1ff083cde7685ac88e5e4e3c907bea51618f6431165c66687670`, OBS DLL `966752c11b517169b94a98270a451c59886c3574524d2afb46a7836eca81bca0`, Notices `ec9b0a5b22d9de595e25c975a865dcd3ce33e7767bd052963b4e6bc1b0b783a9`
+- **ข้อจำกัดที่โปร่งใส & หมายเหตุสำคัญสำหรับผู้ใช้:**
+  - `settings.json` เดิมบนเครื่องผู้ใช้มี `private_new_apps: true`, `mic_device_id: ""`, และโปรไฟล์ `competitive` ตั้ง `push_to_talk (N)` — หลังอัปเดตให้กด `"ปลดล็อกให้เสียงเข้าทันที"`, เลือกไมค์, และเปลี่ยนโหมดไมค์เป็น `"จับเสียงพูด"`
+  - ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`) พร้อมไมค์/กล้องจริงหลังติดตั้ง Admin ทั้งสองเครื่อง · ไบนารียัง unsigned · ดูรายละเอียดที่ [docs/phases/3.10-audio-fix-realtime-meters-and-ux.md](docs/phases/3.10-audio-fix-realtime-meters-and-ux.md)
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.5.0`** (All-Pipeline Ultra Zero-Latency — Screen D3D11 Zero-Copy Custom Draw, Audio/Mic 5 ms MTU-Safe, Camera Drain, WLAN/qWave QoS)
 
 - **ตรวจสอบครบ 6 ด้าน + Regression Audit (14 จุด) + แก้ 3 บั๊กจริงจาก benchmark/E2E สด:**
   1. **Screen Receiver (`d3d11_zerocopy.rs`, `screen_zerocopy.rs`, `video_decoder.rs`):** อัปเกรดเป็น **`OBS_SOURCE_CUSTOM_DRAW` + 8-slot `D3D11_RESOURCE_MISC_SHARED` `BGRA8` ring → `gs_texture_open_shared`**, แยก 3 เธรด (Net RX / Decode+VP / OBS Render), DXGI adapter LUID match, DXVA HEVC pre-probe, safe `GS_DYNAMIC` / `ASYNC_VIDEO` fallback

@@ -1637,6 +1637,9 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     let mut _music_qos = QosFlowGuard::attach_udp(&music_sock, None, QosTraffic::Voice);
     let mut qos_dest_ip: Option<std::net::IpAddr> = None;
     let mut cached_link_wifi = false;
+    let mut g_env = 0.0f32;
+    let mut c_env = 0.0f32;
+    let mut m_env = 0.0f32;
 
     loop {
         // Poll PLKH -> PLKP every single wake (~1 us non-blocking) so RTT telemetry stays sub-ms accurate!
@@ -1752,10 +1755,15 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
         }
 
         let streaming = state.streaming.load(Ordering::Relaxed);
-        let in_standby = streaming && cached_auto_standby && !obs_connected;
+        // Keep desktop capture & meters live while the Studio UI window is open so users immediately
+        // see real-time VU meters and punch outbound UDP through firewall; drop to 0% Eco Standby once hidden!
+        let in_standby = streaming && cached_auto_standby && !obs_connected && !state.is_ui_active();
 
         if !streaming || in_standby {
             wlan_guard = None;
+            g_env = 0.0;
+            c_env = 0.0;
+            m_env = 0.0;
             if !workers.is_empty() {
                 for w in workers.drain(..) {
                     w.stop_now();
@@ -1783,7 +1791,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             if let Ok((n, src)) = game_sock.recv_from(&mut sb_buf) {
                 if let Some((req_bus, flags, ts_us)) = decode_hello_with_flags(&sb_buf[..n]) {
                     if req_bus != 0xFE {
-                        if expected_ip.is_none_or(|e| e == src.ip()) {
+                        if expected_ip.is_none_or(|e| e == src.ip() || src.ip().is_loopback()) {
                             let is_wifi = (flags & HELLO_FLAG_WIFI) != 0;
                             state.obs_peer_is_wifi.store(is_wifi, Ordering::Relaxed);
                             game_peer = Some((src, Instant::now()));
@@ -2000,7 +2008,8 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
         }
 
-        // Transmit Game Bus (48200) — with 2s-hangover DTX silence skip!
+        // Transmit Game Bus (48200) — with 2s-hangover DTX silence skip & 65 ms peak envelope!
+        let env_rel = (-(cached_frame_ms as f32) / 65.0).exp();
         let mut g_peak = 0.0f32;
         for s in g_slice.iter_mut() {
             let v = (*s * game_gain).clamp(-1.0, 1.0);
@@ -2009,7 +2018,8 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 g_peak = v.abs();
             }
         }
-        SharedState::set_f32(&state.game_peak_bits, g_peak);
+        g_env = g_peak.max(g_env * env_rel);
+        SharedState::set_f32(&state.game_peak_bits, if g_env < 1e-4 { 0.0 } else { g_env });
 
         if g_peak > 1e-4 {
             game_silent_ms = 0;
@@ -2064,7 +2074,8 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                     c_peak = v.abs();
                 }
             }
-            SharedState::set_f32(&state.chat_peak_bits, c_peak);
+            c_env = c_peak.max(c_env * env_rel);
+            SharedState::set_f32(&state.chat_peak_bits, if c_env < 1e-4 { 0.0 } else { c_env });
 
             if c_peak > 1e-4 {
                 chat_silent_ms = 0;
@@ -2107,6 +2118,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 chat_seq = chat_seq.wrapping_add(1);
             }
         } else {
+            c_env = 0.0;
             SharedState::set_f32(&state.chat_peak_bits, 0.0);
         }
 
@@ -2123,7 +2135,8 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                     m_peak = v.abs();
                 }
             }
-            SharedState::set_f32(&state.music_peak_bits, m_peak);
+            m_env = m_peak.max(m_env * env_rel);
+            SharedState::set_f32(&state.music_peak_bits, if m_env < 1e-4 { 0.0 } else { m_env });
 
             if m_peak > 1e-4 {
                 music_silent_ms = 0;
@@ -2171,6 +2184,7 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 music_seq = music_seq.wrapping_add(1);
             }
         } else {
+            m_env = 0.0;
             SharedState::set_f32(&state.music_peak_bits, 0.0);
         }
         } // end _drain_i
@@ -2240,6 +2254,8 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
         let Some(ref s) = sock else {
             continue;
         };
+        let want_rt = if player.is_some() { 50 } else { 500 };
+        let _ = s.set_read_timeout(Some(Duration::from_millis(want_rt)));
 
         match s.recv_from(&mut rx_buf) {
             Ok((n, src)) if n >= HEADER_SIZE => {
@@ -2314,7 +2330,13 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
                     }
                 }
             }
-            _ => {}
+            _ => {
+                if player.is_some() {
+                    let prev = SharedState::get_f32(&state.return_peak_bits);
+                    let next = prev * 0.55;
+                    SharedState::set_f32(&state.return_peak_bits, if next < 1e-3 { 0.0 } else { next });
+                }
+            }
         }
     }
 }
@@ -2430,15 +2452,18 @@ fn run_mic_loop(state: Arc<SharedState>) {
 
         let streaming = state.streaming.load(Ordering::Relaxed);
         let mic_test = state.mic_test_enabled.load(Ordering::Relaxed);
+        let mic_meter = state.mic_meter_enabled.load(Ordering::Relaxed);
         let auto_standby = state.config.lock().unwrap().obs_auto_standby;
         let obs_needs_mic =
             !auto_standby || mic_peer.is_some() || state.obs_audio_active.load(Ordering::Relaxed);
 
-        if (!streaming || !obs_needs_mic) && !mic_test {
+        let active_want = (streaming && (obs_needs_mic || state.is_ui_active())) || mic_test || mic_meter;
+        if !active_want {
             monitor = None;
             state.mic_gate_open.store(false, Ordering::Relaxed);
             SharedState::set_f32(&state.mic_peak_bits, 0.0);
             SharedState::set_f32(&state.mic_input_db_bits, -60.0);
+            SharedState::set_f32(&state.mic_comp_gr_bits, 0.0);
             // Block kernel-side on mic UDP socket (0.00% CPU, <1 ms PLKH->PLKP & standby wake vs 120 ms sleep!).
             let _ = sock.set_nonblocking(false);
             let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
@@ -2631,6 +2656,42 @@ fn run_mic_loop(state: Arc<SharedState>) {
             }
 
             if !init_ok {
+                // Final fallback: fresh IAudioClient WITHOUT RAW mode for USB/virtual mics that reject RAW APO bypass.
+                if let Ok(plain_client) = activate_mic_device(&selected_dev) {
+                    if let Ok(mix_ptr) = plain_client.GetMixFormat() {
+                        let plain_fmt = inspect_wfex(mix_ptr);
+                        let res = match plain_client.Initialize(
+                            AUDCLNT_SHAREMODE_SHARED,
+                            AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                            150_000,
+                            0,
+                            mix_ptr,
+                            None,
+                        ) {
+                            Ok(()) => {
+                                use_event = true;
+                                Ok(())
+                            }
+                            Err(_) => plain_client.Initialize(
+                                AUDCLNT_SHAREMODE_SHARED,
+                                0,
+                                150_000,
+                                0,
+                                mix_ptr,
+                                None,
+                            ),
+                        };
+                        CoTaskMemFree(Some(mix_ptr as *const _));
+                        if res.is_ok() {
+                            client = plain_client;
+                            cap_fmt = plain_fmt;
+                            init_ok = true;
+                        }
+                    }
+                }
+            }
+
+            if !init_ok {
                 if let Ok(mut err) = state.last_error.lock() {
                     if err.is_empty() {
                         *err = init_err;
@@ -2708,9 +2769,12 @@ fn run_mic_loop(state: Arc<SharedState>) {
             let mic_poll_timer = HiResTimer::new();
             let mut _mic_qos = QosFlowGuard::attach_udp(&sock, None, QosTraffic::Voice);
             let mut mic_qos_ip: Option<std::net::IpAddr> = None;
+            let mut mic_env = 0.0f32;
+            let mut mic_db_env = -60.0f32;
 
             while state.streaming.load(Ordering::Relaxed)
                 || state.mic_test_enabled.load(Ordering::Relaxed)
+                || state.mic_meter_enabled.load(Ordering::Relaxed)
             {
                 // Poll PLKH -> PLKP every mic wake (~1 us non-blocking) so RTT stays sub-ms accurate!
                 {
@@ -2757,6 +2821,8 @@ fn run_mic_loop(state: Arc<SharedState>) {
                     break;
                 }
                 if !want_mon
+                    && !state.mic_meter_enabled.load(Ordering::Relaxed)
+                    && !state.is_ui_active()
                     && cached_auto_standby
                     && mic_peer.is_none()
                     && !state.obs_audio_active.load(Ordering::Relaxed)
@@ -2869,8 +2935,19 @@ fn run_mic_loop(state: Arc<SharedState>) {
                         ptt_down,
                         ptm_down,
                     );
-                    SharedState::set_f32(&state.mic_input_db_bits, telem.input_db);
-                    SharedState::set_f32(&state.mic_peak_bits, telem.output_peak);
+                    let env_rel = (-(cached_frame_ms as f32) / 65.0).exp();
+                    if effective_mic_muted {
+                        mic_env = 0.0;
+                        mic_db_env = -60.0;
+                    } else {
+                        mic_env = telem.output_peak.max(mic_env * env_rel);
+                        mic_db_env = telem
+                            .input_db
+                            .max(mic_db_env - (cached_frame_ms as f32) * 0.12)
+                            .clamp(-60.0, 12.0);
+                    }
+                    SharedState::set_f32(&state.mic_input_db_bits, mic_db_env);
+                    SharedState::set_f32(&state.mic_peak_bits, if mic_env < 1e-4 { 0.0 } else { mic_env });
                     SharedState::set_f32(&state.mic_comp_gr_bits, telem.comp_gr_db);
                     state
                         .mic_gate_open
@@ -2936,6 +3013,8 @@ fn run_mic_loop(state: Arc<SharedState>) {
             let _ = client.Stop();
             state.mic_gate_open.store(false, Ordering::Relaxed);
             SharedState::set_f32(&state.mic_peak_bits, 0.0);
+            SharedState::set_f32(&state.mic_input_db_bits, -60.0);
+            SharedState::set_f32(&state.mic_comp_gr_bits, 0.0);
             if use_event {
                 let _ = CloseHandle(mic_event);
             }

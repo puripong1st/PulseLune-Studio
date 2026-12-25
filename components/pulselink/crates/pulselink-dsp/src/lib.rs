@@ -126,7 +126,7 @@ pub struct MicDspConfig {
     pub threshold_db: f32,
     pub gate_hold_ms: f32,
     pub gate_release_ms: f32,
-    /// Pre-DSP input gain in dB (-12 .. +18)
+    /// Pre-DSP input gain in dB (UI range -12 .. +18, DSP clamped -18 .. +24)
     pub gain_db: f32,
     /// 80 Hz High-Pass Filter
     pub hpf_enabled: bool,
