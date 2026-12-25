@@ -1,6 +1,14 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.0`** (Hardware-First Zero-Stutter Video + HEVC Auto-Negotiation + Redesigned OBS Control Center + OBS Screenshots in README)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.1`** (OBS Window Logo + Zero Scrollbars + Installer Role/OBS Launch Fixes)
+
+- **OBS Control Center (`tools_panel.rs`, `tools_ui.html`):** ฝัง `pulselune.ico` + `pulselune-mark.png`, เพิ่ม `/favicon.ico`, `/icon.png`, `/manifest.webmanifest`, `--user-data-dir`, `--window-size=1140,800`, one-shot `WM_SETICON`, `color-scheme: dark`, `100dvh/100%`, ซ่อนแถบเลื่อนขวา/ล่าง และปรับระยะห่างหน้า `ภาพรวม` พอดีจอแม้มีแถบเตือน Moonlight
+- **Installer (`installer/PulseLune.iss`):** แก้ `ApplyRole` (`gaming,!streaming` / `!gaming,streaming` + sync `TypesCombo`), เพิ่ม `WorkingDir` + `runasoriginaluser` สำหรับเปิด `obs64.exe` และ `PulseLune-Sender.exe`, ตรวจหา OBS จาก default + Registry + Steam, กรอง virtual adapter ใน `QueryNetworkOnce` และแสดงพาธปลายทางจริงในหน้าสรุป
+- ดูประวัติรุ่นก่อนหน้า (`v3.4.0` ด้านล่าง และ `docs/phases/3.6-video-lag-fix-and-obs-ui-redesign.md`)
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.0`** (Hardware-First Zero-Stutter Video + HEVC Auto-Negotiation + Redesigned OBS Control Center + OBS Screenshots in README)
 
 **PulseLune Studio `v3.4.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 88/88 tests passed + 4 ignored benches, `libobs 33.0.3` PASS, `verify_obs_ui.py` PASS `0 JS errors / 0 overflow / 0 blur / 0 emoji`, Release `720p–4K × 30–120 fps` Matrix Benchmarked**):
 - **แก้ภาพแชร์จอใน OBS แลคทุกระดับความละเอียด/FPS (`video_decoder.rs`, `h264_mf.rs`, `screen.rs`, `server.rs`, `pulselink-proto`, `obs/src/lib.rs`):**

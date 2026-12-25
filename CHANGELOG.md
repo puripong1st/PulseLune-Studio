@@ -5,6 +5,18 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v3.4.1` — 2026-12-25 (OBS Window Logo, Scrollbar Removal & Installer Role/OBS Launch Fixes)
+
+- **OBS Control Center Icon & Scrollbars (`tools_panel.rs`, `tools_ui.html`):**
+  - Embedded `pulselune.ico` and `pulselune-mark.png`; served `/favicon.ico`, `/icon.png`, and `/manifest.webmanifest`; added dedicated `--user-data-dir`, `--window-size=1140,800`, `--no-first-run`, `--disable-background-mode`, `CREATE_NO_WINDOW`, and a one-shot `WM_SETICON` setter so Edge `--app` titlebar and taskbar immediately display the PulseLune logo.
+  - Added `color-scheme: dark`, switched `.shell` from `100vh/100vw` to `100dvh/100%`, hid right/bottom scrollbar chrome (`scrollbar-width: none` / `::-webkit-scrollbar { display: none }`), and tightened Overview spacing so all 6 readiness items + footer fit above the fold even with the Moonlight warning banner active.
+  - Extended `tools_panel::tests::on_demand_panel_enforces_token_and_closes_cleanly` with `/favicon.ico` and `/manifest.webmanifest` assertions (fixed binary-safe `read_to_end` in test helper).
+- **Windows Installer (`installer/PulseLune.iss`):**
+  - Fixed `ApplyRole` to explicitly uncheck the opposite component (`gaming,!streaming` / `!gaming,streaming`) and sync `TypesCombo.ItemIndex`, preventing role summary mismatches.
+  - Fixed OBS launch failure by adding `WorkingDir: "{code:GetObsDir}"` + `runasoriginaluser` to `LaunchObs` (and `WorkingDir: "{app}"` + `runasoriginaluser` to `LaunchSender`), adding Registry/WOW6432Node/Steam OBS detection (`DetectObsInstall`), filtering virtual adapters in `QueryNetworkOnce`, and showing exact install destination paths in `UpdateReadyMemo`.
+
+---
+
 ## `v3.4.0` — 2026-12-25 (Hardware-First Zero-Stutter Video · HEVC Auto-Negotiation · Redesigned OBS Control Center)
 
 - **OBS Hardware-First Video Decoder (`video_decoder.rs`, `obs/src/lib.rs`, `pulselink-obs/Cargo.toml`):**

@@ -411,3 +411,9 @@
 - ข้อจำกัด: ยังต้องติดตั้ง `PulseLune-Studio-3.4.0-Setup.exe` ด้วยสิทธิ์ **UAC Admin** ทั้งสองเครื่อง (OBS เดิมยังโหลด `v3.2.0`), ทดสอบจริง 2 เครื่องตาม `docs/two-pc-checklist.md`, และทดสอบ HEVC บนเครื่องที่มี HEVC Extensions / การ์ดจอแยก
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.3.0` (`78e76b7`)
 - ขั้นต่อไป: commit + annotated tag `v3.4.0` + push `main`/`v3.4.0` + publish GitHub Release `v3.4.0`
+
+## 2026-12-25 · 3.6 (`v3.4.1`) · แก้โลโก้หน้าต่าง OBS, ลบแถบเลื่อนขวา/ล่าง และแก้ตัวติดตั้ง `PulseLune.iss` · implemented / testing
+- คำขอ: โลโก้หน้าต่างปลั๊กอิน OBS ยังไม่เป็นโลโก้แอพ, นำแถบเลื่อนด้านขวาและด้านล่างออก, ตัว setup กดเลือกแล้วแสดงข้อมูลไม่ตรงและไม่สามารถเปิด OBS ได้
+- สาเหตุจริง: (1) `tools_ui.html`/`tools_panel.rs` ไม่มี `/favicon.ico`, `<link rel="icon">`, `--user-data-dir` และ `WM_SETICON`; (2) `tools_ui.html` ขาด `color-scheme: dark`, ใช้ `100vh/100vw` และไม่ได้ซ่อน scrollbar chrome; (3) `installer/PulseLune.iss` เรียก `WizardSelectComponents('streaming')` โดยไม่ยกเลิก `gaming` (`!gaming`) และเปิด `obs64.exe` โดยไม่มี `WorkingDir` / `runasoriginaluser`
+- ไฟล์ที่เปลี่ยน: `pulselink-obs/src/{tools_panel.rs, tools_ui.html}`, `installer/PulseLune.iss`, `assets/banner.svg`, `assets/screenshots/obs-plugin-{video,audio}.png`, `design-system/pulselune-studio/MASTER.md`, 4 `Cargo.toml`, `README.md`, `README.th.md`, `CHANGELOG.md`, `HANDOFF.md`
+- วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.0` (`a6d2fba`)

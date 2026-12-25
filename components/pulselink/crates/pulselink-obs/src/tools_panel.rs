@@ -13,6 +13,7 @@ use serde_json::json;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
@@ -25,8 +26,12 @@ use crate::{control_bridge, telemetry, updater, voice_fx};
 const DEFAULT_UI_PORT: u16 = 48287;
 const IDLE_SHUTDOWN_MS: u64 = 30_000;
 const CLOSE_GRACE_MS: u64 = 1_200;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const UI_HTML: &str = include_str!("tools_ui.html");
+const APP_ICO: &[u8] = include_bytes!("../../../../../assets/pulselune.ico");
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../../../assets/pulselune-mark.png");
+const WEB_MANIFEST: &[u8] = br##"{"name":"PulseLune OBS","short_name":"PulseLune","start_url":"/","display":"standalone","background_color":"#090c12","theme_color":"#090c12","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"},{"src":"/favicon.ico","sizes":"64x64 32x32 16x16","type":"image/x-icon"}]}"##;
 const F_400_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-400-thai.woff2");
 const F_400_LA: &[u8] = include_bytes!("../../../ui/fonts/sarabun-400-latin.woff2");
 const F_600_TH: &[u8] = include_bytes!("../../../ui/fonts/sarabun-600-thai.woff2");
@@ -233,7 +238,63 @@ fn server_loop(listener: TcpListener, st: Arc<PanelState>) {
     }
 }
 
+fn ensure_icon_file() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    let dir = PathBuf::from(base).join("PulseLuneStudio");
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("pulselune.ico");
+    let needs_write = fs::metadata(&path).map(|m| m.len() != APP_ICO.len() as u64).unwrap_or(true);
+    if needs_write {
+        let _ = fs::write(&path, APP_ICO);
+    }
+    Some(path)
+}
+
+fn apply_app_window_icon_once() {
+    let Some(ico_path) = ensure_icon_file() else { return };
+    thread::spawn(move || {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+            LR_LOADFROMFILE, WM_SETICON,
+        };
+        let title: Vec<u16> = "PulseLune Studio \u{2014} OBS Control Center\0".encode_utf16().collect();
+        let wpath: Vec<u16> = ico_path
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            let h_sm = LoadImageW(0, wpath.as_ptr(), IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+            let h_lg = LoadImageW(0, wpath.as_ptr(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+            if h_sm == 0 && h_lg == 0 {
+                return;
+            }
+            for _ in 0..20 {
+                let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+                if hwnd != 0 {
+                    if h_sm != 0 {
+                        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, h_sm);
+                    }
+                    if h_lg != 0 {
+                        SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, h_lg);
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    });
+}
+
 fn launch_app_window(url: &str) {
+    let profile_dir = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("PulseLuneStudio")
+        .join("obs-ui");
+    let _ = fs::create_dir_all(&profile_dir);
+    let profile_arg = format!("--user-data-dir={}", profile_dir.display());
     let candidates = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -244,16 +305,25 @@ fn launch_app_window(url: &str) {
         if Path::new(exe).is_file() {
             let arg_app = format!("--app={url}");
             if Command::new(exe)
-                .args([arg_app.as_str(), "--window-size=1040,720", "--disable-extensions"])
+                .args([
+                    arg_app.as_str(),
+                    "--window-size=1140,800",
+                    profile_arg.as_str(),
+                    "--no-first-run",
+                    "--disable-extensions",
+                    "--disable-background-mode",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .is_ok()
             {
+                apply_app_window_icon_once();
                 return;
             }
         }
     }
     // Fallback to user default browser (one-shot on explicit user click).
-    let _ = Command::new("cmd.exe").args(["/c", "start", "", url]).spawn();
+    let _ = Command::new("cmd.exe").args(["/c", "start", "", url]).creation_flags(CREATE_NO_WINDOW).spawn();
 }
 
 fn send_resp(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) {
@@ -380,6 +450,9 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                 send_resp(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
                 return;
             }
+            "/favicon.ico" => return send_resp(&mut stream, "200 OK", "image/x-icon", APP_ICO),
+            "/icon.png" => return send_resp(&mut stream, "200 OK", "image/png", APP_ICON_PNG),
+            "/manifest.webmanifest" => return send_resp(&mut stream, "200 OK", "application/manifest+json", WEB_MANIFEST),
             "/fonts/sarabun-400-thai.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_400_TH),
             "/fonts/sarabun-400-latin.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_400_LA),
             "/fonts/sarabun-600-thai.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_600_TH),
@@ -665,9 +738,9 @@ mod tests {
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect panel");
         s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         s.write_all(req.as_bytes()).unwrap();
-        let mut out = String::new();
-        let _ = s.read_to_string(&mut out);
-        out
+        let mut buf = Vec::new();
+        let _ = s.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
     }
 
     #[test]
@@ -724,6 +797,18 @@ mod tests {
             &format!("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-PL-Token: deadbeef01234567\r\nConnection: close\r\n\r\n"),
         );
         assert!(r_ok.starts_with("HTTP/1.1 200") && r_ok.contains("\"video_history\""), "{r_ok}");
+
+        let r_ico = raw_http(
+            port,
+            &format!("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(r_ico.starts_with("HTTP/1.1 200") && r_ico.contains("image/x-icon"), "favicon route failed");
+
+        let r_mf = raw_http(
+            port,
+            &format!("GET /manifest.webmanifest HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(r_mf.starts_with("HTTP/1.1 200") && r_mf.contains("PulseLune OBS"), "manifest route failed");
 
         st.stop.store(true, Ordering::Release);
         let _ = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(80));

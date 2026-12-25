@@ -1,4 +1,4 @@
-# PulseLune Studio v3.4.0 — Design System (Precision Broadcast Console · 60:30:10)
+# PulseLune Studio v3.4.1 — Design System (Precision Broadcast Console · 60:30:10)
 
 ## Direction
 - **Mode:** Operate (low-light streaming studio & gaming PC companion).

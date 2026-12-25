@@ -1,9 +1,9 @@
-; PulseLune Studio Windows Installer v3.4.0 (Inno Setup 6.7.3)
+; PulseLune Studio Windows Installer v3.4.1 (Inno Setup 6.7.3)
 ; Obsidian Dark theme + 1-click visual Role Cards + OBS auto-detection + role-scoped Firewall
 
-#define AppVersion "3.4.0"
+#define AppVersion "3.4.1"
 #define Stage "..\dist\stage"
-#define ObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
+#define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 
 [Setup]
 AppId={{9E7BB849-3D09-40F9-99D4-AD6BD7862B78}
@@ -176,9 +176,9 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""P
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio UDP"" dir=in action=allow protocol=UDP localport=48303,48309 profile=private"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio TCP"" dir=in action=allow protocol=TCP localport=48286 profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio UDP"" dir=in action=allow protocol=UDP localport=48300-48302,48304,48309 profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS"" dir=in action=allow program=""{#ObsExe}"" protocol=UDP profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall; Check: ObsExeExists
-Filename: "{app}\PulseLune-Sender.exe"; Description: "{cm:LaunchSender}"; Components: gaming; Flags: nowait postinstall skipifsilent
-Filename: "{#ObsExe}"; Description: "{cm:LaunchObs}"; Components: streaming; Flags: nowait postinstall skipifsilent unchecked; Check: ObsExeExists
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS"" dir=in action=allow program=""{code:GetObsExe}"" protocol=UDP profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall; Check: ObsExeExists
+Filename: "{app}\PulseLune-Sender.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchSender}"; Components: gaming; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{code:GetObsExe}"; WorkingDir: "{code:GetObsDir}"; Description: "{cm:LaunchObs}"; Components: streaming; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ObsExeExists
 Filename: "ms-settings:network-status"; Description: "{cm:OpenNetSettings}"; Flags: shellexec nowait postinstall skipifsilent unchecked; Check: IsNetworkPublic
 
 [UninstallRun]
@@ -196,9 +196,55 @@ var
   NextStepsPage: TOutputMsgWizardPage;
   SelectedRole: string;
   CachedObsFound: Boolean;
+  CachedObsExe: string;
+  CachedObsDir: string;
   CachedNetState: string; // 'private', 'public', 'unknown'
   CachedLanIp: string;
   NetChecked: Boolean;
+
+function DetectObsInstall: string;
+var
+  BaseDir, Candidate: string;
+begin
+  Result := '';
+  Candidate := ExpandConstant('{#DefaultObsExe}');
+  if FileExists(Candidate) then
+  begin
+    Result := Candidate;
+    Exit;
+  end;
+  if RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\OBS Studio', '', BaseDir) then
+  begin
+    Candidate := RemoveBackslashUnlessRoot(Trim(BaseDir)) + '\bin\64bit\obs64.exe';
+    if FileExists(Candidate) then
+    begin
+      Result := Candidate;
+      Exit;
+    end;
+  end;
+  if RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\OBS Studio', '', BaseDir) then
+  begin
+    Candidate := RemoveBackslashUnlessRoot(Trim(BaseDir)) + '\bin\64bit\obs64.exe';
+    if FileExists(Candidate) then
+    begin
+      Result := Candidate;
+      Exit;
+    end;
+  end;
+  Candidate := ExpandConstant('{commonpf32}\Steam\steamapps\common\OBS Studio\bin\64bit\obs64.exe');
+  if FileExists(Candidate) then
+    Result := Candidate;
+end;
+
+function GetObsExe(Param: string): string;
+begin
+  Result := CachedObsExe;
+end;
+
+function GetObsDir(Param: string): string;
+begin
+  Result := CachedObsDir;
+end;
 
 function ObsExeExists: Boolean;
 begin
@@ -224,7 +270,7 @@ begin
   TmpFile := ExpandConstant('{tmp}\pl_net.txt');
   Cmd := '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' +
     '$p = (Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -eq ''Internet'' -or $_.NetworkCategory -ne $null} | Select-Object -First 1).NetworkCategory; ' +
-    '$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike ''127.*'' -and $_.IPAddress -notlike ''169.254.*''} | Select-Object -First 1).IPAddress; ' +
+    '$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike ''127.*'' -and $_.IPAddress -notlike ''169.254.*'' -and $_.InterfaceAlias -notmatch ''vEthernet|Loopback|VirtualBox|VMware|Tailscale|ZeroTier''} | Select-Object -First 1).IPAddress; ' +
     'Set-Content -Path ''' + TmpFile + ''' -Value @($p, $ip)"';
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResCode) then
   begin
@@ -258,11 +304,23 @@ procedure ApplyRole(const Role: string);
 begin
   SelectedRole := Role;
   if Role = 'gaming' then
-    WizardSelectComponents('gaming')
+  begin
+    WizardSelectComponents('gaming,!streaming');
+    if WizardForm.TypesCombo.Items.Count > 0 then
+      WizardForm.TypesCombo.ItemIndex := 0;
+  end
   else if Role = 'streaming' then
-    WizardSelectComponents('streaming')
+  begin
+    WizardSelectComponents('!gaming,streaming');
+    if WizardForm.TypesCombo.Items.Count > 1 then
+      WizardForm.TypesCombo.ItemIndex := 1;
+  end
   else
+  begin
     WizardSelectComponents('gaming,streaming');
+    if WizardForm.TypesCombo.Items.Count > 2 then
+      WizardForm.TypesCombo.ItemIndex := 2;
+  end;
 end;
 
 procedure RoleBtnClick(Sender: TObject);
@@ -278,7 +336,12 @@ var
   Y: Integer;
   W: Integer;
 begin
-  CachedObsFound := FileExists(ExpandConstant('{#ObsExe}'));
+  CachedObsExe := DetectObsInstall;
+  CachedObsFound := CachedObsExe <> '';
+  if CachedObsFound then
+    CachedObsDir := ExtractFileDir(CachedObsExe)
+  else
+    CachedObsDir := '';
   NetChecked := False;
   CachedNetState := 'unknown';
   CachedLanIp := '-';
@@ -344,7 +407,7 @@ begin
   ObsInfoLabel.Width := W;
   ObsInfoLabel.WordWrap := True;
   if CachedObsFound then
-    ObsInfoLabel.Caption := CustomMessage('ObsFound') + ' ' + ExpandConstant('{#ObsExe}')
+    ObsInfoLabel.Caption := CustomMessage('ObsFound') + ' ' + CachedObsExe
   else
     ObsInfoLabel.Caption := CustomMessage('ObsMissing');
   Y := Y + ScaleY(28);
@@ -415,7 +478,7 @@ begin
   end;
 
   if CachedObsFound then
-    ObsTxt := ExpandConstant('{#ObsExe}')
+    ObsTxt := CachedObsExe
   else
     ObsTxt := CustomMessage('ObsMissing');
 
@@ -431,7 +494,9 @@ begin
     CustomMessage('ReadyPorts') + ':' + NewLine + Space + PortsTxt + NewLine + NewLine +
     CustomMessage('ReadyNet') + ':' + NewLine + Space + NetTxt + NewLine;
 
-  if MemoDirInfo <> '' then
+  if WizardIsComponentSelected('streaming') then
+    Result := Result + NewLine + 'OBS Plugin:' + NewLine + Space + ExpandConstant('{commonappdata}\obs-studio\plugins\pulselune-obs\pulselune-obs.dll') + NewLine;
+  if WizardIsComponentSelected('gaming') and (MemoDirInfo <> '') then
     Result := Result + NewLine + MemoDirInfo + NewLine;
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + MemoTasksInfo + NewLine;
