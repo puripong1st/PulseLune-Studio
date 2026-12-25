@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v3.4.2 (Inno Setup 6.7.3)
+; PulseLune Studio Windows Installer v3.4.3 (Inno Setup 6.7.3)
 ; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + role-scoped Firewall
 
-#define AppVersion "3.4.2"
+#define AppVersion "3.4.3"
 #define Stage "..\dist\stage"
 #define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 
@@ -343,12 +343,20 @@ begin
   end;
 end;
 
+function CurrentAppDir: string;
+begin
+  if (WizardForm <> nil) and (WizardForm.DirEdit <> nil) and (Trim(WizardForm.DirEdit.Text) <> '') then
+    Result := RemoveBackslashUnlessRoot(Trim(WizardForm.DirEdit.Text))
+  else
+    Result := RemoveBackslashUnlessRoot(ExpandConstant('{autopf}\PulseLune Studio'));
+end;
+
 procedure UpdateRoleSummary;
 var
   Txt, ObsDllPath, SenderExePath: string;
 begin
   ObsDllPath := ExpandConstant('{commonappdata}\obs-studio\plugins\pulselune-obs\pulselune-obs.dll');
-  SenderExePath := ExpandConstant('{app}\PulseLune-Sender.exe');
+  SenderExePath := CurrentAppDir + '\PulseLune-Sender.exe';
   if RbGaming.Checked then
   begin
     Txt := CustomMessage('SummaryWillGaming');
@@ -417,10 +425,10 @@ begin
   HintGaming.Left := Indent;
   HintGaming.Top := Y;
   HintGaming.Width := W - Indent;
-  HintGaming.Height := ScaleY(28);
+  HintGaming.Height := ScaleY(24);
   HintGaming.WordWrap := True;
   HintGaming.Caption := CustomMessage('RoleGamingHint');
-  Y := Y + HintGaming.Height + ScaleY(6);
+  Y := Y + HintGaming.Height + ScaleY(4);
 
   RbStream := TNewRadioButton.Create(RolePage);
   RbStream.Parent := RolePage.Surface;
@@ -441,10 +449,10 @@ begin
   HintStream.Left := Indent;
   HintStream.Top := Y;
   HintStream.Width := W - Indent;
-  HintStream.Height := ScaleY(28);
+  HintStream.Height := ScaleY(24);
   HintStream.WordWrap := True;
   HintStream.Caption := CustomMessage('RoleStreamHint');
-  Y := Y + HintStream.Height + ScaleY(6);
+  Y := Y + HintStream.Height + ScaleY(4);
 
   RbBoth := TNewRadioButton.Create(RolePage);
   RbBoth.Parent := RolePage.Surface;
@@ -462,33 +470,33 @@ begin
   HintBoth.Left := Indent;
   HintBoth.Top := Y;
   HintBoth.Width := W - Indent;
-  HintBoth.Height := ScaleY(28);
+  HintBoth.Height := ScaleY(24);
   HintBoth.WordWrap := True;
   HintBoth.Caption := CustomMessage('RoleBothHint');
-  Y := Y + HintBoth.Height + ScaleY(10);
+  Y := Y + HintBoth.Height + ScaleY(8);
 
   ObsInfoLabel := TNewStaticText.Create(RolePage);
   ObsInfoLabel.Parent := RolePage.Surface;
   ObsInfoLabel.Left := 0;
   ObsInfoLabel.Top := Y;
   ObsInfoLabel.Width := W;
-  ObsInfoLabel.Height := ScaleY(26);
+  ObsInfoLabel.Height := ScaleY(24);
   ObsInfoLabel.WordWrap := True;
   if CachedObsFound then
     ObsInfoLabel.Caption := CustomMessage('ObsFound') + ' ' + CachedObsExe
   else
     ObsInfoLabel.Caption := CustomMessage('ObsMissing');
-  Y := Y + ObsInfoLabel.Height + ScaleY(6);
+  Y := Y + ObsInfoLabel.Height + ScaleY(4);
 
   SummaryLabel := TNewStaticText.Create(RolePage);
   SummaryLabel.Parent := RolePage.Surface;
   SummaryLabel.Left := 0;
   SummaryLabel.Top := Y;
   SummaryLabel.Width := W;
-  SummaryLabel.Height := ScaleY(56);
+  SummaryLabel.Height := ScaleY(50);
   SummaryLabel.WordWrap := True;
   SummaryLabel.Font.Style := [fsBold];
-  Y := Y + SummaryLabel.Height + ScaleY(8);
+  Y := Y + SummaryLabel.Height + ScaleY(6);
 
   AdvCheck := TNewCheckBox.Create(RolePage);
   AdvCheck.Parent := RolePage.Surface;
@@ -559,7 +567,7 @@ var
 begin
   QueryNetworkOnce;
   ObsDllPath := ExpandConstant('{commonappdata}\obs-studio\plugins\pulselune-obs\pulselune-obs.dll');
-  SenderExePath := ExpandConstant('{app}\PulseLune-Sender.exe');
+  SenderExePath := CurrentAppDir + '\PulseLune-Sender.exe';
   if WizardIsComponentSelected('gaming') and WizardIsComponentSelected('streaming') then
   begin
     RoleTxt := CustomMessage('TypeBoth');
@@ -608,7 +616,7 @@ begin
   if WizardIsComponentSelected('gaming') and (MemoDirInfo <> '') then
     Result := Result + NewLine + MemoDirInfo + NewLine
   else if not WizardIsComponentSelected('gaming') then
-    Result := Result + NewLine + CustomMessage('ReadyDocsDir') + ':' + NewLine + Space + ExpandConstant('{app}') + NewLine;
+    Result := Result + NewLine + CustomMessage('ReadyDocsDir') + ':' + NewLine + Space + CurrentAppDir + NewLine;
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + MemoTasksInfo + NewLine;
 end;

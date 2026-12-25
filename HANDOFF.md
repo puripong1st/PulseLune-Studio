@@ -1,6 +1,12 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.2`** (Installer RadioButton Role Selector & Live Install Preview)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.3`** (Hotfix: Installer `{app}` Init Error)
+
+- **Installer (`installer/PulseLune.iss`):** เพิ่ม `CurrentAppDir` แทน `ExpandConstant('{app}')` ใน `UpdateRoleSummary` และ `UpdateReadyMemo` แก้ `Runtime error: An attempt was made to expand the "app" constant before it was initialized` ใน `v3.4.2` พร้อมกระชับระยะห่างแนวตั้งใน `RolePage`
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.2`** (Installer RadioButton Role Selector & Live Install Preview)
 
 - **Installer (`installer/PulseLune.iss`):** เปลี่ยนหน้าเลือกบทบาทจากปุ่มกระโดดหน้า (`bsCommandLink`) เป็น **3 `TNewRadioButton`** (`RbGaming`, `RbStream`, `RbBoth`) พร้อม `SummaryLabel` แสดงสดว่าจะติดตั้งอะไร/ไม่ติดตั้งอะไร (และเตือนหากพบไฟล์เก่าของอีกบทบาทค้างอยู่บนเครื่อง), เพิ่ม `UsePreviousSetupType=no` + `UsePreviousTasks=no`, อ่าน `SelectedRole` ตรงจาก `.Checked` ตอนออกจาก `RolePage`, กันไม่ให้กดผ่าน `wpSelectComponents` แบบเลือก 0 component และเพิ่มหัวข้อ *"สิ่งที่จะติดตั้งจริง"* กับโฟลเดอร์เอกสาร/ตัวถอนการติดตั้งใน `UpdateReadyMemo`
 

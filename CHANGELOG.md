@@ -5,6 +5,14 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v3.4.3` — 2026-12-25 (Hotfix: Installer `{app}` Constant Init Crash)
+
+- **Windows Installer (`installer/PulseLune.iss`):**
+  - Replaced `ExpandConstant('{app}')` in `UpdateRoleSummary` and `UpdateReadyMemo` with `CurrentAppDir` (reads `WizardForm.DirEdit.Text` or falls back to `{autopf}\PulseLune Studio`), fixing the startup runtime error *"An attempt was made to expand the 'app' constant before it was initialized"* on `v3.4.2`.
+  - Tightened vertical spacing on `RolePage` (`Hint*` 24 px, `SummaryLabel` 50 px, smaller gaps) for comfortable DPI margin above `AdvCheck`.
+
+---
+
 ## `v3.4.2` — 2026-12-25 (Installer RadioButton Role Selector & Live Install Preview)
 
 - **Windows Installer (`installer/PulseLune.iss`):**

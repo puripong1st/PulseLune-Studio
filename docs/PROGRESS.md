@@ -419,9 +419,15 @@
 - ผลตรวจจริง: `cargo test` **88/88 (0 warnings)**, `scripts/build.ps1` + Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` `[PulseLune] v3.4.1` **PASS**, Release ID `497091304` (6 assets)
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.0` (`a6d2fba`)
 
-## 2026-12-25 · 3.6 (`v3.4.2`) · ปรับตัวติดตั้ง `PulseLune.iss` เป็น RadioButton + Live Summary + `UsePreviousSetupType=no` · implemented / testing
+## 2026-12-25 · 3.6 (`v3.4.2`) · ปรับตัวติดตั้ง `PulseLune.iss` เป็น RadioButton + Live Summary + `UsePreviousSetupType=no` · released (`0922e87`, มีบั๊ก `{app}` ใน `UpdateRoleSummary`)
 - คำขอ: ผู้ใช้แจ้งหลังรัน `v3.4.1` ตอน 15:09 ว่า *"ทำไมกดติ้กว่าเครื่องเล่นเกมมันติดตั้งตัวสตรีมให้ งงมาก"*
 - หลักฐานที่ตรวจพบจริงบนเครื่อง: Registry บันทึก `Setup Type=streaming`, `Selected Components=streaming`, `Deselected Components=gaming`, `pulselune-obs.dll` อัปเดตเป็น `v3.4.1` (`5e61ed72...`), `PulseLune-Sender.exe` ยังเป็น `v3.4.0` (`976f1ff4...`) ค้างจาก 09:34 และ Firewall มีเฉพาะกฎฝั่ง `streaming`
 - สาเหตุ UX/โค้ด: `InitializeWizard` ตั้ง `SelectedRole := 'streaming'` เบื้องหลังเมื่อพบ OBS โดยไม่มี Radio/Checkmark บน `bsCommandLink` (กด `ต่อไป` จึงลง `streaming` ทันที), ไม่ได้ปิด `UsePreviousSetupType`, และไฟล์เก่า/ไฟล์ร่วมใน `Program Files\PulseLune Studio` ทำให้ดูเหมือนลงปนกัน
 - ไฟล์ที่เปลี่ยน: `installer/PulseLune.iss`, 4 `Cargo.toml`, `Cargo.lock`, `assets/banner.svg`, `design-system/pulselune-studio/MASTER.md`, `README.md`, `README.th.md`, `CHANGELOG.md`, `HANDOFF.md`, `docs/phases/3.6-video-lag-fix-and-obs-ui-redesign.md`
+- ผลตรวจจริง: `cargo test` **88/88 (0 warnings)**, `scripts/build.ps1` **0 warnings**, `libobs 33.0.3` `[PulseLune] v3.4.2` **PASS**, Release ID `497101906` — **พบ runtime bug หลังปล่อย:** ผู้ใช้รัน `Setup.exe` แล้วเจอ `ExpandConstant('{app}')` ก่อน initialized ใน `UpdateRoleSummary`
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.1` (`5cb1283`)
+
+## 2026-12-25 · 3.6 (`v3.4.3`) · Hotfix แก้ `Runtime error: expand "app" constant before it was initialized` ใน `PulseLune.iss` · implemented / testing
+- สาเหตุ: `UpdateRoleSummary` ถูกเรียกใน `InitializeWizard` และเรียก `ExpandConstant('{app}\PulseLune-Sender.exe')` ซึ่งยังไม่ถูก init ในช่วงนั้น
+- แก้ไข: เพิ่ม `CurrentAppDir` (ใช้ `WizardForm.DirEdit.Text` หรือ `{autopf}\PulseLune Studio`) แทน `{app}` ทุกจุดใน `[Code]` และกระชับระยะห่างแนวตั้งใน `RolePage`
+- วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.2` (`0922e87`)
