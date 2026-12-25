@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#-ดาวน์โหลด"><strong>ดาวน์โหลด v3.4.3</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-ดาวน์โหลด"><strong>ดาวน์โหลด v3.4.4</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-ภาพหน้าจอจริง">ภาพหน้าจอ</a> &nbsp;&bull;&nbsp;
   <a href="#-เทียบกับวิธีอื่น">ตารางเทียบ</a> &nbsp;&bull;&nbsp;
   <a href="#-ผลวัดประสิทธิภาพจริง">ผลทดสอบ</a> &nbsp;&bull;&nbsp;
@@ -52,7 +52,14 @@
 
 ---
 
-## ✨ สิ่งใหม่ใน `v3.4.3`
+## ✨ สิ่งใหม่ใน `v3.4.4`
+
+- **แก้เลย์เอาต์ทับซ้อนและข้อความล้นขอบในตัวติดตั้ง (`installer/PulseLune.iss`):**
+  - แก้ `SummaryLabel` โดน checkbox `แสดงตัวเลือกขั้นสูง` ทับ และแก้ข้อความ `All-in-One` ล้นขอบขวา โดยเพิ่มเส้นคั่น `TBevel`, ตัดบรรทัดสรุป/คำเตือนไฟล์เก่าด้วย `%n` และคำนวณความสูงอัตโนมัติผ่าน `EstimateWrappedLines` + `RelayoutRolePage`
+  - แก้ข้อความภาษาไทยจาก `"ต่อไป"` เป็น `"ถัดไป"` ให้ตรงกับปุ่มจริงของ Inno Setup และตั้งขนาดเต็มให้ `NextStepsPage.MsgLabel` กันข้อความถูกตัด
+  - **ตรวจภาพหน้าจอจริง DPI-aware 7/7 ภาพ** (`780×599`, รวมกรณีคำเตือน 4 บรรทัดเต็ม) ทั้ง TH/EN ไร้การทับซ้อนและล้นขอบ
+
+## ✨ มีอยู่ก่อนหน้าใน `v3.4.3`
 
 - **แก้บั๊กเปิดตัวติดตั้งไม่ได้ (`installer/PulseLune.iss`):** แทนที่ `ExpandConstant('{app}')` ใน `UpdateRoleSummary` (ที่ถูกเรียกตั้งแต่ `InitializeWizard` ก่อน `{app}` พร้อมใช้งาน) ด้วยฟังก์ชัน `CurrentAppDir` (อ่านจาก `WizardForm.DirEdit.Text` / `{autopf}\PulseLune Studio`) แก้ข้อผิดพลาด *"An attempt was made to expand the 'app' constant before it was initialized"* และกระชับระยะห่างแนวตั้งในหน้าเลือกบทบาท
 
@@ -154,7 +161,7 @@
 
 ## 🆚 เทียบกับวิธีอื่น
 
-| ความสามารถ | **PulseLune Studio `v3.4.3`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+| ความสามารถ | **PulseLune Studio `v3.4.4`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|
 | **ราคา / ลิขสิทธิ์** | **ฟรี · MIT** | ~5,000–15,000 บาท | ฟรี (runtime หนัก) | บริจาค / ซื้อแพ็กเพิ่ม | ฟรี (GPLv3 + MIT, 2 โปรแกรม) |
 | **ต้องซื้อ Capture Card ไหม?** | **ไม่ต้อง** | ต้องซื้อ (อาจกระทบ VRR/DSC) | ไม่ต้อง | ไม่ต้อง (มีแต่เสียง) | ไม่ต้อง |
@@ -210,21 +217,21 @@
 
 ## ⬇️ ดาวน์โหลด
 
-ดาวน์โหลดรุ่น **`v3.4.3`** ได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)**:
+ดาวน์โหลดรุ่น **`v3.4.4`** ได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)**:
 
 | ไฟล์ | การใช้งาน | ตรวจสอบความถูกต้อง |
 |---|---|---|
-| **`PulseLune-Studio-3.4.3-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (Obsidian Dark · Radio Button เลือกบทบาทชัดเจน · สรุปสดก่อนติดตั้ง · ตั้ง Firewall อัตโนมัติ) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`PulseLune-Studio-3.4.4-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (Obsidian Dark · Radio Button เลือกบทบาทชัดเจน · สรุปสดก่อนติดตั้ง · ตั้ง Firewall อัตโนมัติ) | ดู `SHA256SUMS.txt` ในหน้า Release |
 | **`PulseLune-Sender.exe`** | ตัวโปรแกรมเครื่องเกมแบบไฟล์เดี่ยว | ดู `SHA256SUMS.txt` ในหน้า Release |
 | **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` (ภาพ/เสียง/กล้อง/Return/Control Center ใหม่) | ดู `SHA256SUMS.txt` ในหน้า Release |
-| **`PulseLune-Studio-3.4.3-source.zip`** | ซอร์สโค้ดฉบับสะอาด (ไม่มีไฟล์ AI/ไม่ได้ใช้) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`PulseLune-Studio-3.4.4-source.zip`** | ซอร์สโค้ดฉบับสะอาด (ไม่มีไฟล์ AI/ไม่ได้ใช้) | ดู `SHA256SUMS.txt` ในหน้า Release |
 | **`THIRD-PARTY-NOTICES.txt`** | ใบอนุญาตส่วนประกอบทั้งหมด 72 รายการ | ดู `SHA256SUMS.txt` ในหน้า Release |
 
 ---
 
 ## 🚀 เริ่มต้นใช้งานด่วน
 
-1. **ติดตั้งทั้ง 2 เครื่อง:** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-3.4.3-Setup.exe`** บน **เครื่องเกม** (เลือก *Gaming PC*) และบน **เครื่องสตรีม** (เลือก *Streaming PC*) ตัวติดตั้งจะเพิ่มกฎ Windows Firewall เฉพาะเครือข่าย **Private** และล้างปลั๊กอินเก่า `bin\64bit\pulselune-obs.dll` ให้อัตโนมัติ
+1. **ติดตั้งทั้ง 2 เครื่อง:** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-3.4.4-Setup.exe`** บน **เครื่องเกม** (เลือก *Gaming PC*) และบน **เครื่องสตรีม** (เลือก *Streaming PC*) ตัวติดตั้งจะเพิ่มกฎ Windows Firewall เฉพาะเครือข่าย **Private** และล้างปลั๊กอินเก่า `bin\64bit\pulselune-obs.dll` ให้อัตโนมัติ
 2. **เพิ่ม Source ใน OBS (เครื่องสตรีม):**
    - **`PulseLune Screen Receiver`** — กรอก IPv4 ของเครื่องเกม (พอร์ต `48280`)
    - **`PulseLune Audio Receiver`** — เพิ่มแยกตามช่องที่ต้องการ (`Game`, `Chat`, `Music`, `Mic`)

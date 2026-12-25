@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v3.4.3 (Inno Setup 6.7.3)
+; PulseLune Studio Windows Installer v3.4.4 (Inno Setup 6.7.3)
 ; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + role-scoped Firewall
 
-#define AppVersion "3.4.3"
+#define AppVersion "3.4.4"
 #define Stage "..\dist\stage"
 #define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 
@@ -43,7 +43,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 ; Thai
 thai.RolePageTitle=เครื่องนี้ใช้งานแบบไหน?
-thai.RolePageSub=เลือกบทบาทที่ต้องการด้านล่าง แล้วกด "ต่อไป" เพื่อตรวจสรุปก่อนติดตั้ง
+thai.RolePageSub=เลือกบทบาทที่ต้องการด้านล่าง แล้วกด "ถัดไป" เพื่อตรวจสรุปก่อนติดตั้ง
 thai.Recommended=(แนะนำสำหรับเครื่องนี้)
 thai.RoleGamingTitle=เครื่องเล่นเกม (Gaming PC)
 thai.RoleGamingHint=ส่งภาพ 60–120 FPS เสียงแยกช่อง กล้อง และ PulseLune Deck ไปยังเครื่องสตรีม
@@ -53,9 +53,9 @@ thai.RoleBothTitle=ใช้ทั้งคู่ในเครื่องเ�
 thai.RoleBothHint=ติดตั้งทั้งโปรแกรมส่งและปลั๊กอิน OBS เหมาะสำหรับสตรีมเครื่องเดียวหรือทดสอบ
 thai.SummaryWillGaming=จะติดตั้งเฉพาะ: โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe)%nจะไม่ติดตั้ง: ปลั๊กอิน OBS (pulselune-obs.dll)
 thai.SummaryWillStream=จะติดตั้งเฉพาะ: ปลั๊กอิน OBS (pulselune-obs.dll)%nจะไม่ติดตั้ง: โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe)
-thai.SummaryWillBoth=จะติดตั้งทั้งคู่: โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe) และปลั๊กอิน OBS (pulselune-obs.dll)
-thai.LeftoverObsNote=หมายเหตุ: พบ pulselune-obs.dll เดิมบนเครื่องนี้ — ตัวติดตั้งจะไม่แตะต้องไฟล์นั้น
-thai.LeftoverSenderNote=หมายเหตุ: พบ PulseLune-Sender.exe เดิมบนเครื่องนี้ — ตัวติดตั้งจะไม่แตะต้องและไม่อัปเดตไฟล์นั้น
+thai.SummaryWillBoth=จะติดตั้งทั้งคู่:%n  • โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe)%n  • ปลั๊กอิน OBS (pulselune-obs.dll)
+thai.LeftoverObsNote=หมายเหตุ: พบ pulselune-obs.dll เดิมบนเครื่องนี้%n(ตัวติดตั้งจะไม่แตะต้องไฟล์นั้น)
+thai.LeftoverSenderNote=หมายเหตุ: พบ PulseLune-Sender.exe เดิมบนเครื่องนี้%n(ตัวติดตั้งจะไม่แตะต้องและไม่อัปเดตไฟล์นั้น)
 thai.NoCompSelected=กรุณาเลือกอย่างน้อย 1 ส่วนประกอบก่อนดำเนินการต่อ
 thai.ReadyInstall=สิ่งที่จะติดตั้งจริง
 thai.ReadyDocsDir=โฟลเดอร์เอกสาร/ตัวถอนการติดตั้ง
@@ -99,9 +99,9 @@ english.RoleBothTitle=Both roles on this PC (All-in-One)
 english.RoleBothHint=Installs both Sender and OBS plugin for single-PC streaming or local testing.
 english.SummaryWillGaming=Will install ONLY: Gaming PC Sender (PulseLune-Sender.exe)%nWill NOT install: OBS Plugin (pulselune-obs.dll)
 english.SummaryWillStream=Will install ONLY: OBS Plugin (pulselune-obs.dll)%nWill NOT install: Gaming PC Sender (PulseLune-Sender.exe)
-english.SummaryWillBoth=Will install BOTH: Gaming PC Sender (PulseLune-Sender.exe) and OBS Plugin (pulselune-obs.dll)
-english.LeftoverObsNote=Note: an existing pulselune-obs.dll was found — Setup will leave it untouched.
-english.LeftoverSenderNote=Note: an existing PulseLune-Sender.exe was found — Setup will leave it untouched and NOT update it.
+english.SummaryWillBoth=Will install BOTH:%n  - Gaming PC Sender (PulseLune-Sender.exe)%n  - OBS Plugin (pulselune-obs.dll)
+english.LeftoverObsNote=Note: existing pulselune-obs.dll detected%n(Setup will leave it untouched)
+english.LeftoverSenderNote=Note: existing PulseLune-Sender.exe detected%n(Setup will leave it untouched and NOT update it)
 english.NoCompSelected=Please select at least one component before continuing.
 english.ReadyInstall=What will be installed
 english.ReadyDocsDir=Docs / Uninstaller folder
@@ -210,6 +210,7 @@ var
   RolePage: TWizardPage;
   RbGaming, RbStream, RbBoth: TNewRadioButton;
   HintGaming, HintStream, HintBoth: TNewStaticText;
+  RoleDivider: TBevel;
   AdvCheck: TNewCheckBox;
   ObsInfoLabel: TNewStaticText;
   SummaryLabel: TNewStaticText;
@@ -351,6 +352,84 @@ begin
     Result := RemoveBackslashUnlessRoot(ExpandConstant('{autopf}\PulseLune Studio'));
 end;
 
+function EstimateWrappedLines(const TextVal: string; const MaxCharsPerLine: Integer): Integer;
+var
+  I, LineLen, Lines: Integer;
+  Ch: Char;
+begin
+  Lines := 1;
+  LineLen := 0;
+  for I := 1 to Length(TextVal) do
+  begin
+    Ch := TextVal[I];
+    if Ch = #10 then
+    begin
+      Lines := Lines + 1;
+      LineLen := 0;
+    end
+    else if Ch <> #13 then
+    begin
+      LineLen := LineLen + 1;
+      if (MaxCharsPerLine > 0) and (LineLen > MaxCharsPerLine) then
+      begin
+        Lines := Lines + 1;
+        LineLen := 1;
+      end;
+    end;
+  end;
+  Result := Lines;
+end;
+
+procedure SetWrappedText(Lbl: TNewStaticText; const LeftPos, TopPos, BoxWidth: Integer; const TextVal: string; const MaxCharsPerLine: Integer);
+var
+  LineCount, LineH: Integer;
+begin
+  Lbl.AutoSize := False;
+  Lbl.WordWrap := True;
+  Lbl.Caption := TextVal;
+  LineCount := EstimateWrappedLines(TextVal, MaxCharsPerLine);
+  LineH := ScaleY(16);
+  Lbl.SetBounds(LeftPos, TopPos, BoxWidth, LineCount * LineH + ScaleY(2));
+end;
+
+procedure RelayoutRolePage;
+var
+  Y, W, Indent: Integer;
+begin
+  W := RolePage.SurfaceWidth;
+  Indent := ScaleX(22);
+  Y := ScaleY(4);
+
+  RbGaming.SetBounds(0, Y, W, ScaleY(19));
+  Y := Y + RbGaming.Height + ScaleY(1);
+  SetWrappedText(HintGaming, Indent, Y, W - Indent, CustomMessage('RoleGamingHint'), 92);
+  Y := Y + HintGaming.Height + ScaleY(6);
+
+  RbStream.SetBounds(0, Y, W, ScaleY(19));
+  Y := Y + RbStream.Height + ScaleY(1);
+  SetWrappedText(HintStream, Indent, Y, W - Indent, CustomMessage('RoleStreamHint'), 92);
+  Y := Y + HintStream.Height + ScaleY(6);
+
+  RbBoth.SetBounds(0, Y, W, ScaleY(19));
+  Y := Y + RbBoth.Height + ScaleY(1);
+  SetWrappedText(HintBoth, Indent, Y, W - Indent, CustomMessage('RoleBothHint'), 92);
+  Y := Y + HintBoth.Height + ScaleY(8);
+
+  RoleDivider.SetBounds(0, Y, W, ScaleY(2));
+  Y := Y + ScaleY(8);
+
+  if CachedObsFound then
+    SetWrappedText(ObsInfoLabel, 0, Y, W, CustomMessage('ObsFound') + ' ' + CachedObsExe, 94)
+  else
+    SetWrappedText(ObsInfoLabel, 0, Y, W, CustomMessage('ObsMissing'), 94);
+  Y := Y + ObsInfoLabel.Height + ScaleY(6);
+
+  SetWrappedText(SummaryLabel, ScaleX(12), Y, W - ScaleX(12), SummaryLabel.Caption, 90);
+  Y := Y + SummaryLabel.Height + ScaleY(8);
+
+  AdvCheck.SetBounds(0, Y, W, ScaleY(22));
+end;
+
 procedure UpdateRoleSummary;
 var
   Txt, ObsDllPath, SenderExePath: string;
@@ -372,6 +451,7 @@ begin
   else
     Txt := CustomMessage('SummaryWillBoth');
   SummaryLabel.Caption := Txt;
+  RelayoutRolePage;
 end;
 
 procedure RoleRadioClick(Sender: TObject);
@@ -383,8 +463,6 @@ begin
 end;
 
 procedure InitializeWizard;
-var
-  Y, W, Indent: Integer;
 begin
   CachedObsExe := DetectObsInstall;
   CachedObsFound := CachedObsExe <> '';
@@ -402,107 +480,52 @@ begin
     SelectedRole := 'gaming';
 
   RolePage := CreateCustomPage(wpWelcome, CustomMessage('RolePageTitle'), CustomMessage('RolePageSub'));
-  W := RolePage.SurfaceWidth;
-  Indent := ScaleX(22);
-  Y := ScaleY(2);
 
   RbGaming := TNewRadioButton.Create(RolePage);
   RbGaming.Parent := RolePage.Surface;
-  RbGaming.Left := 0;
-  RbGaming.Top := Y;
-  RbGaming.Width := W;
-  RbGaming.Height := ScaleY(20);
   RbGaming.Font.Style := [fsBold];
   if not CachedObsFound then
     RbGaming.Caption := CustomMessage('RoleGamingTitle') + '  ' + CustomMessage('Recommended')
   else
     RbGaming.Caption := CustomMessage('RoleGamingTitle');
   RbGaming.OnClick := @RoleRadioClick;
-  Y := Y + RbGaming.Height + ScaleY(2);
 
   HintGaming := TNewStaticText.Create(RolePage);
   HintGaming.Parent := RolePage.Surface;
-  HintGaming.Left := Indent;
-  HintGaming.Top := Y;
-  HintGaming.Width := W - Indent;
-  HintGaming.Height := ScaleY(24);
-  HintGaming.WordWrap := True;
-  HintGaming.Caption := CustomMessage('RoleGamingHint');
-  Y := Y + HintGaming.Height + ScaleY(4);
 
   RbStream := TNewRadioButton.Create(RolePage);
   RbStream.Parent := RolePage.Surface;
-  RbStream.Left := 0;
-  RbStream.Top := Y;
-  RbStream.Width := W;
-  RbStream.Height := ScaleY(20);
   RbStream.Font.Style := [fsBold];
   if CachedObsFound then
     RbStream.Caption := CustomMessage('RoleStreamTitle') + '  ' + CustomMessage('Recommended')
   else
     RbStream.Caption := CustomMessage('RoleStreamTitle');
   RbStream.OnClick := @RoleRadioClick;
-  Y := Y + RbStream.Height + ScaleY(2);
 
   HintStream := TNewStaticText.Create(RolePage);
   HintStream.Parent := RolePage.Surface;
-  HintStream.Left := Indent;
-  HintStream.Top := Y;
-  HintStream.Width := W - Indent;
-  HintStream.Height := ScaleY(24);
-  HintStream.WordWrap := True;
-  HintStream.Caption := CustomMessage('RoleStreamHint');
-  Y := Y + HintStream.Height + ScaleY(4);
 
   RbBoth := TNewRadioButton.Create(RolePage);
   RbBoth.Parent := RolePage.Surface;
-  RbBoth.Left := 0;
-  RbBoth.Top := Y;
-  RbBoth.Width := W;
-  RbBoth.Height := ScaleY(20);
   RbBoth.Font.Style := [fsBold];
   RbBoth.Caption := CustomMessage('RoleBothTitle');
   RbBoth.OnClick := @RoleRadioClick;
-  Y := Y + RbBoth.Height + ScaleY(2);
 
   HintBoth := TNewStaticText.Create(RolePage);
   HintBoth.Parent := RolePage.Surface;
-  HintBoth.Left := Indent;
-  HintBoth.Top := Y;
-  HintBoth.Width := W - Indent;
-  HintBoth.Height := ScaleY(24);
-  HintBoth.WordWrap := True;
-  HintBoth.Caption := CustomMessage('RoleBothHint');
-  Y := Y + HintBoth.Height + ScaleY(8);
+
+  RoleDivider := TBevel.Create(RolePage);
+  RoleDivider.Parent := RolePage.Surface;
+  RoleDivider.Shape := bsTopLine;
 
   ObsInfoLabel := TNewStaticText.Create(RolePage);
   ObsInfoLabel.Parent := RolePage.Surface;
-  ObsInfoLabel.Left := 0;
-  ObsInfoLabel.Top := Y;
-  ObsInfoLabel.Width := W;
-  ObsInfoLabel.Height := ScaleY(24);
-  ObsInfoLabel.WordWrap := True;
-  if CachedObsFound then
-    ObsInfoLabel.Caption := CustomMessage('ObsFound') + ' ' + CachedObsExe
-  else
-    ObsInfoLabel.Caption := CustomMessage('ObsMissing');
-  Y := Y + ObsInfoLabel.Height + ScaleY(4);
 
   SummaryLabel := TNewStaticText.Create(RolePage);
   SummaryLabel.Parent := RolePage.Surface;
-  SummaryLabel.Left := 0;
-  SummaryLabel.Top := Y;
-  SummaryLabel.Width := W;
-  SummaryLabel.Height := ScaleY(50);
-  SummaryLabel.WordWrap := True;
-  SummaryLabel.Font.Style := [fsBold];
-  Y := Y + SummaryLabel.Height + ScaleY(6);
 
   AdvCheck := TNewCheckBox.Create(RolePage);
   AdvCheck.Parent := RolePage.Surface;
-  AdvCheck.Left := 0;
-  AdvCheck.Top := Y;
-  AdvCheck.Width := W;
   AdvCheck.Caption := CustomMessage('AdvancedCheck');
   AdvCheck.Checked := False;
 
@@ -635,6 +658,9 @@ begin
       if Body <> '' then Body := Body + #13#10#13#10;
       Body := Body + CustomMessage('NextStreaming');
     end;
+    NextStepsPage.MsgLabel.AutoSize := False;
+    NextStepsPage.MsgLabel.WordWrap := True;
+    NextStepsPage.MsgLabel.SetBounds(0, 0, NextStepsPage.SurfaceWidth, NextStepsPage.SurfaceHeight - ScaleY(4));
     NextStepsPage.MsgLabel.Caption := Body;
   end;
 end;

@@ -5,6 +5,15 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v3.4.4` — 2026-12-25 (Installer Visual Layout, Thai Label & Wrapping Fixes)
+
+- **Windows Installer (`installer/PulseLune.iss`):**
+  - Fixed `SummaryLabel` vertical clipping/overlap under `AdvCheck` and horizontal overflow on `All-in-One` by adding a `TBevel` divider, splitting multi-line TH/EN summaries and leftover-file notices cleanly with `%n`, and dynamically computing heights via `EstimateWrappedLines` + `RelayoutRolePage`.
+  - Fixed Thai subtitle mismatch (`"ต่อไป"` → `"ถัดไป"` to match `Thai.isl` Next button) and sized `NextStepsPage.MsgLabel` cleanly so completion text never clips.
+  - Verified visually with 7 DPI-aware screenshots (`780×599`, including worst-case 4-line leftover-file warnings) across TH and EN (`RolePage`, `wpReady`, `NextStepsPage`).
+
+---
+
 ## `v3.4.3` — 2026-12-25 (Hotfix: Installer `{app}` Constant Init Crash)
 
 - **Windows Installer (`installer/PulseLune.iss`):**

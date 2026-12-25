@@ -1,6 +1,12 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.3`** (Hotfix: Installer `{app}` Init Error)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.4`** (Installer Visual Layout & Clipping Fixes — 7/7 Screenshot Verified)
+
+- **Installer (`installer/PulseLune.iss`):** แก้ `SummaryLabel` ทับ `AdvCheck` และข้อความ `All-in-One` ล้นขอบขวาด้วย `TBevel` + `EstimateWrappedLines` + `RelayoutRolePage` + `%n` line breaks, แก้ `"ต่อไป"` → `"ถัดไป"` และตั้งขนาด `NextStepsPage.MsgLabel` เต็มพื้นที่; ตรวจภาพหน้าจอจริง DPI-aware `780×599` ครบ **7/7 ภาพ** (รวมกรณีคำเตือน 4 บรรทัดเต็ม) ทั้ง TH/EN
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.3`** (Hotfix: Installer `{app}` Init Error)
 
 - **Installer (`installer/PulseLune.iss`):** เพิ่ม `CurrentAppDir` แทน `ExpandConstant('{app}')` ใน `UpdateRoleSummary` และ `UpdateReadyMemo` แก้ `Runtime error: An attempt was made to expand the "app" constant before it was initialized` ใน `v3.4.2` พร้อมกระชับระยะห่างแนวตั้งใน `RolePage`
 

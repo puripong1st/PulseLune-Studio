@@ -427,7 +427,13 @@
 - ผลตรวจจริง: `cargo test` **88/88 (0 warnings)**, `scripts/build.ps1` **0 warnings**, `libobs 33.0.3` `[PulseLune] v3.4.2` **PASS**, Release ID `497101906` — **พบ runtime bug หลังปล่อย:** ผู้ใช้รัน `Setup.exe` แล้วเจอ `ExpandConstant('{app}')` ก่อน initialized ใน `UpdateRoleSummary`
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.1` (`5cb1283`)
 
-## 2026-12-25 · 3.6 (`v3.4.3`) · Hotfix แก้ `Runtime error: expand "app" constant before it was initialized` ใน `PulseLune.iss` · implemented / testing
+## 2026-12-25 · 3.6 (`v3.4.3`) · Hotfix แก้ `Runtime error: expand "app" constant before it was initialized` ใน `PulseLune.iss` · released (`8659641`, พบ UI overlap)
 - สาเหตุ: `UpdateRoleSummary` ถูกเรียกใน `InitializeWizard` และเรียก `ExpandConstant('{app}\PulseLune-Sender.exe')` ซึ่งยังไม่ถูก init ในช่วงนั้น
 - แก้ไข: เพิ่ม `CurrentAppDir` (ใช้ `WizardForm.DirEdit.Text` หรือ `{autopf}\PulseLune Studio`) แทน `{app}` ทุกจุดใน `[Code]` และกระชับระยะห่างแนวตั้งใน `RolePage`
+- ผลตรวจจริง: `EXIT_CODE=0`, `cargo test` **88/88**, Release ID `497106449` — **พบ UI bug จากภาพจริงของผู้ใช้:** `SummaryLabel` สูงคงที่ `ScaleY(50)` โดน `AdvCheck` ทับบรรทัดที่ 2–3 และคำว่า `"ต่อไป"` ไม่ตรงปุ่ม `"ถัดไป"`
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.2` (`0922e87`)
+
+## 2026-12-25 · 3.6 (`v3.4.4`) · แก้เลย์เอาต์ทับซ้อน, ข้อความล้นขอบ และ `"ต่อไป" → "ถัดไป"` + ตรวจภาพจริง 7/7 ภาพ · tested visually / releasing
+- แก้ไข: เพิ่ม `TBevel` divider, `EstimateWrappedLines` + `SetWrappedText` (`AutoSize=False`, `LineH=ScaleY(16)`, `MaxChars=90–94`), `RelayoutRolePage`, ตัดบรรทัด `SummaryWillBoth` & `Leftover*Note` ด้วย `%n`, แก้ `"ต่อไป" → "ถัดไป"`, ตั้ง `NextStepsPage.MsgLabel.SetBounds(...)`
+- ผลตรวจภาพจริง (`capture_inno_v344.py`, DPI-aware `780×599`, รวมกรณีเตือนไฟล์เก่า 4 บรรทัดเต็ม): `th_stream_leftover` / `th_gaming_leftover` / `en_stream_leftover` (`advB=352 / surfH=388`), `th_both` (`advB=331 / surfH=388`), `inno_th_ready_gaming`, `inno_th_next_gaming`, `inno_en_ready_stream` — **ครบ 7/7 ภาพ ไร้การทับซ้อนและล้นขอบ**
+- วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.3` (`8659641`)
