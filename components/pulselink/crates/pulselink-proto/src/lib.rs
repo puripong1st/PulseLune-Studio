@@ -1321,7 +1321,7 @@ impl UdpVideoFecAssembler {
                 i
             }
             None => {
-                if self.frames.len() >= 6 {
+                if self.frames.len() >= 4 {
                     if let Some((min_i, _)) = self
                         .frames
                         .iter()

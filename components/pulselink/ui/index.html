@@ -80,7 +80,7 @@
     <div class="row"><input id="wizBridgePin" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="Bridge PIN 6 หลัก" style="max-width:140px"><button type="button" class="btn sm" id="wizBridgePairBtn">จับคู่ด้วย PIN</button><button type="button" class="btn sm" id="wizBridgeLocalBtn">เครื่องเดียวกัน</button></div>
    </details>
    <details><summary>ยังไม่มีปลั๊กอิน OBS หรือเชื่อมต่อไม่ได้?</summary>
-    <p class="hint">1) ติดตั้ง PulseLune-Studio-3.4.5-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
+    <p class="hint">1) ติดตั้ง PulseLune-Studio-3.4.6-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
     <p class="hint" data-no-i18n>Ports: Gaming TCP 48280 / UDP 48303, 48309 · Streaming TCP 48286 / UDP 48300–48302, 48304, 48309 + obs64.exe UDP</p>
    </details>
   </div>
@@ -131,7 +131,7 @@
 <!-- MAIN CONSOLE SHELL -->
 <div class="app-shell">
  <aside class="rail">
-  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v3.4.5</small></div></div>
+  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v3.4.6</small></div></div>
   <nav class="rail-nav" aria-label="เมนูหลัก">
    <button type="button" data-page="overview" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>หน้าแรก</span></button>
    <button type="button" data-page="screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><span>หน้าจอ</span></button>
@@ -141,7 +141,7 @@
   </nav>
   <div class="rail-foot">
    <button type="button" class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer" data-no-i18n>v3.4.5</div>
+   <div class="rail-ver" id="railVer" data-no-i18n>v3.4.6</div>
   </div>
  </aside>
 
@@ -457,7 +457,7 @@
   <section class="page" id="page-system" hidden>
    <div class="page-head">
     <div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div>
-    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v3.4.5</span></div>
+    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v3.4.6</span></div>
    </div>
    <p class="hint" id="settingsNoMatch" hidden>ไม่พบการตั้งค่าที่ตรงกัน</p>
    <div class="grid-2" id="settingsGrid">
@@ -983,7 +983,7 @@ function renderStatus(s){
  $("modeTag").textContent=({lan:"LAN",wifi:"Wi-Fi"})[s.companion.detected_link_type]||"LAN/Wi-Fi";
  $("gameIp").textContent=$("netIp").textContent=$("ovGameIpInline").textContent=ip||"—";$("port").textContent=port;$("hostName").textContent=s.companion.hostname||"—";
  $("deckUrl").textContent=ip?("http://"+ip+":"+port+"/deck"):"http://127.0.0.1:"+port+"/deck";
- $("version").textContent=$("railVer").textContent="v"+(s.version||"3.4.5");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"3.4.6");
  $("audioStream").querySelector("span").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
  $("audioStream").className=s.streaming?"btn lg danger":"btn lg live-btn";
  $("undoProfile").disabled=!s.can_undo;

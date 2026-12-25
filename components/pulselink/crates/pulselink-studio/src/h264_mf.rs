@@ -42,11 +42,12 @@ use windows::Win32::Media::MediaFoundation::{
     MFNominalRange_16_235, MFShutdown, MFStartup, MFTEnumEx, MFVideoFormat_H264,
     MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
     MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, CODECAPI_AVEncCommonBufferSize,
-    CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonQualityVsSpeed,
-    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncCommonRealTime,
-    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncMPVDefaultBPictureCount,
-    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame,
-    CODECAPI_AVEncVideoMaxNumRefFrame, MEError, METransformHaveOutput,
+    CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
+    CODECAPI_AVEncCommonRealTime, CODECAPI_AVEncH264CABACEnable,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxNumRefFrame,
+    CODECAPI_AVLowLatencyMode, MEError, METransformHaveOutput,
     METransformNeedInput, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
@@ -505,6 +506,7 @@ pub struct HwH264Encoder {
     out_buf: Option<IMFMediaBuffer>,
     out_buf_cap: u32,
     need_input_tokens: u32,
+    pending_out: std::collections::VecDeque<Vec<u8>>,
     out_buf_size: u32,
     out_provides_samples: bool,
     wait_timer: MfHiResTimer,
@@ -600,6 +602,30 @@ impl HwH264Encoder {
                     }
                 }
 
+                // Apply low-latency ICodecAPI BEFORE SetOutputType/SetInputType so QSV/NVENC/AMF don't lock
+                // B-frame/lookahead/DPB buffers to driver defaults (133ms-1.3s lag!).
+                let apply_low_latency = |mft: &IMFTransform| {
+                    if let Ok(api) = mft.cast::<ICodecAPI>() {
+                        let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &windows_core::VARIANT::from(true));
+                        let _ = api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &windows_core::VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
+                        let _ = api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &windows_core::VARIANT::from(bitrate_bps));
+                        let _ = api.SetValue(&CODECAPI_AVEncCommonLowLatency, &windows_core::VARIANT::from(true));
+                        let _ = api.SetValue(&CODECAPI_AVEncCommonRealTime, &windows_core::VARIANT::from(true));
+                        let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &windows_core::VARIANT::from(0u32));
+                        let _ = api.SetValue(&CODECAPI_AVEncVideoMaxNumRefFrame, &windows_core::VARIANT::from(1u32));
+                        let gop = fps.clamp(30, 60);
+                        let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &windows_core::VARIANT::from(gop));
+                        let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(0u32));
+                        // Byte-unit VBV (~2 frames @ CBR, 128..512 KB) prevents oversized IDR bursts!
+                        let vbv = (bitrate_bps / 8 / fps.max(1)).saturating_mul(2).clamp(128 * 1024, 512 * 1024);
+                        let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
+                        if codec == HwCodec::H264 {
+                            let _ = api.SetValue(&CODECAPI_AVEncH264CABACEnable, &windows_core::VARIANT::from(true));
+                        }
+                    }
+                };
+                apply_low_latency(&mft);
+
                 let out_type: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
                 out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
                 out_type.SetGUID(&MF_MT_SUBTYPE, &subtype).map_err(|e| e.to_string())?;
@@ -613,15 +639,15 @@ impl HwH264Encoder {
                 let _ = out_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
                 let _ = out_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
                 if codec == HwCodec::H264 {
-                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
+                    // Main profile avoids High-profile B-frame defaults on strict drivers while keeping CABAC sharp.
+                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
                     let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, 52u32);
                 }
                 if let Err(first_err) = mft.SetOutputType(0, &out_type, 0) {
                     if codec == HwCodec::H264 {
-                        // Fallback cleanly if driver caps level < 5.2 or rejects High profile.
                         let _ = out_type.DeleteItem(&MF_MT_MPEG2_LEVEL);
                         if mft.SetOutputType(0, &out_type, 0).is_err() {
-                            let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
+                            let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
                             mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType: {e}"))?;
                         }
                     } else {
@@ -642,23 +668,8 @@ impl HwH264Encoder {
                 let _ = in_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
                 mft.SetInputType(0, &in_type, 0).map_err(|e| format!("SetInputType: {e}"))?;
 
-                // Critical Moonlight-grade ICodecAPI tuning: CBR, zero B-frames, low latency, sharp quality, repeat SPS/PPS!
-                if let Ok(api) = mft.cast::<ICodecAPI>() {
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &windows_core::VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonLowLatency, &windows_core::VARIANT::from(true));
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonRealTime, &windows_core::VARIANT::from(true));
-                    let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &windows_core::VARIANT::from(0u32));
-                    let _ = api.SetValue(&CODECAPI_AVEncVideoMaxNumRefFrame, &windows_core::VARIANT::from(1u32));
-                    let gop = (fps * 2).clamp(30, 120);
-                    let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &windows_core::VARIANT::from(gop));
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(15u32));
-                    // Byte-unit VBV (~2 frames @ CBR, clamped 64..512 KB) to prevent 16-frame IDR bursts!
-                    let vbv = (bitrate_bps / 8 / fps.max(1)).saturating_mul(2).clamp(64 * 1024, 512 * 1024);
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
-                    if codec == HwCodec::H264 {
-                        let _ = api.SetValue(&CODECAPI_AVEncH264CABACEnable, &windows_core::VARIANT::from(true));
-                    }
-                }
+                // Re-apply after SetInputType for drivers that require active media types first.
+                apply_low_latency(&mft);
 
                 let stream_info: MFT_OUTPUT_STREAM_INFO = mft.GetOutputStreamInfo(0).unwrap_or_default();
                 let out_provides = (stream_info.dwFlags & 0x100) != 0;
@@ -696,6 +707,7 @@ impl HwH264Encoder {
                         out_buf: None,
                         out_buf_cap: 0,
                         need_input_tokens: 0,
+                        pending_out: std::collections::VecDeque::with_capacity(4),
                         out_buf_size,
                         out_provides_samples,
                         wait_timer: MfHiResTimer::new(),
@@ -820,7 +832,60 @@ impl HwH264Encoder {
         }
     }
 
+    pub fn poll_output(&mut self, out_nal: &mut Vec<u8>) -> Result<bool, String> {
+        out_nal.clear();
+        if let Some(buf) = self.pending_out.pop_front() {
+            out_nal.extend_from_slice(&buf);
+            return Ok(true);
+        }
+        unsafe {
+            if let Some(ev_gen) = self.event_gen.clone() {
+                while let Ok(ev) = ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
+                    let Ok(ev_type) = ev.GetType() else { continue };
+                    if ev_type == METransformNeedInput.0 as u32 {
+                        self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(1);
+                    } else if ev_type == METransformHaveOutput.0 as u32 {
+                        let mut tmp = Vec::new();
+                        if self.pull_output(&mut tmp)? {
+                            if out_nal.is_empty() {
+                                *out_nal = tmp;
+                            } else if self.pending_out.len() < 4 {
+                                self.pending_out.push_back(tmp);
+                            }
+                        }
+                    } else if ev_type == MEError.0 as u32 {
+                        return Err("Hardware encoder reported MEError".into());
+                    }
+                }
+                return Ok(!out_nal.is_empty());
+            }
+            self.pull_output(out_nal)
+        }
+    }
+
     unsafe fn submit_sample(&mut self, sample: &IMFSample, out_nal: &mut Vec<u8>) -> Result<bool, String> {
+        if let Some(queued) = self.pending_out.pop_front() {
+            out_nal.clear();
+            out_nal.extend_from_slice(&queued);
+            if let Some(ev_gen) = self.event_gen.clone() {
+                if self.need_input_tokens > 0 {
+                    self.need_input_tokens -= 1;
+                    let _ = self.mft.ProcessInput(0, sample, 0);
+                }
+                while let Ok(ev) = ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
+                    let Ok(ev_type) = ev.GetType() else { continue };
+                    if ev_type == METransformNeedInput.0 as u32 {
+                        self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(1);
+                    } else if ev_type == METransformHaveOutput.0 as u32 {
+                        let mut extra = Vec::new();
+                        if self.pull_output(&mut extra)? && self.pending_out.len() < 4 {
+                            self.pending_out.push_back(extra);
+                        }
+                    }
+                }
+            }
+            return Ok(true);
+        }
         if let Some(ev_gen) = self.event_gen.clone() {
             let mut fed = false;
             if self.need_input_tokens > 0 {
@@ -829,7 +894,7 @@ impl HwH264Encoder {
                 fed = true;
             }
             let mut produced = false;
-            let deadline = Instant::now() + std::time::Duration::from_millis(45);
+            let deadline = Instant::now() + std::time::Duration::from_millis(12);
             let mut spins = 0u32;
             while Instant::now() < deadline {
                 match ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
@@ -841,19 +906,20 @@ impl HwH264Encoder {
                                 self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
                                 fed = true;
                             } else {
-                                // Cap retained tokens to 4 so our 6-slot NV12 ring never gets overwritten in flight!
-                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(4);
-                                if produced {
-                                    return Ok(true);
-                                }
+                                // Cap retained tokens to 1 so at most 1 frame sits in flight (zero FIFO lag!).
+                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(1);
                             }
                         } else if ev_type == METransformHaveOutput.0 as u32 {
-                            // Emit at most 1 frame per submit_sample so two frames never glue into one NAL!
-                            if !produced && self.pull_output(out_nal)? {
-                                produced = true;
-                            }
-                            if fed && produced {
-                                return Ok(true);
+                            // Never discard METransformHaveOutput — queue extras so zero frames strand in MFT FIFO!
+                            if !produced {
+                                if self.pull_output(out_nal)? {
+                                    produced = true;
+                                }
+                            } else {
+                                let mut extra = Vec::new();
+                                if self.pull_output(&mut extra)? && self.pending_out.len() < 4 {
+                                    self.pending_out.push_back(extra);
+                                }
                             }
                         } else if ev_type == MEError.0 as u32 {
                             return Err("Hardware encoder reported MEError".into());
@@ -881,13 +947,18 @@ impl HwH264Encoder {
         }
 
         self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
-        let mut produced = false;
-        for _ in 0..4 {
-            if self.pull_output(out_nal)? {
-                produced = true;
-            } else {
-                break;
+        let mut produced = self.pull_output(out_nal)?;
+        if produced {
+            for _ in 0..3 {
+                let mut extra = Vec::new();
+                if self.pull_output(&mut extra)? && self.pending_out.len() < 4 {
+                    self.pending_out.push_back(extra);
+                } else {
+                    break;
+                }
             }
+        } else {
+            produced = self.pull_output(out_nal)?;
         }
         Ok(produced)
     }

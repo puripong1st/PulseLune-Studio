@@ -22,8 +22,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_USAGE_STAGING,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMF2DBuffer, IMFActivate, IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer,
-    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform, MFCreateDXGIDeviceManager,
+    ICodecAPI, IMF2DBuffer, IMFActivate, IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer,
+    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform, CODECAPI_AVLowLatencyMode,
+    MFCreateDXGIDeviceManager,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFShutdown,
     MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
     MFVideoInterlace_Progressive, MEError, METransformHaveOutput, METransformNeedInput,
@@ -451,6 +452,10 @@ impl MfVideoDecoder {
             }
             let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
         }
+        // Enable ICodecAPI low-latency mode BEFORE SetInputType so vendor HW MFTs disable DPB reorder queues.
+        if let Ok(api) = mft.cast::<ICodecAPI>() {
+            let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &windows::core::VARIANT::from(true));
+        }
         let mut d3d_bound = false;
         if let Some(mgr) = d3d_mgr {
             if mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize).is_ok() {
@@ -465,6 +470,9 @@ impl MfVideoDecoder {
         in_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
         in_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
         mft.SetInputType(0, &in_type, 0).map_err(|e| format!("SetInputType: {e}"))?;
+        if let Ok(api) = mft.cast::<ICodecAPI>() {
+            let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &windows::core::VARIANT::from(true));
+        }
 
         let mut geom = (w as usize, h as usize, h as usize, w as usize, false);
         let mut nv12_set = false;
@@ -502,6 +510,7 @@ impl MfVideoDecoder {
     pub fn flush(&mut self) {
         unsafe {
             let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
             self.need_input_tokens = 0;
         }
     }
@@ -601,6 +610,16 @@ impl MfVideoDecoder {
         y_out: &mut Vec<u8>,
         uv_out: &mut Vec<u8>,
     ) -> Result<Option<(usize, usize)>, String> {
+        self.decode_annexb_nv12_ex(nal, y_out, uv_out, false)
+    }
+
+    pub fn decode_annexb_nv12_ex(
+        &mut self,
+        nal: &[u8],
+        y_out: &mut Vec<u8>,
+        uv_out: &mut Vec<u8>,
+        skip_copy: bool,
+    ) -> Result<Option<(usize, usize)>, String> {
         if nal.is_empty() {
             return Ok(None);
         }
@@ -636,7 +655,7 @@ impl MfVideoDecoder {
                     fed = true;
                 }
                 let mut got_buf: Option<IMFMediaBuffer> = None;
-                let deadline = Instant::now() + Duration::from_millis(30);
+                let deadline = Instant::now() + Duration::from_millis(12);
                 let mut spins = 0u32;
                 while Instant::now() < deadline {
                     match ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
@@ -649,9 +668,6 @@ impl MfVideoDecoder {
                                     fed = true;
                                 } else {
                                     self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(4);
-                                    if got_buf.is_some() {
-                                        break;
-                                    }
                                 }
                             } else if ev_type == METransformHaveOutput.0 as u32 {
                                 if let Some(b) = self.pull_one_output()? {
@@ -660,15 +676,12 @@ impl MfVideoDecoder {
                                     }
                                     got_buf = Some(b);
                                 }
-                                if fed && got_buf.is_some() {
-                                    break;
-                                }
                             } else if ev_type == MEError.0 as u32 {
                                 return Err("HW decoder reported MEError".into());
                             }
                         }
                         Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
-                            if fed && got_buf.is_some() {
+                            if fed && (got_buf.is_some() || skip_copy) {
                                 break;
                             }
                             if spins < 16 {
@@ -707,6 +720,11 @@ impl MfVideoDecoder {
             let Some(buf) = newest_buf else {
                 return Ok(None);
             };
+            if skip_copy {
+                let dw = self.display_width & !1;
+                let dh = self.display_height & !1;
+                return Ok(Some((dw, dh)));
+            }
             if self.copy_buf_to_nv12(&buf, y_out, uv_out) {
                 let dw = self.display_width & !1;
                 let dh = self.display_height & !1;
@@ -778,7 +796,7 @@ impl MfVideoDecoder {
 
     unsafe fn drain_outputs(&mut self) -> Result<Option<IMFMediaBuffer>, String> {
         let mut newest_buf: Option<IMFMediaBuffer> = None;
-        for _ in 0..8 {
+        for _ in 0..32 {
             let mut odb = MFT_OUTPUT_DATA_BUFFER::default();
             let manual = if !self.out_provides_samples {
                 if self.out_buf.is_none() || self.out_buf_cap < self.out_buf_size {

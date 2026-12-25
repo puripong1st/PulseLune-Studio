@@ -24,7 +24,8 @@
 | [3.4](3.4-repo-cleanup-and-local-update.md) | Repo Cleanup + Disk Cleanup (`8.96 GB`) + Local Upgrade | เสร็จสมบูรณ์ (รวมใน `v3.3.0`) |
 | [3.5](3.5-ux-100-and-60fps-pacing.md) | UX/UI 63→100.0/100 + Smart 6-Key Deck + 60fps High-Res Timer | ผ่านครบ (`v3.3.0`) |
 | [3.6](3.6-video-lag-fix-and-obs-ui-redesign.md) | แก้อาการแลคภาพแชร์จอทุกความละเอียด/FPS + ออกแบบ OBS Plugin UI ใหม่ทั้งหมด | ผ่านครบ (`v3.4.0`) |
-| [3.7](3.7-connection-reliability-and-firewall-fix.md) | แก้ปัญหาการเชื่อมต่อ Gaming PC ↔ OBS PC ทั้งระบบ (Firewall/Reachability/Auth/Skew/Diagnostics) | ผ่านในเครื่อง (`v3.4.5`, รอติดตั้ง & เทส 2 เครื่อง) |
+| [3.7](3.7-connection-reliability-and-firewall-fix.md) | แก้ปัญหาการเชื่อมต่อ Gaming PC ↔ OBS PC ทั้งระบบ (Firewall/Reachability/Auth/Skew/Diagnostics) | ผ่านในเครื่อง + Released (`v3.4.5`) |
+| [3.8](3.8-zero-lag-video-pipeline.md) | ลดความหน่วงวิดีโอจาก 1–2 วินาทีลงระดับ Moonlight (Unbuffered/Drain/ICodecAPI/Wi-Fi) | ผ่านในเครื่อง (`v3.4.6`, releasing) |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

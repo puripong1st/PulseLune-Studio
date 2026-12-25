@@ -1424,7 +1424,7 @@ pub fn serve_slot_ex(
         gen: my_gen,
     };
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
     enable_tcp_keepalive(&stream);
     let caps = {
         let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
@@ -1437,7 +1437,8 @@ pub fn serve_slot_ex(
             match (udp_video_port, peer, UdpSocket::bind("0.0.0.0:0")) {
                 (Some(port), Some(ip), Ok(sock)) => {
                     let _ = sock.set_nonblocking(true);
-                    tune_video_udp_socket(&sock, 2 * 1024 * 1024, 256 * 1024);
+                    // Tight 256 KB send buffer prevents 1-1.6s stale Wi-Fi queue buildup before WouldBlock.
+                    tune_video_udp_socket(&sock, 256 * 1024, 128 * 1024);
                     let ctrl_port = sock.local_addr().ok().map(|a| a.port()).unwrap_or(0);
                     if ctrl_port > 0 {
                         let hdr_line = format!("X-PulseLune-UDP-Ctrl: {ctrl_port}\r\n");
@@ -1468,7 +1469,7 @@ pub fn serve_slot_ex(
     let mut shard_pool: Vec<Vec<u8>> = Vec::new();
     let mut ctrl_buf = [0u8; 64];
     let mut last_tcp_ka = Instant::now();
-    let mut obs_on_wifi = false;
+    let mut obs_on_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
     let send_udp_payload = |sock: &UdpSocket,
                             dest: SocketAddr,
                             seq: &mut u32,
@@ -1489,10 +1490,9 @@ pub fn serve_slot_ex(
         let n = encode_video_fec_shards(fid, vflags, w, h, fps, fec_k, payload, shards);
         let mut sent = 0u64;
         for (idx, pkt) in shards[..n].iter().enumerate() {
-            // Pace large IDR bursts (>64 shards) gently with reused high-res waitable timer
-            // (~150 us LAN / ~250 us Wi-Fi per burst) so switches/NIC/Wi-Fi AP don't drop 2+ shards.
-            if idx > 0 && (n > 64 || any_wifi) && (idx % if any_wifi { 16 } else { 24 }) == 0 {
-                pacer.wait_until(Instant::now() + Duration::from_micros(if any_wifi { 250 } else { 150 }));
+            // Only gently pace very large IDR bursts so capture/encode never stalls 8-34ms!
+            if idx > 0 && ((any_wifi && n > 64) || (!any_wifi && n > 128)) && (idx % 32) == 0 {
+                pacer.wait_until(Instant::now() + Duration::from_micros(if any_wifi { 150 } else { 100 }));
             }
             let mut retries = 0u8;
             loop {
@@ -1703,11 +1703,11 @@ pub fn serve_slot_ex(
         let auto_bitrate = |w: u32, h: u32, fps: u32| -> u32 {
             let px_fps = (w as u64) * (h as u64) * (fps.max(1) as u64);
             if any_wifi {
-                // ~13.8 Mbps @ 1080p60 on Wi-Fi
-                (px_fps / 9).clamp(6_000_000, 22_000_000) as u32
+                // Keep Wi-Fi payload ~10-12 Mbps @ 1080p60 (~14-15 Mbps L2 w/ FEC) to prevent AP WMM bufferbloat!
+                (px_fps / 11).clamp(4_500_000, 16_000_000) as u32
             } else {
-                // Moonlight-grade LAN sharpness: ~24.9 Mbps @ 1080p60, ~42 Mbps @ 1080p120, up to 65 Mbps @ 1440p/4K
-                (px_fps / 5).clamp(8_000_000, 65_000_000) as u32
+                // Moonlight-grade LAN sharpness without switch/bufferbloat spikes (~24.9 Mbps @ 1080p60, cap 55 Mbps)
+                (px_fps / 5).clamp(8_000_000, 55_000_000) as u32
             }
         };
         let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
@@ -1821,6 +1821,27 @@ pub fn serve_slot_ex(
                     }
                     Ok(None) => {
                         zc_timeout = true;
+                        // Drain any ready encoded output on static-screen ticks so frames never wait in MFT FIFO!
+                        if let Ok(true) = enc.poll_output(&mut nal_buf) {
+                            if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) {
+                                let is_kf = is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf);
+                                let flags = enc.codec.flag_bit()
+                                    | if is_kf { pulselink_proto::CAM_FLAG_KEYFRAME } else { 0 };
+                                let width = enc.dimensions().0 as u16;
+                                let height = enc.dimensions().1 as u16;
+                                let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
+                                if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                                    if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, &hi_timer) {
+                                        break;
+                                    }
+                                } else if stream.write_all(&header.encode()).and_then(|_| stream.write_all(&nal_buf)).is_err() {
+                                    break;
+                                }
+                                sample_frames += 1;
+                                sample_bytes += nal_buf.len() as u64;
+                                heartbeat = Instant::now();
+                            }
+                        }
                         if heartbeat.elapsed() >= Duration::from_millis(800) {
                             if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
                                 let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, &hi_timer);
@@ -1831,6 +1852,9 @@ pub fn serve_slot_ex(
                         }
                     }
                     Err(_) => {
+                        // Drop D3D-bound encoder cleanly before falling back to sysmem CPU path!
+                        hw_enc = None;
+                        zc_failed_this_tick = true;
                         zc_disabled_until = Some(Instant::now() + Duration::from_secs(2));
                     }
                 }
@@ -1983,7 +2007,7 @@ pub fn serve_slot_ex(
                 }
                 capture = None;
                 hw_enc = None;
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(Duration::from_millis(80));
             }
         }
         }

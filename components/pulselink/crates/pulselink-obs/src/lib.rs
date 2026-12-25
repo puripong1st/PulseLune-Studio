@@ -215,6 +215,7 @@ struct ObsApi {
     obs_scene_get_source: Option<unsafe extern "C" fn(*const c_void) -> *mut c_void>,
     obs_scene_release: Option<unsafe extern "C" fn(*mut c_void)>,
     obs_source_set_muted: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    obs_source_set_async_unbuffered: Option<unsafe extern "C" fn(*mut c_void, bool)>,
     obs_source_get_output_flags: Option<unsafe extern "C" fn(*const c_void) -> u32>,
     video_format_get_parameters: Option<unsafe extern "C" fn(i32, i32, *mut [f32; 16], *mut [f32; 3], *mut [f32; 3]) -> bool>,
     obs_properties_add_int_slider: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, i32, i32, i32) -> *mut c_void>,
@@ -407,6 +408,7 @@ unsafe fn init_obs_api() -> bool {
         obs_scene_get_source: resolve_sym(hmod, b"obs_scene_get_source\0"),
         obs_scene_release: resolve_sym(hmod, b"obs_scene_release\0"),
         obs_source_set_muted: resolve_sym(hmod, b"obs_source_set_muted\0"),
+        obs_source_set_async_unbuffered: resolve_sym(hmod, b"obs_source_set_async_unbuffered\0"),
         obs_source_get_output_flags: resolve_sym(hmod, b"obs_source_get_output_flags\0"),
         video_format_get_parameters: resolve_sym(hmod, b"video_format_get_parameters\0"),
         obs_properties_add_int_slider: resolve_sym(hmod, b"obs_properties_add_int_slider\0"),
@@ -1396,7 +1398,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let udp_sock = if use_udp {
             UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| {
                 let _ = s.set_read_timeout(Some(Duration::from_millis(20)));
-                tune_video_udp_socket(&s, 256 * 1024, 4 * 1024 * 1024);
+                // Smaller 1 MB kernel receive buffer cuts worst-case stale UDP queue delay 4x (vs 4 MB).
+                tune_video_udp_socket(&s, 256 * 1024, 1 * 1024 * 1024);
                 let p = s.local_addr().ok()?.port();
                 Some((s, p))
             })
@@ -1496,6 +1499,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let mut await_keyframe = false;
         let mut udp_asm = UdpVideoFecAssembler::new();
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
+        let mut pending_udp: std::collections::VecDeque<(pulselink_proto::CompletedVideoFrame, Vec<u8>)> = std::collections::VecDeque::with_capacity(8);
+        let mut free_udp_bufs: Vec<Vec<u8>> = Vec::with_capacity(8);
         let udp_start = Instant::now();
         let mut last_udp_rx = Instant::now();
         let mut got_any_udp = false;
@@ -1539,62 +1544,88 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                         _ => {}
                     }
                 }
-                let mut newest_done: Option<pulselink_proto::CompletedVideoFrame> = None;
                 let mut err_break: Option<String> = None;
-                for _ in 0..2048 {
-                    match usock.recv_from(&mut udp_pkt_buf) {
-                        Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
-                            got_any_udp = true;
-                            last_udp_rx = Instant::now();
-                            if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut jpeg_buf) {
-                                newest_done = Some(done);
-                                drop_streak = 0;
-                            }
-                            if udp_asm.take_pli() {
-                                let cur_drop = udp_asm.frames_dropped;
-                                drop_streak = drop_streak.saturating_add(cur_drop.saturating_sub(prev_dropped).max(1) as u32);
-                                prev_dropped = cur_drop;
-                                // Smart PLI: avoid single-drop freeze storms; only force IDR after >=2 consecutive drops!
-                                if drop_streak >= 2 {
-                                    await_keyframe = true;
-                                    if last_pli_sent.elapsed() >= Duration::from_millis(280) {
-                                        let pli = VideoCtrlPacket {
-                                            kind: VKIND_PLI,
-                                            flags: 0,
-                                            last_frame_id: newest_done.map(|d| d.frame_id).unwrap_or(0),
-                                            ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
-                                        };
-                                        let _ = usock.send_to(&pli.encode(), ctrl_addr);
-                                        last_pli_sent = Instant::now();
-                                        shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                let mut tmp_frame_buf = free_udp_bufs.pop().unwrap_or_else(|| Vec::with_capacity(64 * 1024));
+                if pending_udp.is_empty() {
+                    // Drain ALL ready UDP datagrams in the kernel buffer so we never sit 1-2 s behind!
+                    for _ in 0..2048 {
+                        match usock.recv_from(&mut udp_pkt_buf) {
+                            Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
+                                got_any_udp = true;
+                                last_udp_rx = Instant::now();
+                                if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut tmp_frame_buf) {
+                                    drop_streak = 0;
+                                    // If a newer keyframe arrives, discard ALL older queued frames immediately!
+                                    if (done.cam_flags & pulselink_proto::CAM_FLAG_KEYFRAME) != 0 && !pending_udp.is_empty() {
+                                        for (_, old_b) in pending_udp.drain(..) {
+                                            if free_udp_bufs.len() < 8 { free_udp_bufs.push(old_b); }
+                                        }
+                                        if let Some(d) = mf_dec.as_mut() { d.flush(); }
+                                    }
+                                    let done_buf = std::mem::replace(&mut tmp_frame_buf, free_udp_bufs.pop().unwrap_or_else(|| Vec::with_capacity(64 * 1024)));
+                                    if pending_udp.len() >= 6 {
+                                        // Backlog too deep: drop queue, flush decoder, request instant IDR via PLI.
+                                        for (_, old_b) in pending_udp.drain(..) {
+                                            if free_udp_bufs.len() < 8 { free_udp_bufs.push(old_b); }
+                                        }
+                                        if free_udp_bufs.len() < 8 { free_udp_bufs.push(done_buf); }
+                                        await_keyframe = true;
+                                        if let Some(d) = mf_dec.as_mut() { d.flush(); }
+                                        if last_pli_sent.elapsed() >= Duration::from_millis(200) {
+                                            let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: done.frame_id, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
+                                            let _ = usock.send_to(&pli.encode(), ctrl_addr);
+                                            last_pli_sent = Instant::now();
+                                            shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                                        }
+                                    } else {
+                                        pending_udp.push_back((done, done_buf));
                                     }
                                 }
+                                if udp_asm.take_pli() {
+                                    let cur_drop = udp_asm.frames_dropped;
+                                    drop_streak = drop_streak.saturating_add(cur_drop.saturating_sub(prev_dropped).max(1) as u32);
+                                    prev_dropped = cur_drop;
+                                    // Trigger PLI immediately on drop (>=1) with 220ms cooldown so P-frame chains don't stay broken 1-2s!
+                                    if drop_streak >= 1 {
+                                        await_keyframe = true;
+                                        if let Some(d) = mf_dec.as_mut() { d.flush(); }
+                                        if last_pli_sent.elapsed() >= Duration::from_millis(220) {
+                                            let pli = VideoCtrlPacket {
+                                                kind: VKIND_PLI,
+                                                flags: 0,
+                                                last_frame_id: 0,
+                                                ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
+                                            };
+                                            let _ = usock.send_to(&pli.encode(), ctrl_addr);
+                                            last_pli_sent = Instant::now();
+                                            shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                                        }
+                                    }
+                                }
+                                shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
+                                shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
                             }
-                            shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
-                            shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
-                            if newest_done.is_some() {
+                            Ok(_) => continue,
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    || e.kind() == std::io::ErrorKind::TimedOut =>
+                            {
+                                break;
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                            Err(e) => {
+                                err_break = Some(format!("udp-err ({}, os={:?})", e.kind(), e.raw_os_error()));
                                 break;
                             }
                         }
-                        Ok(_) => continue,
-                        Err(e)
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                || e.kind() == std::io::ErrorKind::TimedOut =>
-                        {
-                            break;
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
-                        Err(e) => {
-                            err_break = Some(format!("udp-err ({}, os={:?})", e.kind(), e.raw_os_error()));
-                            break;
-                        }
                     }
                 }
+                if free_udp_bufs.len() < 8 { free_udp_bufs.push(tmp_frame_buf); }
                 if let Some(r) = err_break {
                     disconnect_reason = r;
                     break;
                 }
-                let Some(done) = newest_done else {
+                let Some((done, done_buf)) = pending_udp.pop_front() else {
                     if !got_any_udp && udp_start.elapsed() >= Duration::from_millis(1800) {
                         force_tcp_until = Some(Instant::now() + Duration::from_secs(30));
                         disconnect_reason = "udp-timeout-tcp-fallback (no inbound UDP; check Firewall / obs64.exe rule)".to_string();
@@ -1607,6 +1638,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     }
                     continue;
                 };
+                let old_jpeg = std::mem::replace(&mut jpeg_buf, done_buf);
+                if free_udp_bufs.len() < 8 { free_udp_bufs.push(old_jpeg); }
                 CamFrameHeader {
                     flags: done.cam_flags,
                     width: done.width,
@@ -1705,7 +1738,12 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 let Some(dec) = mf_dec.as_mut() else { continue };
                 shared.metrics.is_hw_decoder.store(dec.is_hardware, Ordering::Relaxed);
                 shared.metrics.codec_id.store(if codec == video_decoder::VideoCodec::Hevc { 2 } else { 1 }, Ordering::Relaxed);
-                match dec.decode_annexb_nv12(&jpeg_buf, &mut nv12_y, &mut nv12_uv) {
+                let skip_copy = !pending_udp.is_empty();
+                match dec.decode_annexb_nv12_ex(&jpeg_buf, &mut nv12_y, &mut nv12_uv, skip_copy) {
+                    Ok(Some(_)) if skip_copy => {
+                        shared.metrics.drain_dropped.fetch_add(1, Ordering::Relaxed);
+                        continue; // Intermediate P-frame decoded strictly to maintain reference chain; skip readback & render!
+                    }
                     Ok(Some(dims)) => {
                         shared.metrics.drain_dropped.store(dec.drain_dropped, Ordering::Relaxed);
                         is_nv12 = true;
@@ -1714,8 +1752,9 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     Ok(None) => continue, // Priming / stream change — DO NOT storm sender with PLI!
                     Err(_) => {
                         await_keyframe = true;
+                        dec.flush();
                         if let Some((ref usock, ctrl_addr)) = udp_active {
-                            if last_pli_sent.elapsed() >= Duration::from_millis(280) {
+                            if last_pli_sent.elapsed() >= Duration::from_millis(220) {
                                 let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: 0, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
                                 let _ = usock.send_to(&pli.encode(), ctrl_addr);
                                 last_pli_sent = Instant::now();
@@ -1767,8 +1806,10 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             } else {
                 now_ns.saturating_sub((-offset_ns) as u64)
             };
-            // Strictly monotonic timestamp guard so OBS async video never drops/freezes on jitter!
-            let ts_ns = if raw_ts_ns <= last_ts_ns {
+            // In unbuffered mode, never ratchet timestamps ahead of `os_gettime_ns()`.
+            let ts_ns = if api.obs_source_set_async_unbuffered.is_some() {
+                raw_ts_ns
+            } else if raw_ts_ns <= last_ts_ns {
                 last_ts_ns.saturating_add(1_000_000)
             } else {
                 raw_ts_ns
@@ -1997,6 +2038,10 @@ unsafe fn create_video_receiver(settings: *mut c_void, source: *mut c_void, scre
     let Some(api) = OBS_API.get() else {
         return ptr::null_mut();
     };
+    // Critical Moonlight-grade low latency: bypass libobs's buffered async frame queue!
+    if let Some(set_unbuf) = api.obs_source_set_async_unbuffered {
+        set_unbuf(source, true);
+    }
     let sender_ip = read_c_string((api.obs_data_get_string)(
         settings,
         b"sender_ip\0".as_ptr() as *const c_char,

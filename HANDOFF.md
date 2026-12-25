@@ -1,6 +1,22 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.5`** (Full Connection & Firewall Fix — 4-Agent Audit + 88/88 Tests + Live E2E Verified)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.6`** (Moonlight-Grade Low-Latency Video Pipeline — Enc+Dec `1080p60 p50 = 9.77 ms`!)
+
+- **สาเหตุจริงที่ภาพดีเลย์ 1–2 วินาที (เทียบกับ `moonlight-obs-main`):**
+  1. **OBS Receiver:** `SO_RCVBUF = 4 MB` + `break` หลังเฟรมแรกใน thread เดียวกับ decode (ค้าง 1.0–3.3 s), **ไม่เรียก `obs_source_set_async_unbuffered(source, true)`** + `last_ts_ns += 1 ms` ratchet (ค้าง 100–950+ ms), Async MFT `decode_annexb_nv12` หยุดที่ output แรก (ค้าง FIFO 250–1,000+ ms), ขาด `CODECAPI_AVLowLatencyMode`, `flush()` ไม่ส่ง `START_OF_STREAM` ซ้ำ, single-drop PLI ถูกกลบ
+  2. **Gaming PC Sender:** `submit_sample` ทิ้ง `METransformHaveOutput` เมื่อ `produced == true`, `need_input_tokens <= 4`, `45 ms` wait, `ICodecAPI` ตั้ง **หลัง** `SetOutputType`/`SetInputType`, `GOP = 120`, `QualityVsSpeed = 15`, `SO_SNDBUF = 2 MB` (UDP) + TCP `write_timeout = 1200 ms`, Wi-Fi bitrate สูงเกินจน AP bufferbloat (`obs_on_wifi` เริ่ม `false`)
+  3. **Protocol:** `UdpVideoFecAssembler` in-flight `6 → 4`
+- **ผลวัดจริง (`--release`, Intel UHD / `i5-12500H`):**
+  - **`H.264 1080p60`:** Enc `p50` `7.47 →` **`3.21 ms` (−57%)** · Dec `p50` `7.63 →` **`6.56 ms` (`145.1 fps`, `0 errs`, `0 drain`)** · **รวม `p50 = 9.77 ms`**
+  - **`H.264 1440p60`:** Enc `p50` `12.84 →` **`3.74 ms` (−71%)** · Dec `p50` **`9.74 ms` (`97.6 fps`, `0 errs`)**
+  - **`H.264 4K30`:** Enc `p50` `21.22 →` **`5.59 ms` (−74%)** · Dec `p50` **`19.68 ms` (`45.6 fps`, `0 errs`)**
+- **ผลตรวจ:** `cargo test --workspace --offline` **88/88 (`0` warnings)** · `scripts/build.ps1` + Inno Setup 6.7.3 **`0` warnings** · `libobs 33.0.3` **`[PulseLune] v3.4.6` PASS** · 16/16 H.264 decode matrix **`errs=0, drain_dropped=0, is_hw=true`**
+- **SHA-256 (`dist/stage/SHA256SUMS.txt`):** Setup `29476550d68a93faf758dcd59b64b480322d6fe0ee773a951cddf9899e46828a`, Sender `b1a474d5bb867fc8c527a6389e81ba1d78d783816a1c903cf44e5b3c4cddaf25`, OBS DLL `39bf47bcf69b530ec7579f8556752a2068c988f528d6fa95fd1c2f960d0905bf`
+- ดูรายละเอียดที่ [docs/phases/3.8-zero-lag-video-pipeline.md](docs/phases/3.8-zero-lag-video-pipeline.md)
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.5`** (Full Connection & Firewall Fix — 4-Agent Audit + 88/88 Tests + Live E2E Verified)
 
 - **สาเหตุจริงที่เชื่อมต่อไม่ได้ (ตรวจทั้งเครื่องจริง `192.168.1.41` และโค้ด):**
   1. เครือข่าย `true_home5G_0df 5` เป็น **`Public`** แต่กฎ Firewall เดิม (`PulseLune.iss` `v3.4.4`) เปิดเฉพาะ **`profile=private`** → บล็อก TCP `48286` และ UDP `48300–48304` ขาเข้า (ยืนยันสดด้วย `GET /api/net/health`: `any_public=True, has_public_rule=False, firewall_risk=True`)
