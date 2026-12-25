@@ -73,6 +73,7 @@ const VIDEO_FORMAT_NV12: u32 = 2;
 const VIDEO_FORMAT_RGBA: u32 = 6;
 const VIDEO_CS_709: i32 = 2;
 const VIDEO_RANGE_PARTIAL: i32 = 1;
+const LOG_WARNING: i32 = 200;
 const LOG_INFO: i32 = 300;
 
 #[repr(C)]
@@ -264,15 +265,20 @@ pub fn set_stream_voice_fx_config(cfg: voice_fx::StreamVoiceFxConfig) {
 }
 
 pub fn run_obs_preflight_summary() -> Vec<replay::PreflightCheck> {
+    run_obs_preflight_summary_with_health(None)
+}
+
+pub fn run_obs_preflight_summary_with_health(health_opt: Option<telemetry::SceneHealthSnapshot>) -> Vec<replay::PreflightCheck> {
     let (audio, cam) = telemetry::snapshot_sources();
-    let health = inspect_obs_scene_health();
+    let health = health_opt.unwrap_or_else(inspect_obs_scene_health);
     let worst_loss = audio.iter().map(|a| a.loss_pct).fold(0.0f32, f32::max);
     let max_sync = audio.iter().map(|a| a.sync_offset_ms.abs()).max().unwrap_or(0);
     let mic_active = audio.iter().any(|a| a.bus_name == "Gaming PC Mic" && a.active);
     let video_active = cam.iter().any(|c| c.connected && c.frames_total > 0);
+    let camera_ok = cam.iter().any(|c| !c.is_screen && c.connected);
     replay::run_preflight_check(&replay::PreflightInput {
         video_active,
-        camera_ok: health.pulselink_cam_count > 0 && cam.iter().any(|c| c.connected),
+        camera_ok,
         mic_active,
         moonlight_duplicate_audio: health.moonlight_found && health.moonlight_audio_enabled,
         av_sync_offset_ms: max_sync,
@@ -418,74 +424,107 @@ fn start_discovery_thread() {
     let _ = DISCOVERED_SENDER_IP.set(Mutex::new(String::new()));
     DISCOVERY_STOP.store(false,Ordering::Release);
     *DISCOVERY_WORKER.lock().unwrap() = Some(thread::spawn(|| {
-        let Some(sock) = bind_discovery_udp_reuse(DEFAULT_DISCOVERY_PORT) else { return };
+        let Some(sock) = bind_discovery_udp_reuse(DEFAULT_DISCOVERY_PORT) else {
+            telemetry::set_discovery_error(format!("Discovery UDP {DEFAULT_DISCOVERY_PORT} bind failed"));
+            return;
+        };
+        telemetry::set_discovery_error(String::new());
         let _ = sock.set_broadcast(true);
-        // 500ms read timeout: wakes instantaneously (<0.05ms) when a beacon arrives,
-        // keeps idle wakeups at 2/s and bounds obs_module_unload() wait <= 500ms.
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(500)));
-        let local_ip = UdpSocket::bind("0.0.0.0:0")
-            .ok()
-            .and_then(|s| s.connect("8.8.8.8:80").ok().and_then(|_| s.local_addr().ok()))
-            .map(|a| a.ip().to_string())
-            .unwrap_or_else(|| "127.0.0.1".to_string());
-        let targets = discovery_broadcast_targets(&local_ip, DEFAULT_DISCOVERY_PORT);
+        // 450ms read timeout: wakes instantaneously (<0.05ms) when a beacon arrives,
+        // keeps idle wakeups low and bounds obs_module_unload() wait <= 450ms.
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(450)));
+        let mut local_ip = telemetry::detect_obs_lan_ip();
+        let mut targets = discovery_broadcast_targets(&local_ip, DEFAULT_DISCOVERY_PORT);
+        let mut last_if_refresh = Instant::now();
 
         let hostname = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OBS-PC".to_string());
         let mut last_tx = Instant::now() - Duration::from_secs(12);
         let mut last_sender_seen: Option<Instant> = None;
+        let mut last_reply: std::collections::HashMap<String, Instant> = std::collections::HashMap::new();
         let mut rx = [0u8; 256];
 
+        let build_beacon = |link: &str| {
+            encode_discovery_beacon_v2(
+                "obs",
+                &hostname,
+                DEFAULT_GAME_PORT,
+                DEFAULT_CHAT_PORT,
+                DEFAULT_MIC_PORT,
+                DEFAULT_WEB_PORT,
+                DEFAULT_MUSIC_PORT,
+                DEFAULT_RETURN_PORT,
+                link,
+            )
+        };
+
         while !DISCOVERY_STOP.load(Ordering::Relaxed) {
-            // Quiet Wi-Fi Discovery: slow broadcast from 3s -> 10s once Gaming PC is discovered & fresh!
+            if last_if_refresh.elapsed() >= Duration::from_secs(30) {
+                last_if_refresh = Instant::now();
+                let next_ip = telemetry::detect_obs_lan_ip();
+                if next_ip != local_ip {
+                    local_ip = next_ip;
+                    targets = discovery_broadcast_targets(&local_ip, DEFAULT_DISCOVERY_PORT);
+                }
+            }
+            // Quiet Wi-Fi Discovery: slow broadcast from 3s -> 5s once Gaming PC is fresh (well inside 35s TTL).
             let tx_interval = match last_sender_seen {
-                Some(ts) if ts.elapsed() < Duration::from_secs(15) => Duration::from_secs(10),
+                Some(ts) if ts.elapsed() < Duration::from_secs(20) => Duration::from_secs(5),
                 _ => Duration::from_secs(3),
             };
             if last_tx.elapsed() >= tx_interval {
                 last_tx = Instant::now();
                 let link = detect_obs_link_type();
-                let beacon = encode_discovery_beacon_v2(
-                    "obs",
-                    &hostname,
-                    DEFAULT_GAME_PORT,
-                    DEFAULT_CHAT_PORT,
-                    DEFAULT_MIC_PORT,
-                    DEFAULT_WEB_PORT,
-                    DEFAULT_MUSIC_PORT,
-                    DEFAULT_RETURN_PORT,
-                    link,
-                );
+                let beacon = build_beacon(link);
                 for addr in &targets {
                     let _ = sock.send_to(&beacon, addr);
                 }
             }
 
-            while let Ok((n, src)) = sock.recv_from(&mut rx) {
-                if DISCOVERY_STOP.load(Ordering::Acquire) {return;}
-                if let Some(b) = decode_discovery_beacon(&rx[..n]) {
-                    if b.role == "sender" {
-                        last_sender_seen = Some(Instant::now());
-                        let ip_str = src.ip().to_string();
-                        if let Some(slot) = DISCOVERED_SENDER_IP.get() {
-                            if let Ok(mut ip) = slot.lock() {
-                                *ip = ip_str.clone();
+            for _ in 0..32 {
+                match sock.recv_from(&mut rx) {
+                    Ok((n, src)) => {
+                        if DISCOVERY_STOP.load(Ordering::Acquire) { return; }
+                        if let Some(b) = decode_discovery_beacon(&rx[..n]) {
+                            if b.role == "sender" {
+                                last_sender_seen = Some(Instant::now());
+                                let ip_str = src.ip().to_string();
+                                if let Some(slot) = DISCOVERED_SENDER_IP.get() {
+                                    if let Ok(mut ip) = slot.lock() {
+                                        *ip = ip_str.clone();
+                                    }
+                                }
+                                if b.web_port >= 1024 {
+                                    DISCOVERED_WEB_PORT.store(b.web_port, Ordering::Relaxed);
+                                }
+                                record_discovered_sender(
+                                    ip_str,
+                                    b.hostname,
+                                    b.game_port,
+                                    b.chat_port,
+                                    b.music_port,
+                                    b.mic_port,
+                                    b.return_port,
+                                    b.web_port,
+                                    b.link_type,
+                                );
+                                // Unicast reply so on-demand probes and lossy Wi-Fi discover OBS immediately.
+                                let rk = src.to_string();
+                                let should_reply = last_reply
+                                    .get(&rk)
+                                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(800));
+                                if should_reply {
+                                    if last_reply.len() > 64 {
+                                        last_reply.retain(|_, t| t.elapsed() < Duration::from_secs(10));
+                                    }
+                                    last_reply.insert(rk, Instant::now());
+                                    let reply = build_beacon(detect_obs_link_type());
+                                    let _ = sock.send_to(&reply, src);
+                                }
                             }
                         }
-                        if b.web_port >= 1024 {
-                            DISCOVERED_WEB_PORT.store(b.web_port, Ordering::Relaxed);
-                        }
-                        record_discovered_sender(
-                            ip_str,
-                            b.hostname,
-                            b.game_port,
-                            b.chat_port,
-                            b.music_port,
-                            b.mic_port,
-                            b.return_port,
-                            b.web_port,
-                            b.link_type,
-                        );
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                    Err(_) => break,
                 }
             }
         }
@@ -499,6 +538,10 @@ fn resolve_target_ip(manual: &str) -> String {
     let trimmed = manual.trim();
     if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
         return trimmed.to_string();
+    }
+    let ui_override = telemetry::get_manual_sender_ip();
+    if !ui_override.is_empty() {
+        return ui_override;
     }
     if let Some(slot) = DISCOVERED_SENDER_IP.get() {
         if let Ok(ip) = slot.lock() {
@@ -548,12 +591,13 @@ struct ReceiverSource {
     worker: Option<JoinHandle<()>>,
 }
 
-fn bind_udp(port: u16) -> Option<UdpSocket> {
-    let s = UdpSocket::bind(("0.0.0.0", port)).ok()?;
+fn bind_udp(port: u16) -> Result<UdpSocket, std::io::Error> {
+    let s = UdpSocket::bind(("0.0.0.0", port))?;
+    pulselink_proto::disable_udp_connreset(&s);
     // 100ms idle timeout: returns instantaneously (<0.05ms) when packets arrive,
     // while cutting idle CPU wakeups by 10x when Gaming PC is not streaming!
     let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
-    Some(s)
+    Ok(s)
 }
 
 /// Synthesize a gentle 440 Hz -> 660 Hz chime (450 ms) directly into OBS Audio Mixer using `pcm_scratch` (zero alloc).
@@ -626,7 +670,20 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
     let Some(api) = OBS_API.get() else { return };
     let (mut current_port, mut bus_filter) = shared.effective_port_and_bus();
     let mut jitter = JitterFecReceiver::new(shared.jitter_ms.load(Ordering::Relaxed));
-    let mut sock: Option<UdpSocket> = bind_udp(current_port);
+    let mut sock: Option<UdpSocket> = match bind_udp(current_port) {
+        Ok(s) => {
+            if let Ok(mut e) = shared.metrics.last_bind_error.lock() { e.clear(); }
+            Some(s)
+        }
+        Err(e) => {
+            let msg = format!("UDP {current_port} bind failed: {e}");
+            if let Ok(mut slot) = shared.metrics.last_bind_error.lock() { *slot = msg.clone(); }
+            let msg_c = std::ffi::CString::new(msg).unwrap_or_default();
+            unsafe { (api.blog)(LOG_WARNING, b"[PulseLune] %s\0".as_ptr() as *const c_char, msg_c.as_ptr()); }
+            None
+        }
+    };
+    let mut logged_bind_fail = sock.is_none();
     let mut idle_timeout_long = false;
     shared.metrics.bound_ok.store(sock.is_some(), Ordering::Relaxed);
     shared.metrics.port.store(current_port, Ordering::Relaxed);
@@ -661,7 +718,18 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
             shared.metrics.jitter_ms.store(new_jit, Ordering::Relaxed);
             if new_port != current_port || sock.is_none() {
                 current_port = new_port;
-                sock = bind_udp(current_port);
+                sock = match bind_udp(current_port) {
+                    Ok(s) => {
+                        logged_bind_fail = false;
+                        if let Ok(mut slot) = shared.metrics.last_bind_error.lock() { slot.clear(); }
+                        Some(s)
+                    }
+                    Err(e) => {
+                        let msg = format!("UDP {current_port} bind failed: {e}");
+                        if let Ok(mut slot) = shared.metrics.last_bind_error.lock() { *slot = msg; }
+                        None
+                    }
+                };
                 idle_timeout_long = false;
                 shared.metrics.port.store(current_port, Ordering::Relaxed);
                 shared.metrics.bound_ok.store(sock.is_some(), Ordering::Relaxed);
@@ -693,9 +761,24 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
         }
 
         let Some(ref s) = sock else {
-            sleep_stop(200, &shared.stop);
-            sock = bind_udp(current_port);
-            idle_timeout_long = false;
+            sleep_stop(250, &shared.stop);
+            match bind_udp(current_port) {
+                Ok(new_s) => {
+                    logged_bind_fail = false;
+                    if let Ok(mut slot) = shared.metrics.last_bind_error.lock() { slot.clear(); }
+                    sock = Some(new_s);
+                    idle_timeout_long = false;
+                }
+                Err(e) => {
+                    let msg = format!("UDP {current_port} bind failed: {e}");
+                    if !logged_bind_fail {
+                        logged_bind_fail = true;
+                        let msg_c = std::ffi::CString::new(msg.clone()).unwrap_or_default();
+                        unsafe { (api.blog)(LOG_WARNING, b"[PulseLune] %s\0".as_ptr() as *const c_char, msg_c.as_ptr()); }
+                    }
+                    if let Ok(mut slot) = shared.metrics.last_bind_error.lock() { *slot = msg; }
+                }
+            }
             shared.metrics.bound_ok.store(sock.is_some(), Ordering::Relaxed);
             continue;
         };
@@ -712,7 +795,7 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
             last_hello = Instant::now();
             let manual_ip = shared.sender_ip.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let target_ip = resolve_target_ip(&manual_ip);
-            if target_ip != cached_hello_ip || cached_hello_addr.map(|a| a.port()) != Some(current_port) {
+            if cached_hello_addr.is_none() || target_ip != cached_hello_ip || cached_hello_addr.map(|a| a.port()) != Some(current_port) {
                 cached_hello_ip = target_ip.clone();
                 cached_hello_addr = if !target_ip.is_empty() {
                     if let Ok(ip) = target_ip.parse::<std::net::IpAddr>() {
@@ -1118,22 +1201,32 @@ fn read_exact_or_stop(stream: &mut TcpStream, buf: &mut [u8], shared: &CamShared
 }
 
 /// Skip HTTP response headers and optionally extract `X-PulseLune-UDP-Ctrl: <port>`.
-fn skip_http_headers(stream: &mut TcpStream, shared: &CamShared) -> Option<Option<u16>> {
+/// Returns detailed error text including HTTP status code + body snippet on non-200 replies.
+fn skip_http_headers(stream: &mut TcpStream, shared: &CamShared) -> Result<Option<u16>, String> {
     let mut win = [0u8; 4];
     let mut byte = [0u8; 1];
     let mut headers = Vec::with_capacity(256);
     while headers.len() < 4096 {
         if !read_exact_or_stop(stream, &mut byte, shared) {
-            return None;
+            return Err("closed before HTTP headers completed".to_string());
         }
         win.rotate_left(1);
         win[3] = byte[0];
         headers.push(byte[0]);
         if win == *b"\r\n\r\n" {
-            if !(headers.starts_with(b"HTTP/1.1 200 ") || headers.starts_with(b"HTTP/1.0 200 ")) {
-                return None;
-            }
             let text = String::from_utf8_lossy(&headers);
+            let status_line = text.lines().next().unwrap_or("invalid HTTP response");
+            if !(headers.starts_with(b"HTTP/1.1 200 ") || headers.starts_with(b"HTTP/1.0 200 ")) {
+                let mut snippet = [0u8; 160];
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
+                let sn = stream.read(&mut snippet).unwrap_or(0);
+                let body = String::from_utf8_lossy(&snippet[..sn]);
+                return Err(if body.trim().is_empty() {
+                    status_line.to_string()
+                } else {
+                    format!("{status_line}: {}", body.trim())
+                });
+            }
             let ctrl_port = text.lines().find_map(|line| {
                 let (k, v) = line.split_once(':')?;
                 if k.trim().eq_ignore_ascii_case("x-pulselune-udp-ctrl") {
@@ -1142,10 +1235,10 @@ fn skip_http_headers(stream: &mut TcpStream, shared: &CamShared) -> Option<Optio
                     None
                 }
             });
-            return Some(ctrl_port);
+            return Ok(ctrl_port);
         }
     }
-    None
+    Err("HTTP response headers exceeded 4 KB".to_string())
 }
 
 /// SIMD-friendly horizontal mirror using 4-byte pixel reversal (~10x faster than byte-loop).
@@ -1251,7 +1344,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         }
 
         let cfg_port = shared.web_port.load(Ordering::Relaxed);
-        let port = if cfg_port == DEFAULT_WEB_PORT && manual_ip.eq_ignore_ascii_case("auto") {
+        let manual_trim = manual_ip.trim();
+        let port = if cfg_port == DEFAULT_WEB_PORT && (manual_trim.is_empty() || manual_trim.eq_ignore_ascii_case("auto")) {
             DISCOVERED_WEB_PORT.load(Ordering::Relaxed)
         } else {
             cfg_port
@@ -1262,6 +1356,9 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             Err(_) => {
                 let addr_str = format!("{target_ip}:{port}");
                 let Ok(mut addrs) = addr_str.to_socket_addrs() else {
+                    if let Ok(mut e) = shared.metrics.last_error.lock() {
+                        *e = format!("DNS lookup failed for {target_ip}:{port}");
+                    }
                     sleep_stop(700, &shared.stop);
                     continue;
                 };
@@ -1273,12 +1370,17 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             }
         };
 
-        let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(800))
-        else {
-            let mut dummy_dec = None;
-            release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf, &mut nv12_y, &mut nv12_uv, &mut dummy_dec, None);
-            sleep_stop(600, &shared.stop);
-            continue;
+        let mut stream = match TcpStream::connect_timeout(&sock_addr, Duration::from_millis(800)) {
+            Ok(s) => s,
+            Err(e) => {
+                if let Ok(mut slot) = shared.metrics.last_error.lock() {
+                    *slot = format!("TCP {sock_addr} connect failed: {e}");
+                }
+                let mut dummy_dec = None;
+                release_idle_ram(&mut idle_since, &mut rgba_buf, &mut jpeg_buf, &mut nv12_y, &mut nv12_uv, &mut dummy_dec, None);
+                sleep_stop(600, &shared.stop);
+                continue;
+            }
         };
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
@@ -1311,13 +1413,27 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let req = format!(
             "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nX-PulseLune-HEVC: {hevc_hdr}\r\n{udp_hdr_line}Connection: close\r\n\r\n"
         );
-        if stream.write_all(req.as_bytes()).is_err() {
+        if let Err(e) = stream.write_all(req.as_bytes()) {
+            if let Ok(mut slot) = shared.metrics.last_error.lock() {
+                *slot = format!("HTTP request write failed ({sock_addr}): {e}");
+            }
             sleep_stop(500, &shared.stop);
             continue;
         }
-        let Some(ctrl_port_opt) = skip_http_headers(&mut stream, &shared) else {
-            sleep_stop(500, &shared.stop);
-            continue;
+        let ctrl_port_opt = match skip_http_headers(&mut stream, &shared) {
+            Ok(opt) => opt,
+            Err(e) => {
+                let msg = format!("Video HTTP rejected ({sock_addr}): {e}");
+                if let Ok(mut slot) = shared.metrics.last_error.lock() {
+                    *slot = msg.clone();
+                }
+                let msg_c = std::ffi::CString::new(msg).unwrap_or_default();
+                unsafe {
+                    (api.blog)(LOG_WARNING, b"[PulseLune] %s\0".as_ptr() as *const c_char, msg_c.as_ptr());
+                }
+                sleep_stop(1000, &shared.stop);
+                continue;
+            }
         };
         let udp_active: Option<(UdpSocket, SocketAddr)> = match (udp_sock, ctrl_port_opt) {
             (Some((sock, _)), Some(ctrl_port)) => {
@@ -1336,6 +1452,9 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         };
 
         idle_since = None;
+        if let Ok(mut slot) = shared.metrics.last_error.lock() {
+            slot.clear();
+        }
         telemetry::record_timeline_event("obs", "video", &format!("connected port {port} udp={}", udp_active.is_some()));
         unsafe {
             (api.blog)(
@@ -1378,8 +1497,9 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let mut udp_asm = UdpVideoFecAssembler::new();
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
         let udp_start = Instant::now();
+        let mut last_udp_rx = Instant::now();
         let mut got_any_udp = false;
-        let mut disconnect_reason = "loop-exit";
+        let mut disconnect_reason = String::from("loop-exit");
 
         while !shared.stop.load(Ordering::Relaxed)
             && shared.visible.load(Ordering::Relaxed)
@@ -1391,25 +1511,41 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     last_tcp_probe = Instant::now();
                     match stream.read(&mut tcp_probe_buf) {
                         Ok(0) => {
-                            disconnect_reason = "tcp-eof";
+                            disconnect_reason = "tcp-eof".to_string();
                             break;
+                        }
+                        Ok(n) => {
+                            // Inspect drained TCP backup frames for Privacy Mute flag so blanks are never dropped!
+                            if n >= 20 {
+                                for win in tcp_probe_buf[..n].windows(20) {
+                                    if let Some(h) = CamFrameHeader::decode(win) {
+                                        if h.is_privacy_muted() {
+                                            await_keyframe = true;
+                                            if let Some(d) = mf_dec.as_mut() { d.flush(); }
+                                            unsafe { (api.obs_source_output_video)(source_ptr.0, ptr::null()); }
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Err(e)
                             if e.kind() != std::io::ErrorKind::WouldBlock
                                 && e.kind() != std::io::ErrorKind::TimedOut =>
                         {
-                            disconnect_reason = "tcp-err";
+                            disconnect_reason = format!("tcp-err ({}, os={:?})", e.kind(), e.raw_os_error());
                             break;
                         }
                         _ => {}
                     }
                 }
                 let mut newest_done: Option<pulselink_proto::CompletedVideoFrame> = None;
-                let mut err_break: Option<&'static str> = None;
+                let mut err_break: Option<String> = None;
                 for _ in 0..2048 {
                     match usock.recv_from(&mut udp_pkt_buf) {
                         Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
                             got_any_udp = true;
+                            last_udp_rx = Instant::now();
                             if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut jpeg_buf) {
                                 newest_done = Some(done);
                                 drop_streak = 0;
@@ -1448,8 +1584,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                             break;
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
-                        Err(_) => {
-                            err_break = Some("udp-err");
+                        Err(e) => {
+                            err_break = Some(format!("udp-err ({}, os={:?})", e.kind(), e.raw_os_error()));
                             break;
                         }
                     }
@@ -1461,7 +1597,12 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 let Some(done) = newest_done else {
                     if !got_any_udp && udp_start.elapsed() >= Duration::from_millis(1800) {
                         force_tcp_until = Some(Instant::now() + Duration::from_secs(30));
-                        disconnect_reason = "udp-timeout-tcp-fallback";
+                        disconnect_reason = "udp-timeout-tcp-fallback (no inbound UDP; check Firewall / obs64.exe rule)".to_string();
+                        break;
+                    }
+                    if got_any_udp && last_udp_rx.elapsed() >= Duration::from_millis(3500) {
+                        force_tcp_until = Some(Instant::now() + Duration::from_secs(15));
+                        disconnect_reason = "udp-stall-tcp-fallback".to_string();
                         break;
                     }
                     continue;
@@ -1476,22 +1617,26 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 }
             } else {
                 if !read_exact_or_stop(&mut stream, &mut hdr_buf, &shared) {
-                    disconnect_reason = "tcp-read-stop";
+                    disconnect_reason = "tcp-read-stop".to_string();
                     break;
                 }
                 let Some(h) = CamFrameHeader::decode(&hdr_buf) else {
-                    disconnect_reason = "bad-hdr";
+                    disconnect_reason = "bad-hdr".to_string();
                     break;
                 };
                 h
             };
             let len = hdr.payload_len as usize;
             if len > if shared.screen { 32 * 1024 * 1024 } else { 8 * 1024 * 1024 } {
+                disconnect_reason = format!("oversized-frame-{len}");
                 break;
             }
             if hdr.is_privacy_muted() || len == 0 {
                 if hdr.is_privacy_muted() {
-                    if len != 0 { break; }
+                    if len != 0 {
+                        disconnect_reason = "bad-privacy-len".to_string();
+                        break;
+                    }
                     await_keyframe = true;
                     if let Some(d) = mf_dec.as_mut() {
                         d.flush();
@@ -1508,6 +1653,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             if udp_active.is_none() {
                 jpeg_buf.resize(len, 0);
                 if !read_exact_or_stop(&mut stream, &mut jpeg_buf, &shared) {
+                    disconnect_reason = "tcp-body-read-stop".to_string();
                     break;
                 }
             }
@@ -1723,7 +1869,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             let _ = usock.send_to(&bye.encode(), ctrl_addr);
         }
         unsafe {
-            let reason_c = std::ffi::CString::new(disconnect_reason).unwrap();
+            let reason_c = std::ffi::CString::new(disconnect_reason.as_str()).unwrap_or_default();
             (api.blog)(
                 LOG_INFO,
                 b"[PulseLune] Video receiver disconnected (%s, got_udp=%u)\0".as_ptr() as *const c_char,
@@ -1731,9 +1877,20 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 got_any_udp as u32,
             );
         }
+        if disconnect_reason != "loop-exit" {
+            if let Ok(mut slot) = shared.metrics.last_error.lock() {
+                *slot = disconnect_reason;
+            }
+        }
         drop(stream);
         shared.metrics.connected.store(false, Ordering::Relaxed);
         shared.metrics.fps_x10.store(0, Ordering::Relaxed);
+        shared.metrics.bitrate_kbps.store(0, Ordering::Relaxed);
+        shared.metrics.width.store(0, Ordering::Relaxed);
+        shared.metrics.height.store(0, Ordering::Relaxed);
+        shared.metrics.decode_us.store(0, Ordering::Relaxed);
+        shared.metrics.frame_interval_avg_us.store(0, Ordering::Relaxed);
+        shared.metrics.frame_interval_max_us.store(0, Ordering::Relaxed);
         unsafe {
             (api.obs_source_output_video)(source_ptr.0, ptr::null());
         }
@@ -1909,6 +2066,7 @@ unsafe extern "C" fn cam_update(data: *mut c_void, settings: *mut c_void) {
     }
     src.shared.web_port.store(web_port, Ordering::Relaxed);
     src.shared.reconnect_needed.store(true, Ordering::Relaxed);
+    src.shared.wake_cv.notify_all();
 }
 
 unsafe extern "C" fn cam_show(data: *mut c_void) {
@@ -2512,8 +2670,9 @@ pub fn inspect_obs_scene_health() -> SceneHealthSnapshot {
                     let settings = get_settings(source);
                     if !settings.is_null() {
                         let ac_int = (api.obs_data_get_int)(settings, b"audio_channels\0".as_ptr() as *const c_char);
+                        // In moonlight-obs `AudioMode`: Stereo=0, Surround51=1, Surround71=2, Disabled=3!
                         let ac_str = read_c_string((api.obs_data_get_string)(settings, b"audio_channels\0".as_ptr() as *const c_char)).to_ascii_lowercase();
-                        let audio_off = ac_int == 0 && (ac_str.is_empty() || ac_str.contains("disab") || ac_str == "0" || ac_str == "none");
+                        let audio_off = ac_int == 3 || ac_str.contains("disab") || ac_str == "none";
                         if !audio_off { snap.moonlight_audio_enabled = true; }
                         rel_data(settings);
                     }
@@ -3099,7 +3258,13 @@ unsafe fn register_tools_menu_item() -> bool {
         obs_frontend_replay_buffer_start: resolve_sym(hmod, b"obs_frontend_replay_buffer_start\0"),
         obs_frontend_replay_buffer_active: resolve_sym(hmod, b"obs_frontend_replay_buffer_active\0"),
     });
-    control_bridge::start_bridge(Arc::new(RealObsBackend), pulselink_proto::DEFAULT_OBS_BRIDGE_PORT);
+    if !control_bridge::start_bridge(Arc::new(RealObsBackend), pulselink_proto::DEFAULT_OBS_BRIDGE_PORT) {
+        let err = control_bridge::last_bind_error();
+        let msg_c = std::ffi::CString::new(format!("[PulseLune] Control Bridge failed to start: {err}")).unwrap_or_default();
+        if let Some(api) = OBS_API.get() {
+            unsafe { (api.blog)(LOG_WARNING, b"%s\0".as_ptr() as *const c_char, msg_c.as_ptr()); }
+        }
+    }
     let Some(add_item): Option<ObsFrontendAddToolsMenuItemFn> = resolve_sym(hmod, b"obs_frontend_add_tools_menu_item\0") else {
         return false;
     };

@@ -1258,6 +1258,7 @@ pub struct CompanionStatus {
     pub lan_ip: String,
     pub hostname: String,
     pub detected_link_type: String, // "lan" | "wifi" | "unknown"
+    pub obs_connected: bool,
     pub discovered_obs: Vec<DiscoveredPeer>,
 }
 

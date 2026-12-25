@@ -244,6 +244,7 @@ pub fn run_preflight_network_test(target_ip: &str, port: u16, link_type: &str, c
         .map_err(|_| "Enter a valid IPv4/IPv6 address for streaming PC".to_string())?;
     let addr = std::net::SocketAddr::new(target_ip_parsed, port);
     let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    pulselink_proto::disable_udp_connreset(&sock);
     sock.set_read_timeout(Some(Duration::from_millis(200)))
         .map_err(|e| e.to_string())?;
     let probes = count.clamp(1, 10);
@@ -271,6 +272,7 @@ pub fn run_preflight_network_test(target_ip: &str, port: u16, link_type: &str, c
                         }
                     }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
                 Err(_) => break,
             }
         }

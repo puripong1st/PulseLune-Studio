@@ -95,9 +95,12 @@ static PRIVACY_MASKS_APPLIED: AtomicU64 = AtomicU64::new(0);
 static PRIVACY_SHIELD_HITS: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CODEC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // 0=jpeg, 1=h264-hw, 2=h264-0copy, 3=hevc-0copy, 4=hevc-hw
 static UDP_ACTIVE: AtomicBool = AtomicBool::new(false);
+static UDP_HELLO_SEEN: AtomicBool = AtomicBool::new(false);
 static UDP_SHARDS_SENT: AtomicU64 = AtomicU64::new(0);
+static UDP_SEND_DROPS: AtomicU64 = AtomicU64::new(0);
 static PLI_REQUESTS: AtomicU64 = AtomicU64::new(0);
 static TRANSITION_SEQ: AtomicU64 = AtomicU64::new(1);
+static SLOT_GEN: AtomicU64 = AtomicU64::new(1);
 
 static ERROR: OnceLock<Mutex<String>> = OnceLock::new();
 static SLOTS: OnceLock<Mutex<HashMap<String, SlotMetrics>>> = OnceLock::new();
@@ -113,6 +116,10 @@ pub struct SlotMetrics {
     pub width: u32,
     pub height: u32,
     pub error: String,
+    #[serde(skip)]
+    pub peer_ip: Option<std::net::IpAddr>,
+    #[serde(skip)]
+    pub gen: u64,
 }
 
 impl SlotMetrics {
@@ -126,9 +133,59 @@ impl SlotMetrics {
             width: 0,
             height: 0,
             error: String::new(),
+            peer_ip: None,
+            gen: 0,
         }
     }
 }
+
+#[cfg(windows)]
+fn enable_tcp_keepalive(stream: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    #[repr(C)]
+    struct TcpKeepalive {
+        onoff: u32,
+        keepalivetime: u32,
+        keepaliveinterval: u32,
+    }
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn WSAIoctl(
+            s: usize,
+            dw_io_control_code: u32,
+            lpv_in_buffer: *const u8,
+            cb_in_buffer: u32,
+            lpv_out_buffer: *mut u8,
+            cb_out_buffer: u32,
+            lpcb_bytes_returned: *mut u32,
+            lp_overlapped: *mut std::ffi::c_void,
+            lp_completion_routine: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+    const SIO_KEEPALIVE_VALS: u32 = 0x9800_0004;
+    let ka = TcpKeepalive {
+        onoff: 1,
+        keepalivetime: 2000,
+        keepaliveinterval: 1000,
+    };
+    let mut returned = 0u32;
+    unsafe {
+        let _ = WSAIoctl(
+            stream.as_raw_socket() as usize,
+            SIO_KEEPALIVE_VALS,
+            (&ka as *const TcpKeepalive).cast(),
+            std::mem::size_of::<TcpKeepalive>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_tcp_keepalive(_stream: &TcpStream) {}
 
 #[derive(Debug, Clone)]
 pub struct StagedTransition {
@@ -195,8 +252,16 @@ pub fn status() -> serde_json::Value {
             _ => "jpeg",
         },
         "gpu_zero_copy": matches!(ACTIVE_CODEC.load(Ordering::Relaxed), 2 | 3),
-        "video_transport_active": if UDP_ACTIVE.load(Ordering::Relaxed) { "udp-fec" } else { "tcp" },
+        "video_transport_active": if !UDP_ACTIVE.load(Ordering::Relaxed) {
+            "tcp"
+        } else if UDP_HELLO_SEEN.load(Ordering::Relaxed) {
+            "udp-fec"
+        } else {
+            "udp-pending"
+        },
         "udp_video_packets": UDP_SHARDS_SENT.load(Ordering::Relaxed),
+        "udp_send_drops": UDP_SEND_DROPS.load(Ordering::Relaxed),
+        "udp_hello_seen": UDP_HELLO_SEEN.load(Ordering::Relaxed),
         "pli_requests": PLI_REQUESTS.load(Ordering::Relaxed),
         "privacy_masks_applied": PRIVACY_MASKS_APPLIED.load(Ordering::Relaxed),
         "privacy_shield_hits": PRIVACY_SHIELD_HITS.load(Ordering::Relaxed),
@@ -1183,21 +1248,27 @@ fn blank() -> [u8; pulselink_proto::CAM_HEADER_SIZE] {
 struct SlotGuard {
     source_id: String,
     is_primary: bool,
+    gen: u64,
 }
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
-        if self.is_primary {
-            FRAMES.store(0, Ordering::Relaxed);
-            FPS_X10.store(0, Ordering::Relaxed);
-            KBPS.store(0, Ordering::Relaxed);
-            WIDTH.store(0, Ordering::Relaxed);
-            HEIGHT.store(0, Ordering::Relaxed);
-            QUALITY.store(0, Ordering::Relaxed);
-            ACTIVE_CODEC.store(0, Ordering::Relaxed);
-            UDP_ACTIVE.store(false, Ordering::Relaxed);
+        let mut slots = slots_map().lock().unwrap_or_else(|e| e.into_inner());
+        let is_owner = slots.get(&self.source_id).is_some_and(|m| m.gen == self.gen);
+        if is_owner {
+            slots.remove(&self.source_id);
+            if self.is_primary {
+                FRAMES.store(0, Ordering::Relaxed);
+                FPS_X10.store(0, Ordering::Relaxed);
+                KBPS.store(0, Ordering::Relaxed);
+                WIDTH.store(0, Ordering::Relaxed);
+                HEIGHT.store(0, Ordering::Relaxed);
+                QUALITY.store(0, Ordering::Relaxed);
+                ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                UDP_ACTIVE.store(false, Ordering::Relaxed);
+                UDP_HELLO_SEEN.store(false, Ordering::Relaxed);
+            }
         }
-        slots_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.source_id);
     }
 }
 
@@ -1275,20 +1346,6 @@ fn is_annexb_keyframe(cam_flags: u8, payload: &[u8]) -> bool {
     false
 }
 
-fn peer_authorized(peer: Option<std::net::IpAddr>, cfg: &StudioConfig) -> bool {
-    let Some(p) = peer else { return false };
-    let t = cfg.target_ip.trim();
-    if t.eq_ignore_ascii_case("auto") || t.is_empty() {
-        // Safe "auto" trust boundary: allow loopback, or the explicitly paired OBS Control Bridge host!
-        if p.is_loopback() {
-            return true;
-        }
-        return !cfg.obs_bridge_token.is_empty()
-            && cfg.obs_bridge_host.trim().parse::<std::net::IpAddr>().ok() == Some(p);
-    }
-    t.parse::<std::net::IpAddr>().ok() == Some(p)
-}
-
 pub fn serve_slot_ex(
     mut stream: TcpStream,
     state: Arc<SharedState>,
@@ -1300,12 +1357,24 @@ pub fn serve_slot_ex(
     let source_id = normalize_source_id(raw_source_id);
     let is_primary = source_id == "primary";
     let peer = stream.peer_addr().ok().map(|a| a.ip());
-    if !peer_authorized(peer, &state.config.lock().unwrap_or_else(|e| e.into_inner())) {
-        let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    if !crate::server::obs_stream_authorized(&state, peer) {
+        if is_primary {
+            *error_slot().lock().unwrap_or_else(|e| e.into_inner()) = format!(
+                "Unauthorized screen pull from {} (set Streaming PC IP or discover OBS first)",
+                peer.map(|p| p.to_string()).unwrap_or_else(|| "unknown".into())
+            );
+        }
+        let msg = r#"{"ok":false,"error":"Unauthorized screen peer; set Streaming PC IP or pair OBS Control Bridge"}"#;
+        let resp = format!(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+            msg.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
         return;
     }
+    let my_gen = SLOT_GEN.fetch_add(1, Ordering::AcqRel);
     {
-        let cfg = state.config.lock().unwrap();
+        let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
         let multi = cfg.advanced_mode && cfg.screen.multi_source_enabled;
         if !is_primary && !multi {
             let msg = r#"{"ok":false,"error":"Multi-source screen streaming requires Advanced Mode and multi_source_enabled on Sender"}"#;
@@ -1316,17 +1385,24 @@ pub fn serve_slot_ex(
             let _ = stream.write_all(resp.as_bytes());
             return;
         }
-        let mut slots = slots_map().lock().unwrap();
-        if slots.contains_key(&source_id) {
-            let msg = r#"{"ok":false,"error":"Screen source slot already connected; assign a unique source_id in Advanced Mode"}"#;
-            let resp = format!(
-                "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
-                msg.len()
-            );
-            let _ = stream.write_all(resp.as_bytes());
-            return;
-        }
-        if slots.len() >= if multi { MAX_MULTI_SCREEN_SLOTS } else { 1 } {
+        let mut slots = slots_map().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = slots.get(&source_id) {
+            let same_peer = existing.peer_ip == peer || peer.is_some_and(|p| p.is_loopback());
+            if !same_peer {
+                if is_primary {
+                    *error_slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                        "Screen source slot already in use by another PC".to_string();
+                }
+                let msg = r#"{"ok":false,"error":"Screen source slot already connected; assign a unique source_id in Advanced Mode"}"#;
+                let resp = format!(
+                    "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
+                    msg.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                return;
+            }
+            // Same authorized peer reconnecting (e.g. half-open TCP or UDP->TCP fallback): evict stale slot cleanly.
+        } else if slots.len() >= if multi { MAX_MULTI_SCREEN_SLOTS } else { 1 } {
             let msg = r#"{"ok":false,"error":"Maximum screen source slots reached"}"#;
             let resp = format!(
                 "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{msg}",
@@ -1337,22 +1413,26 @@ pub fn serve_slot_ex(
         }
         let mut m = SlotMetrics::new(source_id.clone());
         m.connected = true;
+        m.peer_ip = peer;
+        m.gen = my_gen;
         slots.insert(source_id.clone(), m);
     }
 
     let _guard = SlotGuard {
         source_id: source_id.clone(),
         is_primary,
+        gen: my_gen,
     };
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+    enable_tcp_keepalive(&stream);
     let caps = {
-        let cfg = state.config.lock().unwrap();
+        let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
         video_capabilities_flags(cfg.advanced_mode && cfg.screen.multi_source_enabled)
     };
     let (udp_sock, udp_dest, udp_ctrl_hdr) = {
         let want_udp = udp_video_port.is_some()
-            && state.config.lock().unwrap().screen.video_transport != "tcp";
+            && state.config.lock().unwrap_or_else(|e| e.into_inner()).screen.video_transport != "tcp";
         if want_udp {
             match (udp_video_port, peer, UdpSocket::bind("0.0.0.0:0")) {
                 (Some(port), Some(ip), Ok(sock)) => {
@@ -1374,6 +1454,7 @@ pub fn serve_slot_ex(
     };
     if is_primary {
         UDP_ACTIVE.store(udp_sock.is_some(), Ordering::Relaxed);
+        UDP_HELLO_SEEN.store(false, Ordering::Relaxed);
     }
     let hdr = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-pulselune-screen\r\nX-PulseLune-Source: {source_id}\r\nX-PulseLune-Caps: {caps}\r\n{udp_ctrl_hdr}Cache-Control: no-store\r\nConnection: close\r\n\r\n"
@@ -1427,11 +1508,13 @@ pub fn serve_slot_ex(
                         retries += 1;
                         if retries > 24 {
                             // Drop single shard gracefully — NEVER tear down the TCP session!
+                            UDP_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
                             break;
                         }
                         std::thread::yield_now();
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {
+                        UDP_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
                     Err(_) => {
@@ -1472,6 +1555,9 @@ pub fn serve_slot_ex(
     let mut next_frame_at = Instant::now();
 
     loop {
+        if slots_map().lock().unwrap_or_else(|e| e.into_inner()).get(&source_id).is_none_or(|m| m.gen != my_gen) {
+            break;
+        }
         let cur_ver = state.config_version.load(Ordering::Acquire);
         if cur_ver != cfg_ver_seen {
             cfg_ver_seen = cur_ver;
@@ -1479,7 +1565,7 @@ pub fn serve_slot_ex(
         }
         let sender_on_wifi = state.companion.lock().map(|c| c.detected_link_type == "wifi").unwrap_or(false);
         let any_wifi = sender_on_wifi || obs_on_wifi;
-        if !peer_authorized(peer, &studio_snapshot) {
+        if !crate::server::obs_stream_authorized(&state, peer) {
             break;
         }
         let send_blank_now = |stream: &mut TcpStream, seq: &mut u32, shards: &mut Vec<Vec<u8>>| -> bool {
@@ -1566,29 +1652,41 @@ pub fn serve_slot_ex(
         // Drain OBS PLKR feedback (PLI keyframe request / BYE) non-blocking.
         if let (Some(sock), Some(expected_ip)) = (udp_sock.as_ref(), peer) {
             let mut close_requested = false;
-            while let Ok((n, src)) = sock.recv_from(&mut ctrl_buf) {
-                if src.ip() != expected_ip || n < VIDEO_CTRL_SIZE {
-                    continue;
-                }
-                if let Some(ctrl) = VideoCtrlPacket::decode(&ctrl_buf[..n]) {
-                    match ctrl.kind {
-                        VKIND_HELLO => {
-                            obs_on_wifi = (ctrl.flags & pulselink_proto::VCTRL_FLAG_WIFI) != 0;
+            for _ in 0..32 {
+                match sock.recv_from(&mut ctrl_buf) {
+                    Ok((n, src)) => {
+                        if src.ip() != expected_ip || n < VIDEO_CTRL_SIZE {
+                            continue;
                         }
-                        VKIND_PLI => {
-                            if last_pli_exec.elapsed() >= Duration::from_millis(150) {
-                                last_pli_exec = Instant::now();
-                                if let Some(enc) = hw_enc.as_mut() {
-                                    enc.request_keyframe();
+                        if let Some(ctrl) = VideoCtrlPacket::decode(&ctrl_buf[..n]) {
+                            match ctrl.kind {
+                                VKIND_HELLO => {
+                                    obs_on_wifi = (ctrl.flags & pulselink_proto::VCTRL_FLAG_WIFI) != 0;
+                                    if is_primary {
+                                        UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
+                                    }
                                 }
-                                PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
+                                VKIND_PLI => {
+                                    if is_primary {
+                                        UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
+                                    }
+                                    if last_pli_exec.elapsed() >= Duration::from_millis(150) {
+                                        last_pli_exec = Instant::now();
+                                        if let Some(enc) = hw_enc.as_mut() {
+                                            enc.request_keyframe();
+                                        }
+                                        PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                }
+                                VKIND_BYE => {
+                                    close_requested = true;
+                                }
+                                _ => {}
                             }
                         }
-                        VKIND_BYE => {
-                            close_requested = true;
-                        }
-                        _ => {}
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                    Err(_) => break,
                 }
             }
             if close_requested {
@@ -1723,7 +1821,10 @@ pub fn serve_slot_ex(
                     }
                     Ok(None) => {
                         zc_timeout = true;
-                        if heartbeat.elapsed() >= Duration::from_secs(1) {
+                        if heartbeat.elapsed() >= Duration::from_millis(800) {
+                            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                                let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, &hi_timer);
+                            }
                             let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: 0 };
                             if stream.write_all(&ka.encode()).is_err() { break; }
                             heartbeat = Instant::now();
@@ -1849,7 +1950,10 @@ pub fn serve_slot_ex(
                 }
             }
             Ok(None) => {
-                if heartbeat.elapsed() >= Duration::from_secs(1) {
+                if heartbeat.elapsed() >= Duration::from_millis(800) {
+                    if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                        let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, &hi_timer);
+                    }
                     let heartbeat_packet = CamFrameHeader {
                         flags: 0,
                         width: 0,

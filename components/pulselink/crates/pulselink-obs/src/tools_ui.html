@@ -205,6 +205,7 @@ pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(
       </div>
 
       <div id="moonlightAlert" class="alert" hidden></div>
+      <div id="fwAlert" class="alert warn" hidden></div>
 
       <div class="panel stack">
         <div class="panel-head"><h2 data-t="wiz_title">1-Click Quick Setup (3 ขั้นตอน)</h2><span class="badge sky" id="linkBadge">—</span></div>
@@ -602,16 +603,33 @@ const UPD_LABELS = {
   error: { th: "ผิดพลาด", en: "Error" }
 };
 
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 function render(s) {
   lastState = s;
   $("verBadge").textContent = "v" + (s.version || "—");
+  const isManual = !!(s.manual_ip);
+  const ageMs = s.sender_age_ms;
+  const stale = !isManual && ageMs != null && ageMs > 15000;
   const senderOk = !!(s.sender_ip);
-  $("senderPill").className = "pill " + (senderOk ? "ok" : "warn");
-  $("senderPillTxt").textContent = senderOk ? `${s.sender_hostname || "Gaming PC"} · ${s.sender_ip}` : (lang === "th" ? "รอสัญญาณ LAN" : "Waiting for LAN");
-  $("linkBadge").textContent = s.link_type === "wifi" ? "Wi-Fi (FEC k=4)" : "LAN (FEC k=8)";
-  $("discHint").textContent = senderOk
-    ? (lang === "th" ? `พบเครื่องเกม: ${s.sender_ip} (พอร์ต TCP ${s.web_port})` : `Discovered: ${s.sender_ip} (TCP ${s.web_port})`)
-    : (lang === "th" ? "ยังไม่พบสัญญาณ LAN — เปิด PulseLune Studio บนเครื่องเกม หรือกรอก IPv4 ด้านล่าง" : "No LAN beacon yet — open PulseLune Studio on Gaming PC or enter IPv4 below");
+  $("senderPill").className = "pill " + (!senderOk ? "warn" : stale ? "warn" : isManual ? "sky" : "ok");
+  $("senderPillTxt").textContent = !senderOk
+    ? (lang === "th" ? "รอสัญญาณ LAN" : "Waiting for LAN")
+    : stale
+      ? `${s.sender_ip} (${Math.round(ageMs / 1000)}s)`
+      : `${isManual ? "Manual" : (s.sender_hostname || "Gaming PC")} · ${s.sender_ip}`;
+  $("linkBadge").textContent = s.link_type === "wifi" ? "Wi-Fi (FEC k=4)" : s.link_type === "lan" ? "LAN (FEC k=8)" : "LAN/Wi-Fi";
+  $("discHint").textContent = s.discovery_error
+    ? (lang === "th" ? `Discovery ผิดพลาด: ${s.discovery_error}` : `Discovery error: ${s.discovery_error}`)
+    : !senderOk
+      ? (lang === "th" ? "ยังไม่พบสัญญาณ LAN — เปิด PulseLune Studio บนเครื่องเกม หรือกรอก IPv4 ด้านล่าง" : "No LAN beacon yet — open PulseLune Studio on Gaming PC or enter IPv4 below")
+      : isManual
+        ? (lang === "th" ? `บังคับใช้ IP: ${s.sender_ip} (พอร์ต TCP ${s.web_port}) — กด Auto เพื่อกลับไปค้นหาอัตโนมัติ` : `Manual override: ${s.sender_ip} (TCP ${s.web_port}) — click Auto to resume LAN discovery`)
+        : stale
+          ? (lang === "th" ? `สัญญาณจาก ${s.sender_ip} หยุดไป ${Math.round(ageMs / 1000)} วิ — ตรวจว่าเปิด PulseLune Studio และ Firewall อยู่` : `Last beacon from ${s.sender_ip} was ${Math.round(ageMs / 1000)}s ago — check Sender and Firewall`)
+          : (lang === "th" ? `พบเครื่องเกม: ${s.sender_ip} (พอร์ต TCP ${s.web_port})` : `Discovered: ${s.sender_ip} (TCP ${s.web_port})`);
   if (document.activeElement !== $("manualIpInput") && s.prefs?.manual_ip && !$("manualIpInput").value) {
     $("manualIpInput").value = s.prefs.manual_ip;
   }
@@ -683,7 +701,9 @@ function render(s) {
       const decMs = ((v.decode_us || 0) / 1000).toFixed(2);
       const targetMs = v.fps > 1 ? 1000 / v.fps : 16.7;
       const paceBadge = !v.connected ? "" : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
-      card.innerHTML = `<div class="panel-head"><h2>${name}</h2><div class="row">${paceBadge}<span class="badge sky">${v.transport}</span><span class="badge">${v.codec}</span>${decBadge}<span class="badge ${stCls}">${stTxt}</span></div></div>
+      const errLine = v.last_error ? `<p class="hint" style="color:var(--warn-text)">${esc(v.last_error)}</p>` : "";
+      card.innerHTML = `<div class="panel-head"><h2>${esc(name)}</h2><div class="row">${paceBadge}<span class="badge sky">${esc(v.transport)}</span><span class="badge">${esc(v.codec)}</span>${decBadge}<span class="badge ${stCls}">${esc(stTxt)}</span></div></div>
+      ${errLine}
       <div class="grid-4">
         <div class="stat-tile"><span>Resolution</span><b class="num">${v.width || 0}×${v.height || 0}</b></div>
         <div class="stat-tile"><span>FPS</span><b class="num">${(v.fps || 0).toFixed(1)} fps</b></div>
@@ -716,8 +736,8 @@ function render(s) {
       const cls = !a.bound_ok ? "err" : a.active ? "ok" : "warn";
       const st = !a.bound_ok ? "Bind Err" : a.active ? "LIVE" : (lang === "th" ? "รอเสียง" : "Waiting");
       const rtt = a.rtt_ms != null ? a.rtt_ms.toFixed(1) + " ms" : "—";
-      row.innerHTML = `<div class="row-between"><div class="row"><b>${a.bus_name}</b><span class="badge num">UDP ${a.port}</span><span class="badge ${cls}">${st}</span></div><div class="row"><span class="hint">Sync (ms)</span><input type="number" class="sync-in" min="-500" max="500" step="5" value="${a.sync_offset_ms}" style="width:76px;min-height:30px"><button type="button" class="btn sm sync-btn">Apply</button><button type="button" class="btn sm tone-btn">Test Tone</button></div></div>
-      <div class="row hint num" style="gap:14px"><span>RTT: ${rtt}</span><span>Est: ${a.est_latency_ms} ms</span><span>Loss: ${a.loss_pct}%</span><span>FEC: ${a.packets_recovered}</span><span>ASRC: ${a.asrc_ppm} ppm</span><span>Jitter: ${a.jitter_ms} ms</span></div>`;
+      row.innerHTML = `<div class="row-between"><div class="row"><b>${esc(a.bus_name)}</b><span class="badge num">UDP ${a.port}</span><span class="badge ${cls}">${esc(st)}</span></div><div class="row"><span class="hint">Sync (ms)</span><input type="number" class="sync-in" min="-500" max="500" step="5" value="${a.sync_offset_ms}" style="width:76px;min-height:30px"><button type="button" class="btn sm sync-btn">Apply</button><button type="button" class="btn sm tone-btn">Test Tone</button></div></div>
+      <div class="row hint num" style="gap:14px"><span>RTT: ${esc(rtt)}</span><span>Est: ${a.est_latency_ms} ms</span><span>Loss: ${a.loss_pct}%</span><span>FEC: ${a.packets_recovered}</span><span>ASRC: ${a.asrc_ppm} ppm</span><span>Jitter: ${a.jitter_ms} ms</span></div>`;
       row.querySelector(".tone-btn").onclick = () => run(() => api("/api/test_tone", { id: a.id }), lang === "th" ? `ส่งเสียงทดสอบ ${a.bus_name} แล้ว` : `Sent test tone to ${a.bus_name}`);
       row.querySelector(".sync-btn").onclick = () => {
         const ms = Number(row.querySelector(".sync-in").value) || 0;
@@ -746,7 +766,7 @@ function render(s) {
   $("brPortVal").textContent = "TCP " + (br.port || 48286);
   $("brStateBadge").className = "badge " + (br.paired ? "ok" : br.listening ? "sky" : "err");
   $("brStateBadge").textContent = br.paired ? (lang === "th" ? "จับคู่แล้ว" : "Paired") : br.listening ? "Listening" : "Offline";
-  $("brPairedVal").textContent = br.paired ? (br.paired_sender || "PulseLune Studio") : "—";
+  $("brPairedVal").textContent = br.paired ? (br.paired_sender || "PulseLune Studio") : (br.last_error || "—");
   $("revokeBridgeBtn").hidden = !br.paired;
   if (br.lockout_remaining_secs > 0) {
     $("brLockoutAlert").hidden = false;
@@ -845,20 +865,38 @@ $("runDiagBtn").onclick = () => run(async () => {
   const dc = (d.diagnosis_code || "").toLowerCase();
   $("diagCodeBadge").textContent = dc || "—";
   $("diagCodeBadge").className = "badge num " + (dc === "ok" ? "ok" : dc === "sender_offline" || dc === "firewall_udp" ? "err" : "warn");
+  const fwEl = $("fwAlert");
+  if (fwEl) {
+    if (d.any_public_profile || d.firewall_risk) {
+      fwEl.hidden = false;
+      fwEl.textContent = lang === "th"
+        ? `คำเตือน Firewall: ${d.any_public_profile ? "เครือข่ายตั้งเป็น Public " : ""}${!d.has_obs_udp_rule ? "· ขาด rule UDP ของ obs64.exe " : ""}— ไปแท็บ "ตรวจระบบ" กดคัดลอกคำสั่ง PowerShell (Run as Admin) เพื่อเปิดให้เชื่อมได้`
+        : `Firewall warning: ${d.any_public_profile ? "Active network is Public " : ""}${!d.has_obs_udp_rule ? "· Missing obs64.exe UDP rule " : ""}— go to Diagnostics and copy the Admin PowerShell fix.`;
+    } else {
+      fwEl.hidden = true;
+    }
+  }
   const box = $("diagRecBox");
   box.hidden = false;
-  box.className = "alert " + (dc === "ok" ? "ok" : dc === "sender_offline" || dc === "firewall_udp" ? "err" : "warn");
-  box.textContent = lang === "th" ? (d.recommendation_th || "") : (d.recommendation_en || "");
+  box.className = "alert " + (dc === "ok" && !d.firewall_risk ? "ok" : dc === "sender_offline" || dc === "firewall_udp" || d.any_public_profile ? "err" : "warn");
+  box.textContent = (lang === "th" ? (d.recommendation_th || "") : (d.recommendation_en || ""))
+    + (d.any_public_profile ? (lang === "th" ? " | พบเครือข่าย Public (อาจบล็อก TCP 48286 / UDP 48300–48304)" : " | Public network profile detected (may block TCP 48286 / UDP 48300–48304)") : "")
+    + (d.tcp_http_status === 403 ? (lang === "th" ? " | TCP 48280 ตอบ 403 Forbidden (ตั้ง IP เครื่องสตรีมใน Studio ให้ตรงกัน)" : " | TCP 48280 returned 403 Forbidden (set Streaming PC IP in Studio)") : "");
   const tb = $("diagTableBody");
   tb.replaceChildren();
-  const addRow = (name, port, ok, rtt, loss) => {
+  const addRow = (name, port, cls, label, rtt, loss) => {
     const trEl = document.createElement("tr");
-    trEl.innerHTML = `<td>${name}</td><td class="num">${port}</td><td><span class="badge ${ok ? "ok" : "err"}">${ok ? "OK" : "FAIL"}</span></td><td class="num">${rtt}</td><td class="num">${loss}</td>`;
+    trEl.innerHTML = `<td>${esc(name)}</td><td class="num">${esc(port)}</td><td><span class="badge ${cls}">${esc(label)}</span></td><td class="num">${esc(rtt)}</td><td class="num">${esc(loss)}</td>`;
     tb.append(trEl);
   };
-  addRow("Studio TCP", d.tcp_port || 48280, !!d.tcp_studio_ok, d.tcp_rtt_ms != null ? d.tcp_rtt_ms.toFixed(1) + " ms" : "—", "—");
+  addRow("Studio TCP", d.tcp_port || 48280, d.tcp_studio_ok ? "ok" : d.tcp_http_status === 403 ? "warn" : "err", d.tcp_studio_ok ? "OK" : d.tcp_http_status === 403 ? "HTTP 403" : "FAIL", d.tcp_rtt_ms != null ? d.tcp_rtt_ms.toFixed(1) + " ms" : "—", "—");
+  addRow("Control Bridge TCP", d.bridge_port || 48286, d.bridge_listening ? "ok" : "err", d.bridge_listening ? "LISTENING" : "OFFLINE", "—", d.bridge_error || "—");
+  addRow("Discovery UDP", d.discovery_port || 48309, !d.discovery_error ? "ok" : "err", !d.discovery_error ? "OK" : "ERR", "—", d.discovery_error || "—");
+  addRow("Windows Firewall", "LAN", d.firewall_risk ? "err" : "ok", d.any_public_profile && !d.has_public_fw_rule ? "PUBLIC BLOCKED" : !d.has_obs_udp_rule ? "NO OBS UDP" : "OK", "—", "—");
   for (const b of (d.buses || [])) {
-    addRow(b.name, b.port, !!b.reachable && !!b.bound_ok, b.rtt_ms != null ? b.rtt_ms.toFixed(1) + " ms" : "—", b.loss_pct != null ? b.loss_pct.toFixed(2) + "%" : "—");
+    const cls = b.reachable && (!b.source_present || b.bound_ok) ? "ok" : b.reachable ? "warn" : (b.source_present && !b.bound_ok) ? "err" : "err";
+    const lbl = b.reachable ? (b.source_present && !b.bound_ok ? "Bind Err" : b.source_present ? "OK" : "OK (No src)") : (b.source_present && !b.bound_ok ? "Bind Err" : "FAIL");
+    addRow(b.name, b.port, cls, lbl, b.rtt_ms != null ? b.rtt_ms.toFixed(1) + " ms" : "—", b.loss_pct != null ? b.loss_pct.toFixed(2) + "%" : "—");
   }
 }, lang === "th" ? "ตรวจระบบครบแล้ว" : "Diagnostics finished");
 $("viewReportBtn").onclick = () => {
@@ -883,9 +921,15 @@ $("viewTimelineBtn").onclick = () => run(async () => {
   showModal("Event Timeline", pre, [{ label: tr("copy"), cls: "primary", fn: () => navigator.clipboard.writeText(pre.textContent) }, { label: tr("close") }]);
 });
 $("copyFwCmdBtn").onclick = async () => {
-  const cmd = 'New-NetFirewallRule -DisplayName "PulseLune OBS (Private)" -Direction Inbound -Protocol UDP -LocalPort 48300-48304,48309 -Profile Private -Action Allow; New-NetFirewallRule -DisplayName "PulseLune OBS Bridge (Private)" -Direction Inbound -Protocol TCP -LocalPort 48286 -Profile Private -Action Allow';
+  const obsExe = (lastState?.obs_exe_path || "C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe").replace(/'/g, "''");
+  const cmd = [
+    'Remove-NetFirewallRule -DisplayName "PulseLune*" -ErrorAction SilentlyContinue',
+    'New-NetFirewallRule -DisplayName "PulseLune Studio OBS TCP" -Direction Inbound -Protocol TCP -LocalPort 48286 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow',
+    'New-NetFirewallRule -DisplayName "PulseLune Studio OBS UDP" -Direction Inbound -Protocol UDP -LocalPort 48300-48302,48304,48309 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow',
+    `New-NetFirewallRule -DisplayName "PulseLune Studio OBS Video" -Direction Inbound -Protocol UDP -Program '${obsExe}' -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow`
+  ].join("; ");
   await navigator.clipboard.writeText(cmd);
-  setStatus(lang === "th" ? "คัดลอกคำสั่ง PowerShell เปิด Firewall แล้ว" : "Copied PowerShell Firewall command", "ok");
+  setStatus(lang === "th" ? "คัดลอกคำสั่ง PowerShell (วางใน Admin PowerShell บนเครื่องสตรีม)" : "Copied PowerShell fix (paste in Admin PowerShell on Streaming PC)", "ok");
 };
 $("histEnabled").onchange = () => run(() => api("/api/history/toggle", { enabled: $("histEnabled").checked }));
 $("lossThresholdSel").onchange = () => run(() => api("/api/history/toggle", { loss_threshold_pct: Number($("lossThresholdSel").value) }));

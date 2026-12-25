@@ -1,6 +1,21 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.4`** (Installer Visual Layout & Clipping Fixes — 7/7 Screenshot Verified)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.5`** (Full Connection & Firewall Fix — 4-Agent Audit + 88/88 Tests + Live E2E Verified)
+
+- **สาเหตุจริงที่เชื่อมต่อไม่ได้ (ตรวจทั้งเครื่องจริง `192.168.1.41` และโค้ด):**
+  1. เครือข่าย `true_home5G_0df 5` เป็น **`Public`** แต่กฎ Firewall เดิม (`PulseLune.iss` `v3.4.4`) เปิดเฉพาะ **`profile=private`** → บล็อก TCP `48286` และ UDP `48300–48304` ขาเข้า (ยืนยันสดด้วย `GET /api/net/health`: `any_public=True, has_public_rule=False, firewall_risk=True`)
+  2. `ui/index.html` อ่าน `state.companion?.obs_connected` ซึ่งไม่มีใน `/api/state` → ป้าย `wizReachBadge` ติดค้าง `"ยังติดต่อไม่ได้"` ตลอดกาล
+  3. `screen.rs::peer_authorized` ไม่ตรงกับ `server.rs::obs_stream_authorized` ในโหมด `auto` (คืน `HTTP 403` เงียบ ๆ), `screen::serve_slot_ex` ไม่มี TCP keepalive/same-peer takeover (คืน `409`), ภาพนิ่ง >1.8 s หลุด TCP fallback ผิดพลาด
+  4. `control_bridge.rs` ตัดคำสั่งหาก clock skew >15 s (ยังไม่ส่ง `server_time_ms`), `resolve_obs_bridge_target` fallback เป็น `127.0.0.1`, `obs_bridge.rs` ลองเฉพาะ DNS แรก (`::1` ก่อน `127.0.0.1`), และ `handle_obs_status` ทิ้ง error เมื่อ `!paired`
+  5. `telemetry.rs::ensure_sender_discovery()` ดักพอร์ตสุ่มแต่ไม่มี unicast reply, ขาด `SIO_UDP_CONNRESET`, `manual_ip` ไม่อัปเดต `DISCOVERED_SENDER_IP`, `probe_tcp_studio()` นับ `403` เป็น `OK`, และ **Moonlight duplicate audio check กลับขั้ว** (`Stereo=0`, `Disabled=3`)
+- **สิ่งที่แก้ไขใน `v3.4.5`:** แก้ครบทั้ง 4 crate (`pulselink-proto`, `pulselink-studio`, `pulselink-obs`, `ui/`) และ `installer/PulseLune.iss` (กฎ Firewall `LocalSubnet` รองรับ `Private,Public` แยกชื่อ rule ชัด + `obs64.exe` UDP, แก้ `QueryNetworkOnce`, ปุ่ม `"ทดสอบการเชื่อมต่อ"` & `"คัดลอกคำสั่งแก้ไข Firewall"` ทั้งสองฝั่ง, multi-thread `tools_panel.rs`, clock-skew auto-resync, unified `obs_stream_authorized`)
+- **ผลตรวจ:** JS/l10n PASS (`138` keys, `0` dups) · `cargo test --workspace --offline` **88/88 (`0` warnings)** · `scripts/build.ps1` + Inno Setup 6.7.3 **`0` warnings** · `libobs 33.0.3` **`[PulseLune] v3.4.5` PASS** · Live Loopback E2E **`PASS` (`CLEAN_QUIT_RC=0`, `PREFLIGHT_NET score=100`, `obs_connected=True`)**
+- **SHA-256 (`dist/stage/SHA256SUMS.txt`):** Setup `0cf243901f25ef8264c737f4c74b8592eaf05f929237043edcc719e230c590ee`, Sender `dfe18d303da64f592e3fc732d9614af6c472e5c48ed8b5b45b200890c7899518`, OBS DLL `9e1860bedffefcb938155603e15538a50482f9e4ecfab09da0f076caddc2ce46`
+- **ขั้นตอนถัดไป:** ปิด OBS แล้วรัน `dist/PulseLune-Studio-3.4.5-Setup.exe` (Admin) **ทั้งเครื่องสตรีม (`192.168.1.41`) และเครื่องเกม (`192.168.1.39`)**, กด `ลบ Source ซ้ำ` ใน OBS Tools, แล้วทดสอบเชื่อม 2 เครื่องจริง ดูรายละเอียดที่ [docs/phases/3.7-connection-reliability-and-firewall-fix.md](docs/phases/3.7-connection-reliability-and-firewall-fix.md)
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.4`** (Installer Visual Layout & Clipping Fixes — 7/7 Screenshot Verified)
 
 - **Installer (`installer/PulseLune.iss`):** แก้ `SummaryLabel` ทับ `AdvCheck` และข้อความ `All-in-One` ล้นขอบขวาด้วย `TBevel` + `EstimateWrappedLines` + `RelayoutRolePage` + `%n` line breaks, แก้ `"ต่อไป"` → `"ถัดไป"` และตั้งขนาด `NextStepsPage.MsgLabel` เต็มพื้นที่; ตรวจภาพหน้าจอจริง DPI-aware `780×599` ครบ **7/7 ภาพ** (รวมกรณีคำเตือน 4 บรรทัดเต็ม) ทั้ง TH/EN
 

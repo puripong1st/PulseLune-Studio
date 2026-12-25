@@ -1095,12 +1095,28 @@ mod privacy_gate_tests {
     }
 }
 
-fn bind_udp(preferred_port: u16) -> Option<UdpSocket> {
-    let s = UdpSocket::bind(("0.0.0.0", preferred_port))
-        .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
-        .ok()?;
+fn bind_udp(preferred_port: u16, state: Option<&SharedState>, label: &str) -> Option<(UdpSocket, u16)> {
+    let (s, actual) = match UdpSocket::bind(("0.0.0.0", preferred_port)) {
+        Ok(sock) => {
+            let p = sock.local_addr().ok().map(|a| a.port()).unwrap_or(preferred_port);
+            (sock, p)
+        }
+        Err(e) => {
+            if let Some(st) = state {
+                if let Ok(mut err) = st.last_error.lock() {
+                    if err.is_empty() {
+                        *err = format!("{label} UDP {preferred_port} in use ({e}); using ephemeral port");
+                    }
+                }
+            }
+            let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+            let p = sock.local_addr().ok().map(|a| a.port()).unwrap_or(0);
+            (sock, p)
+        }
+    };
+    pulselink_proto::disable_udp_connreset(&s);
     let _ = s.set_nonblocking(true);
-    Some(s)
+    Some((s, actual))
 }
 
 fn poll_obs_hello_and_reply_pong(
@@ -1108,20 +1124,32 @@ fn poll_obs_hello_and_reply_pong(
     bus_id: u8,
     peer: &mut Option<(SocketAddr, Instant)>,
     state: &SharedState,
+    expected_ip: Option<std::net::IpAddr>,
 ) {
     let mut rx = [0u8; 32];
-    while let Ok((n, src)) = sock.recv_from(&mut rx) {
-        if let Some((req_bus, flags, ts_us)) = decode_hello_with_flags(&rx[..n]) {
-            // Bus 0xFE = non-intrusive OBS Diagnostics RTT probe; reply PONG without redirecting live audio peer
-            if req_bus != 0xFE {
-                *peer = Some((src, Instant::now()));
-                let peer_wifi = (flags & HELLO_FLAG_WIFI) != 0;
-                if peer_wifi && !state.obs_peer_is_wifi.swap(true, Ordering::Relaxed) {
-                    state.bump_config_version();
+    for _ in 0..32 {
+        match sock.recv_from(&mut rx) {
+            Ok((n, src)) => {
+                if let Some((req_bus, flags, ts_us)) = decode_hello_with_flags(&rx[..n]) {
+                    // Bus 0xFE = non-intrusive OBS Diagnostics RTT probe; reply PONG without redirecting live audio peer
+                    if req_bus != 0xFE {
+                        // When an explicit target IP is configured, prevent unrelated LAN peers from hijacking audio.
+                        if expected_ip.is_some_and(|e| e != src.ip() && !src.ip().is_loopback()) {
+                            continue;
+                        }
+                        *peer = Some((src, Instant::now()));
+                        let peer_wifi = (flags & HELLO_FLAG_WIFI) != 0;
+                        let prev = state.obs_peer_is_wifi.swap(peer_wifi, Ordering::Relaxed);
+                        if prev != peer_wifi {
+                            state.bump_config_version();
+                        }
+                    }
+                    let pong = encode_pong(bus_id, ts_us);
+                    let _ = sock.send_to(&pong, src);
                 }
             }
-            let pong = encode_pong(bus_id, ts_us);
-            let _ = sock.send_to(&pong, src);
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+            Err(_) => break,
         }
     }
     if let Some((_, ts)) = peer {
@@ -1495,13 +1523,13 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
         let c = state.config.lock().unwrap();
         (c.game_port, c.chat_port, c.music_port)
     };
-    let Some(mut game_sock) = bind_udp(bound_game_port) else {
+    let Some((mut game_sock, _)) = bind_udp(bound_game_port, Some(&state), "Game Audio") else {
         return;
     };
-    let Some(mut chat_sock) = bind_udp(bound_chat_port) else {
+    let Some((mut chat_sock, _)) = bind_udp(bound_chat_port, Some(&state), "Chat Audio") else {
         return;
     };
-    let Some(mut music_sock) = bind_udp(bound_music_port) else {
+    let Some((mut music_sock, _)) = bind_udp(bound_music_port, Some(&state), "Music Audio") else {
         return;
     };
 
@@ -1569,15 +1597,24 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     loop {
         if last_hello_poll.elapsed() >= Duration::from_millis(200) {
             last_hello_poll = Instant::now();
-            poll_obs_hello_and_reply_pong(&game_sock, BUS_GAME, &mut game_peer, &state);
-            poll_obs_hello_and_reply_pong(&chat_sock, BUS_CHAT, &mut chat_peer, &state);
-            poll_obs_hello_and_reply_pong(&music_sock, BUS_MUSIC, &mut music_peer, &state);
+            let expected_ip = cached_game_addr.map(|a| a.ip());
+            poll_obs_hello_and_reply_pong(&game_sock, BUS_GAME, &mut game_peer, &state, expected_ip);
+            poll_obs_hello_and_reply_pong(&chat_sock, BUS_CHAT, &mut chat_peer, &state, expected_ip);
+            poll_obs_hello_and_reply_pong(&music_sock, BUS_MUSIC, &mut music_peer, &state, expected_ip);
         }
 
         let cur_ver = state.config_version.load(Ordering::Acquire);
         if cur_ver != cached_ver {
             cached_ver = cur_ver;
+            let prev_eff_ip = cached_eff_ip.clone();
             cached_eff_ip = state.effective_target_ip();
+            if !prev_eff_ip.is_empty() && !cached_eff_ip.is_empty() && prev_eff_ip != cached_eff_ip {
+                // Drop stale UDP peers immediately so audio never keeps leaking to the old Streaming PC for 12 s.
+                game_peer = None;
+                chat_peer = None;
+                music_peer = None;
+                last_peer_ip = None;
+            }
             let link = state.companion.lock().unwrap().detected_link_type.clone();
             let obs_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
             {
@@ -1603,21 +1640,21 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
         }
 
         if cached_game_port != bound_game_port {
-            if let Some(s) = bind_udp(cached_game_port) {
+            if let Some((s, actual)) = bind_udp(cached_game_port, Some(&state), "Game Audio") {
                 game_sock = s;
-                bound_game_port = cached_game_port;
+                bound_game_port = if actual == cached_game_port { cached_game_port } else { actual };
             }
         }
         if cached_chat_port != bound_chat_port {
-            if let Some(s) = bind_udp(cached_chat_port) {
+            if let Some((s, actual)) = bind_udp(cached_chat_port, Some(&state), "Chat Audio") {
                 chat_sock = s;
-                bound_chat_port = cached_chat_port;
+                bound_chat_port = if actual == cached_chat_port { cached_chat_port } else { actual };
             }
         }
         if cached_music_port != bound_music_port {
-            if let Some(s) = bind_udp(cached_music_port) {
+            if let Some((s, actual)) = bind_udp(cached_music_port, Some(&state), "Music Audio") {
                 music_sock = s;
-                bound_music_port = cached_music_port;
+                bound_music_port = if actual == cached_music_port { cached_music_port } else { actual };
             }
         }
 
@@ -2032,6 +2069,7 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
     let mut bound_port = state.config.lock().unwrap().return_port;
     let bind_blocking = |port: u16| -> Option<UdpSocket> {
         let s = UdpSocket::bind(("0.0.0.0", port)).ok()?;
+        pulselink_proto::disable_udp_connreset(&s);
         let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
         Some(s)
     };
@@ -2242,7 +2280,7 @@ fn run_mic_loop(state: Arc<SharedState>) {
     let _mm = ProAudioGuard::enter();
 
     let mut bound_port = state.config.lock().unwrap().mic_port;
-    let Some(mut sock) = bind_udp(bound_port) else {
+    let Some((mut sock, _)) = bind_udp(bound_port, Some(&state), "Mic Audio") else {
         return;
     };
     let mut mic_peer: Option<(SocketAddr, Instant)> = None;
@@ -2258,7 +2296,11 @@ fn run_mic_loop(state: Arc<SharedState>) {
     let mut prev_ptt_down = false;
 
     loop {
-        poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer, &state);
+        let expected_mic_ip = {
+            let eff = state.effective_target_ip();
+            eff.parse::<std::net::IpAddr>().ok()
+        };
+        poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer, &state, expected_mic_ip);
         state.obs_mic_active.store(mic_peer.is_some(), Ordering::Relaxed);
 
         let streaming = state.streaming.load(Ordering::Relaxed);
@@ -2282,9 +2324,9 @@ fn run_mic_loop(state: Arc<SharedState>) {
             (c.selected_microphone(&available_mics).unwrap_or("").to_string(), c.mic_port)
         };
         if mic_port_cfg != bound_port {
-            if let Some(s) = bind_udp(mic_port_cfg) {
+            if let Some((s, actual)) = bind_udp(mic_port_cfg, Some(&state), "Mic Audio") {
                 sock = s;
-                bound_port = mic_port_cfg;
+                bound_port = actual;
             }
         }
 
@@ -2469,7 +2511,8 @@ fn run_mic_loop(state: Arc<SharedState>) {
             {
                 if last_mic_hello.elapsed() >= Duration::from_millis(200) {
                     last_mic_hello = Instant::now();
-                    poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer, &state);
+                    let expected_mic_ip = state.effective_target_ip().parse::<std::net::IpAddr>().ok();
+                    poll_obs_hello_and_reply_pong(&sock, BUS_MIC, &mut mic_peer, &state, expected_mic_ip);
                     state.obs_mic_active.store(mic_peer.is_some(), Ordering::Relaxed);
                 }
 

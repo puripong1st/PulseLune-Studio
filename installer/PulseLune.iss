@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v3.4.4 (Inno Setup 6.7.3)
-; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + role-scoped Firewall
+; PulseLune Studio Windows Installer v3.4.5 (Inno Setup 6.7.3)
+; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + LocalSubnet Firewall (Private+Public Wi-Fi)
 
-#define AppVersion "3.4.4"
+#define AppVersion "3.4.5"
 #define Stage "..\dist\stage"
 #define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 
@@ -71,7 +71,7 @@ thai.TypeBoth=ใช้ทั้งคู่ในเครื่องเดี
 thai.TypeCustom=กำหนดเอง (ขั้นสูง)
 thai.CompGaming=โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe)
 thai.CompStreaming=ปลั๊กอินรับภาพ/เสียง OBS (pulselune-obs.dll)
-thai.TaskFirewall=เปิดกฎ Windows Firewall เฉพาะเครือข่าย Private / LAN (ตามบทบาทที่เลือก)
+thai.TaskFirewall=เปิดกฎ Windows Firewall เฉพาะวง LAN เดียวกัน (LocalSubnet — รองรับ Private และ Public Wi-Fi)
 thai.TaskDesktop=สร้างไอคอน PulseLune Studio บนหน้าจอ Desktop
 thai.TaskStartup=เปิด PulseLune Studio แบบซ่อนลงถาดระบบ (--tray) เมื่อเริ่ม Windows
 thai.ObsRunningWarn=ตรวจพบ OBS Studio กำลังทำงานอยู่%n%nกรุณาปิด OBS ก่อนติดตั้งหรืออัปเดตปลั๊กอินเพื่อให้แทนที่ไฟล์ได้สมบูรณ์ กด "ใช่" เพื่อดำเนินการต่อ หรือ "ไม่" เพื่อยกเลิก
@@ -117,7 +117,7 @@ english.TypeBoth=Both roles on this PC
 english.TypeCustom=Custom (Advanced)
 english.CompGaming=Gaming PC Sender (PulseLune-Sender.exe)
 english.CompStreaming=OBS Receiver Plugin + Control Bridge (pulselune-obs.dll)
-english.TaskFirewall=Configure Private/LAN Windows Firewall rules for selected role
+english.TaskFirewall=Configure Windows Firewall rules for local LAN only (LocalSubnet — Private & Public Wi-Fi)
 english.TaskDesktop=Create a PulseLune Studio desktop shortcut
 english.TaskStartup=Start PulseLune Studio silently in tray (--tray) at Windows login
 english.ObsRunningWarn=OBS Studio is currently running.%n%nPlease close OBS before updating the plugin so files replace cleanly. Click Yes to continue or No to cancel.
@@ -184,17 +184,21 @@ Name: "{group}\Uninstall PulseLune Studio"; Filename: "{uninstallexe}"
 Name: "{commonstartup}\PulseLune Studio"; Filename: "{app}\PulseLune-Sender.exe"; Parameters: "--tray"; IconFilename: "{app}\pulselune.ico"; Components: gaming; Tasks: autostart
 
 [Run]
-; Role-scoped Windows Firewall rules (Private/LAN only) + program allow rules covering ephemeral UDP video sockets
+; Role-scoped Windows Firewall rules (LocalSubnet only — works on Windows 11 default Public Wi-Fi without internet exposure!)
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio UDP"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio Sender"""; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio Sender TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio Sender UDP"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS"""; Flags: runhidden waituntilterminated; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio TCP"" dir=in action=allow protocol=TCP localport=48280 profile=private"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender"" dir=in action=allow program=""{app}\PulseLune-Sender.exe"" protocol=UDP profile=private"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio UDP"" dir=in action=allow protocol=UDP localport=48303,48309 profile=private"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio TCP"" dir=in action=allow protocol=TCP localport=48286 profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio UDP"" dir=in action=allow protocol=UDP localport=48300-48302,48304,48309 profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS"" dir=in action=allow program=""{code:GetObsExe}"" protocol=UDP profile=private"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall; Check: ObsExeExists
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS UDP"""; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender TCP"" dir=in action=allow protocol=TCP localport=48280 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender"" dir=in action=allow program=""{app}\PulseLune-Sender.exe"" protocol=UDP remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender UDP"" dir=in action=allow protocol=UDP localport=48300-48304,48309 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS TCP"" dir=in action=allow protocol=TCP localport=48286 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS UDP"" dir=in action=allow protocol=UDP localport=48300-48302,48304,48309 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS"" dir=in action=allow program=""{code:GetObsExe}"" protocol=UDP remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall; Check: ObsExeExists
 Filename: "{app}\PulseLune-Sender.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchSender}"; Components: gaming; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{code:GetObsExe}"; WorkingDir: "{code:GetObsDir}"; Description: "{cm:LaunchObs}"; Components: streaming; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ObsExeExists
 Filename: "ms-settings:network-status"; Description: "{cm:OpenNetSettings}"; Flags: shellexec nowait postinstall skipifsilent unchecked; Check: IsNetworkPublic
@@ -203,7 +207,11 @@ Filename: "ms-settings:network-status"; Description: "{cm:OpenNetSettings}"; Fla
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio TCP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwTcp"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio UDP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwUdp"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio Sender"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwSender"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio Sender TCP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwSenderTcp"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio Sender UDP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwSenderUdp"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwObs"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS TCP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwObsTcp"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS UDP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwObsUdp"
 
 [Code]
 var
@@ -288,11 +296,12 @@ begin
   NetChecked := True;
   CachedNetState := 'unknown';
   CachedLanIp := '-';
-  TmpFile := ExpandConstant('{tmp}\pl_net.txt');
+  TmpFile := AddBackslash(GetTempDir) + 'pl_net.txt';
   Cmd := '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' +
-    '$p = (Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -eq ''Internet'' -or $_.NetworkCategory -ne $null} | Select-Object -First 1).NetworkCategory; ' +
-    '$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike ''127.*'' -and $_.IPAddress -notlike ''169.254.*'' -and $_.InterfaceAlias -notmatch ''vEthernet|Loopback|VirtualBox|VMware|Tailscale|ZeroTier''} | Select-Object -First 1).IPAddress; ' +
-    'Set-Content -Path ''' + TmpFile + ''' -Value @($p, $ip)"';
+    '$addr = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike ''127.*'' -and $_.IPAddress -notlike ''169.254.*'' -and $_.InterfaceAlias -notmatch ''vEthernet|Loopback|VirtualBox|VMware|Tailscale|ZeroTier'' } | Select-Object -First 1; ' +
+    '$p = if ($addr) { (Get-NetConnectionProfile -InterfaceIndex $addr.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory } else { (Get-NetConnectionProfile | Select-Object -First 1).NetworkCategory }; ' +
+    '$ip = if ($addr) { $addr.IPAddress } else { '''' }; ' +
+    'Set-Content -LiteralPath ([IO.Path]::Combine([IO.Path]::GetTempPath(), ''pl_net.txt'')) -Value @($p, $ip)"';
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResCode) then
   begin
     if LoadStringsFromFile(TmpFile, Lines) then
@@ -595,7 +604,7 @@ begin
   begin
     RoleTxt := CustomMessage('TypeBoth');
     InstallTxt := CustomMessage('SummaryWillBoth');
-    PortsTxt := 'TCP 48280, 48286 | UDP 48300-48304, 48309 + app/OBS UDP video';
+    PortsTxt := 'TCP 48280, 48286 | UDP 48300-48304, 48309 + app/OBS UDP (LocalSubnet)';
   end
   else if WizardIsComponentSelected('streaming') then
   begin
@@ -603,7 +612,7 @@ begin
     InstallTxt := CustomMessage('SummaryWillStream');
     if FileExists(SenderExePath) then
       InstallTxt := InstallTxt + #13#10 + CustomMessage('LeftoverSenderNote');
-    PortsTxt := 'TCP 48286 | UDP 48300-48302, 48304, 48309 + obs64.exe UDP video';
+    PortsTxt := 'TCP 48286 | UDP 48300-48302, 48304, 48309 + obs64.exe UDP (LocalSubnet)';
   end
   else
   begin
@@ -611,7 +620,7 @@ begin
     InstallTxt := CustomMessage('SummaryWillGaming');
     if FileExists(ObsDllPath) then
       InstallTxt := InstallTxt + #13#10 + CustomMessage('LeftoverObsNote');
-    PortsTxt := 'TCP 48280 | UDP 48303, 48309 + PulseLune-Sender.exe UDP control';
+    PortsTxt := 'TCP 48280 | UDP 48300-48304, 48309 + PulseLune-Sender.exe UDP (LocalSubnet)';
   end;
 
   StringChangeEx(InstallTxt, #13#10, NewLine + Space, True);

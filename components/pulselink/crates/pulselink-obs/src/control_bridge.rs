@@ -201,10 +201,16 @@ impl BridgeState {
                 let _ = std::fs::create_dir_all(parent);
             }
             if let Ok(json) = serde_json::to_vec_pretty(auth) {
-                let payload = dpapi_protect(&json).unwrap_or(json);
+                let payload = match dpapi_protect(&json) {
+                    Some(enc) => enc,
+                    None => {
+                        eprintln!("[PulseLune] DPAPI protect failed for obs_bridge.json");
+                        json
+                    }
+                };
                 let tmp = path.with_extension("json.tmp");
-                if std::fs::write(&tmp, &payload).is_ok() {
-                    let _ = std::fs::rename(&tmp, path);
+                if let Err(e) = std::fs::write(&tmp, &payload).and_then(|_| std::fs::rename(&tmp, path)) {
+                    eprintln!("[PulseLune] Failed to persist obs_bridge.json: {e}");
                 }
             }
         } else {
@@ -261,26 +267,29 @@ impl BridgeState {
 
     fn check_and_record_req(&mut self, req_id: &str, issued_at_ms: u64, now_ms: u64) -> Result<(), String> {
         let trimmed = req_id.trim();
-        if !trimmed.is_empty() {
-            if trimmed.len() > 80 {
-                return Err("Invalid request_id".into());
-            }
-            if self.seen_set.contains(trimmed) {
-                return Err("Duplicate request_id ignored".into());
-            }
-            if issued_at_ms == 0 || now_ms.abs_diff(issued_at_ms) > CMD_TTL_MS {
-                return Err("Command expired or invalid timestamp".into());
-            }
-            if self.seen_order.len() >= MAX_REQ_IDS {
-                if let Some(old) = self.seen_order.pop_front() {
-                    self.seen_set.remove(&old);
-                }
-            }
-            self.seen_order.push_back(trimmed.to_string());
-            self.seen_set.insert(trimmed.to_string());
-        } else if issued_at_ms > 0 && now_ms.abs_diff(issued_at_ms) > CMD_TTL_MS {
-            return Err("Command expired".into());
+        if trimmed.is_empty() || trimmed.len() > 80 {
+            return Err("Invalid or missing request_id".into());
         }
+        if self.seen_set.contains(trimmed) {
+            return Err("Duplicate request_id ignored".into());
+        }
+        if issued_at_ms == 0 {
+            return Err("Command expired or invalid timestamp (missing issued_at_ms)".into());
+        }
+        let skew = now_ms.abs_diff(issued_at_ms);
+        if skew > CMD_TTL_MS {
+            return Err(format!(
+                "Clock skew detected ({} s difference between Gaming PC and OBS PC; server_time_ms={now_ms})",
+                skew / 1000
+            ));
+        }
+        if self.seen_order.len() >= MAX_REQ_IDS {
+            if let Some(old) = self.seen_order.pop_front() {
+                self.seen_set.remove(&old);
+            }
+        }
+        self.seen_order.push_back(trimmed.to_string());
+        self.seen_set.insert(trimmed.to_string());
         Ok(())
     }
 }
@@ -389,25 +398,27 @@ fn process_line(
 
     match req.op.as_str() {
         "hello" => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             serde_json::json!({
                 "ok": true,
                 "protocol": "pulselune-obs-bridge-v1",
                 "paired": st.auth.is_some(),
                 "plugin_version": crate::telemetry::PLUGIN_VERSION,
                 "loopback_auto_pair": peer_loopback,
+                "server_time_ms": now_ms,
             })
         }
         "auto_pair_local" => {
             if !peer_loopback {
                 return serde_json::json!({"ok": false, "error": "Local auto-pair is only allowed from 127.0.0.1"});
             }
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.issue_token(&req.sender_name, now_ms) {
                 Ok(tok) => serde_json::json!({
                     "ok": true,
                     "token": tok,
                     "plugin_version": crate::telemetry::PLUGIN_VERSION,
+                    "server_time_ms": now_ms,
                     "status": backend.status(),
                 }),
                 Err(e) => serde_json::json!({"ok": false, "error": e}),
@@ -441,6 +452,7 @@ fn process_line(
                     "ok": true,
                     "token": tok,
                     "plugin_version": crate::telemetry::PLUGIN_VERSION,
+                    "server_time_ms": now_ms,
                     "status": backend.status(),
                 }),
                 Err(e) => serde_json::json!({"ok": false, "error": e}),
@@ -448,12 +460,12 @@ fn process_line(
         }
         op => {
             {
-                let mut st = state.lock().unwrap();
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 if !st.check_token(&req.token) {
                     return serde_json::json!({"ok": false, "error": "Unauthorized bridge token"});
                 }
                 if let Err(e) = st.check_and_record_req(&req.request_id, req.issued_at_ms, now_ms) {
-                    return serde_json::json!({"ok": false, "error": e});
+                    return serde_json::json!({"ok": false, "error": e, "server_time_ms": now_ms});
                 }
             }
             match op {
@@ -628,8 +640,23 @@ fn handle_conn(
 static BRIDGE_STOP: AtomicBool = AtomicBool::new(false);
 static BRIDGE_LISTENING: AtomicBool = AtomicBool::new(false);
 static BRIDGE_PORT: AtomicU16 = AtomicU16::new(DEFAULT_OBS_BRIDGE_PORT);
+static BRIDGE_BIND_ERROR: OnceLock<Mutex<String>> = OnceLock::new();
 static BRIDGE_STATE: OnceLock<Arc<Mutex<BridgeState>>> = OnceLock::new();
 static BRIDGE_WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+fn set_bind_error(msg: String) {
+    if let Ok(mut g) = BRIDGE_BIND_ERROR.get_or_init(|| Mutex::new(String::new())).lock() {
+        *g = msg;
+    }
+}
+
+pub fn last_bind_error() -> String {
+    BRIDGE_BIND_ERROR
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 
 fn global_state() -> &'static Arc<Mutex<BridgeState>> {
     BRIDGE_STATE.get_or_init(|| Arc::new(Mutex::new(BridgeState::load(default_auth_path()))))
@@ -640,17 +667,19 @@ const MAX_BRIDGE_CONNS: usize = 8;
 
 /// Starts the lightweight blocking accept thread once. Zero polling when idle.
 pub fn start_bridge(backend: Arc<dyn BridgeBackend>, port: u16) -> bool {
-    let mut worker = BRIDGE_WORKER.lock().unwrap();
+    let mut worker = BRIDGE_WORKER.lock().unwrap_or_else(|e| e.into_inner());
     if worker.is_some() {
         return BRIDGE_LISTENING.load(Ordering::Relaxed);
     }
     let listener = match TcpListener::bind(("0.0.0.0", port)) {
         Ok(l) => l,
-        Err(_) => {
+        Err(e) => {
+            set_bind_error(format!("TCP {port} bind failed: {e}"));
             BRIDGE_LISTENING.store(false, Ordering::Release);
             return false;
         }
     };
+    set_bind_error(String::new());
     let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     BRIDGE_PORT.store(actual_port, Ordering::Release);
     BRIDGE_STOP.store(false, Ordering::Release);
@@ -724,11 +753,19 @@ pub fn stop_bridge() {
 }
 
 pub fn generate_pairing_pin() -> Result<String, String> {
-    global_state().lock().unwrap().start_pin(now_unix_ms())
+    if !BRIDGE_LISTENING.load(Ordering::Acquire) {
+        let err = last_bind_error();
+        return Err(if err.is_empty() {
+            "Control Bridge is not listening".into()
+        } else {
+            err
+        });
+    }
+    global_state().lock().unwrap_or_else(|e| e.into_inner()).start_pin(now_unix_ms())
 }
 
 pub fn revoke_pairing() {
-    let mut st = global_state().lock().unwrap();
+    let mut st = global_state().lock().unwrap_or_else(|e| e.into_inner());
     st.auth = None;
     st.pin = None;
     st.save_auth();
@@ -744,6 +781,7 @@ pub struct BridgeUiSnapshot {
     pub active_pin: Option<String>,
     pub pin_expires_in_secs: u64,
     pub lockout_remaining_secs: u64,
+    pub last_error: String,
 }
 
 /// Rich snapshot for the redesigned OBS Control Center UI.
@@ -751,7 +789,7 @@ pub fn bridge_ui_snapshot() -> BridgeUiSnapshot {
     let now = now_unix_ms();
     let listening = BRIDGE_LISTENING.load(Ordering::Acquire);
     let port = BRIDGE_PORT.load(Ordering::Acquire);
-    let mut st = global_state().lock().unwrap();
+    let mut st = global_state().lock().unwrap_or_else(|e| e.into_inner());
     let active_pin = st.active_pin_unexpired(now);
     let pin_expires_in_secs = if active_pin.is_some() {
         st.pin
@@ -775,6 +813,7 @@ pub fn bridge_ui_snapshot() -> BridgeUiSnapshot {
         active_pin,
         pin_expires_in_secs,
         lockout_remaining_secs,
+        last_error: last_bind_error(),
     }
 }
 
@@ -782,7 +821,7 @@ pub fn bridge_ui_snapshot() -> BridgeUiSnapshot {
 pub fn bridge_status_summary() -> (bool, u16, Option<String>, bool) {
     let listening = BRIDGE_LISTENING.load(Ordering::Acquire);
     let port = BRIDGE_PORT.load(Ordering::Acquire);
-    let mut st = global_state().lock().unwrap();
+    let mut st = global_state().lock().unwrap_or_else(|e| e.into_inner());
     let pin = st.active_pin_unexpired(now_unix_ms());
     let paired = st.auth.is_some();
     (listening, port, pin, paired)
@@ -960,7 +999,7 @@ mod tests {
         );
         assert_eq!(dup["ok"], false);
 
-        // Stale command rejected.
+        // Stale command rejected with server_time_ms for clock-skew compensation.
         let stale = process_line(
             &format!(r#"{{"op":"replay_save","token":"{tok}","request_id":"r2","issued_at_ms":1000}}"#),
             false,
@@ -969,10 +1008,21 @@ mod tests {
             30_000,
         );
         assert_eq!(stale["ok"], false);
+        assert_eq!(stale["server_time_ms"], 30_000);
 
-        // Panic BRB creates BRB scene and switches immediately.
-        let panic = process_line(
+        // Missing request_id rejected for authenticated ops (no replay bypass).
+        let no_rid = process_line(
             &format!(r#"{{"op":"panic_brb","token":"{tok}"}}"#),
+            false,
+            &state,
+            &backend,
+            30_100,
+        );
+        assert_eq!(no_rid["ok"], false);
+
+        // Panic BRB with valid request_id + timestamp creates BRB scene and switches immediately.
+        let panic = process_line(
+            &format!(r#"{{"op":"panic_brb","token":"{tok}","request_id":"r3","issued_at_ms":30100}}"#),
             false,
             &state,
             &backend,
@@ -982,9 +1032,10 @@ mod tests {
         assert_eq!(panic["panic"]["brb_created"], true);
         assert_eq!(backend.status().current_scene, PANIC_BRB_SCENE_NAME);
 
-        // Local auto-pair succeeds on loopback.
+        // Local auto-pair succeeds on loopback and includes server_time_ms.
         let loc = process_line(r#"{"op":"auto_pair_local","sender_name":"Local"}"#, true, &state, &backend, 30_200);
         assert_eq!(loc["ok"], true);
+        assert_eq!(loc["server_time_ms"], 30_200);
     }
 
     #[test]

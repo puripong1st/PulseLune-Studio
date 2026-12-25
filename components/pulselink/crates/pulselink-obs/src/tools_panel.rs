@@ -187,13 +187,17 @@ fn spawn_server() -> Result<(Arc<PanelState>, u16), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let _ = listener.set_nonblocking(true);
 
+    let loaded_prefs = load_prefs();
+    if !loaded_prefs.manual_ip.is_empty() {
+        telemetry::set_manual_sender_ip(loaded_prefs.manual_ip.clone());
+    }
     let st = Arc::new(PanelState {
         stop: AtomicBool::new(false),
         port: AtomicU16::new(port),
         last_ping_ms: AtomicU64::new(telemetry::uptime_ms().max(1)),
         close_requested_ms: AtomicU64::new(0),
         token: random_hex_token(),
-        prefs: Mutex::new(load_prefs()),
+        prefs: Mutex::new(loaded_prefs),
         last_diag: Mutex::new(None),
         worker: Mutex::new(None),
     });
@@ -220,7 +224,8 @@ fn server_loop(listener: TcpListener, st: Arc<PanelState>) {
                 let st_c = st.clone();
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-                handle_client(stream, &st_c);
+                // Spawn a short-lived worker so slow `/api/diagnostics` probes never stall `/api/state` or `/api/close`.
+                thread::spawn(move || handle_client(stream, &st_c));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(60));
@@ -481,17 +486,25 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
             let disc = telemetry::get_discovered_sender();
             let bridge = control_bridge::bridge_ui_snapshot();
             let scene_h = crate::inspect_obs_scene_health();
-            let preflight: Vec<_> = crate::run_obs_preflight_summary()
+            let preflight: Vec<_> = crate::run_obs_preflight_summary_with_health(Some(scene_h.clone()))
                 .into_iter()
                 .map(|c| json!({"label": c.name, "status": c.severity, "detail": c.detail}))
                 .collect();
             let vfx = crate::get_stream_voice_fx_config();
             let upd = updater::get_update_status();
             let prefs = st.prefs.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let sender_ip = if !prefs.manual_ip.is_empty() {
+            let manual_ip = telemetry::get_manual_sender_ip();
+            let sender_ip = if !manual_ip.is_empty() {
+                manual_ip.clone()
+            } else if !prefs.manual_ip.is_empty() {
                 prefs.manual_ip.clone()
             } else {
                 disc.ip.clone()
+            };
+            let sender_age_ms = if disc.last_seen_ms > 0 {
+                telemetry::uptime_ms().saturating_sub(disc.last_seen_ms)
+            } else {
+                u64::MAX
             };
             send_json(
                 &mut stream,
@@ -500,7 +513,11 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                     "ok": true,
                     "version": telemetry::PLUGIN_VERSION,
                     "sender_ip": sender_ip,
+                    "manual_ip": manual_ip,
+                    "sender_age_ms": if sender_age_ms == u64::MAX { serde_json::Value::Null } else { json!(sender_age_ms) },
                     "sender_hostname": disc.hostname,
+                    "discovery_error": telemetry::get_discovery_error(),
+                    "obs_exe_path": telemetry::host_exe_path().map(|p| p.display().to_string()).unwrap_or_default(),
                     "web_port": if disc.web_port > 0 { disc.web_port } else { pulselink_proto::DEFAULT_WEB_PORT },
                     "link_type": telemetry::detect_obs_link_type(),
                     "moonlight_conflict": scene_h.moonlight_found && scene_h.moonlight_audio_enabled,
@@ -570,25 +587,14 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                 return;
             }
             let norm = if ip.eq_ignore_ascii_case("auto") { String::new() } else { ip };
-            if !norm.is_empty() {
-                telemetry::record_discovered_sender(
-                    norm.clone(),
-                    "Manual IP".into(),
-                    pulselink_proto::DEFAULT_GAME_PORT,
-                    pulselink_proto::DEFAULT_CHAT_PORT,
-                    pulselink_proto::DEFAULT_MUSIC_PORT,
-                    pulselink_proto::DEFAULT_MIC_PORT,
-                    pulselink_proto::DEFAULT_RETURN_PORT,
-                    pulselink_proto::DEFAULT_WEB_PORT,
-                    "unknown".into(),
-                );
-            }
+            // Unified override: actually drives OBS audio/video sources without poisoning LAN discovery age!
+            telemetry::set_manual_sender_ip(norm.clone());
             {
                 let mut p = st.prefs.lock().unwrap_or_else(|e| e.into_inner());
-                p.manual_ip = norm;
+                p.manual_ip = norm.clone();
                 save_prefs(&p);
             }
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(&mut stream, "200 OK", json!({"ok": true, "manual_ip": norm}));
         }
         ("POST", "/api/setup") => {
             let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -641,6 +647,9 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
         }
         ("POST", "/api/bridge/pin") => match control_bridge::generate_pairing_pin() {
             Ok(pin) => send_json(&mut stream, "200 OK", json!({"ok": true, "pin": pin})),
+            Err(e) if e.contains("not listening") || e.contains("bind failed") => {
+                send_json(&mut stream, "503 Service Unavailable", json!({"ok": false, "error": e}))
+            }
             Err(e) => send_json(&mut stream, "429 Too Many Requests", json!({"ok": false, "error": e})),
         },
         ("POST", "/api/bridge/revoke") => {
@@ -699,14 +708,23 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
 fn format_diag_report(rep: &telemetry::DiagnosticsReport, full: bool) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "PulseLune OBS Diagnostics v{}\nDiagnosis: {}\nSender: {} ({})\nTCP Studio :{}: {} (RTT: {:?})\n",
+        "PulseLune OBS Diagnostics v{}\nDiagnosis: {}\nSender: {} ({})\nTCP Studio :{}: {} (HTTP {}, RTT: {:?})\nBridge TCP :{}: {} {}\nDiscovery UDP :{}: {}\nNetwork Public Profile: {} | OBS UDP Rule: {} | Firewall Risk: {}\n",
         telemetry::PLUGIN_VERSION,
         rep.diagnosis_code,
         rep.sender_ip,
         rep.sender_hostname,
         rep.tcp_port,
         if rep.tcp_studio_ok { "OK" } else { "FAIL" },
-        rep.tcp_rtt_ms
+        rep.tcp_http_status,
+        rep.tcp_rtt_ms,
+        rep.bridge_port,
+        if rep.bridge_listening { "LISTENING" } else { "OFFLINE" },
+        rep.bridge_error,
+        rep.discovery_port,
+        if rep.discovery_error.is_empty() { "OK" } else { &rep.discovery_error },
+        rep.any_public_profile,
+        rep.has_obs_udp_rule,
+        rep.firewall_risk
     ));
     out.push_str(&format!("Recommendation (TH): {}\nRecommendation (EN): {}\n", rep.recommendation_th, rep.recommendation_en));
     for b in &rep.buses {

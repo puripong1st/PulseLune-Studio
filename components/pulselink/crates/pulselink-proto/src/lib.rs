@@ -3,7 +3,7 @@
 //! - `PLK1`: 48 kHz 16-bit PCM (5.0 ms = 240 samples/frame) + optional XOR-2 FEC parity
 //! - `PLKH`: Outbound OBS -> Sender heartbeat + RTT timestamp echo (punches Public Wi-Fi Firewall)
 //! - `PLKP`: Sender -> OBS pong carrying echoed timestamp for millisecond RTT calculation
-//! - `PLKD`: LAN Auto-Discovery UDP broadcast beacon (port 48209)
+//! - `PLKD`: LAN Auto-Discovery UDP broadcast beacon (port 48309)
 
 pub const MAGIC_AUDIO: [u8; 4] = *b"PLK1";
 pub const MAGIC_HELLO: [u8; 4] = *b"PLKH";
@@ -166,18 +166,63 @@ pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
                 sin_zero: [0; 8],
             };
             if bind(raw, &addr, std::mem::size_of::<SockAddrIn>() as i32) == 0 {
-                return Some(std::net::UdpSocket::from_raw_socket(raw as u64));
+                let sock = std::net::UdpSocket::from_raw_socket(raw as u64);
+                disable_udp_connreset(&sock);
+                return Some(sock);
             }
             let _ = closesocket(raw);
         }
     }
-    std::net::UdpSocket::bind(("0.0.0.0", port)).ok()
+    let sock = std::net::UdpSocket::bind(("0.0.0.0", port)).ok()?;
+    disable_udp_connreset(&sock);
+    Some(sock)
 }
 
 #[cfg(not(windows))]
 pub fn bind_discovery_udp_reuse(port: u16) -> Option<std::net::UdpSocket> {
     std::net::UdpSocket::bind(("0.0.0.0", port)).ok()
 }
+
+/// Disable Windows `WSAECONNRESET` (10054) on UDP sockets so ICMP Port Unreachable
+/// from an offline peer or loopback probe never aborts `recv_from` drain loops.
+#[cfg(windows)]
+pub fn disable_udp_connreset(sock: &std::net::UdpSocket) {
+    use std::os::windows::io::AsRawSocket;
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn WSAIoctl(
+            s: usize,
+            dw_io_control_code: u32,
+            lpv_in_buffer: *const u8,
+            cb_in_buffer: u32,
+            lpv_out_buffer: *mut u8,
+            cb_out_buffer: u32,
+            lpcb_bytes_returned: *mut u32,
+            lp_overlapped: *mut std::ffi::c_void,
+            lp_completion_routine: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+    const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
+    let enable: i32 = 0;
+    let mut returned: u32 = 0;
+    let raw = sock.as_raw_socket() as usize;
+    unsafe {
+        let _ = WSAIoctl(
+            raw,
+            SIO_UDP_CONNRESET,
+            (&enable as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn disable_udp_connreset(_sock: &std::net::UdpSocket) {}
 
 /// Enlarge UDP kernel socket send/receive buffers (critical for 1080p/1440p IDR keyframes
 /// so bursty video shards never drop or trigger `WSAEWOULDBLOCK` disconnects on Windows).
@@ -200,6 +245,7 @@ pub fn tune_video_udp_socket(sock: &std::net::UdpSocket, snd_bytes: i32, rcv_byt
             let _ = setsockopt(raw, SOL_SOCKET, SO_RCVBUF, (&rcv_bytes as *const i32).cast(), 4);
         }
     }
+    disable_udp_connreset(sock);
 }
 
 #[cfg(not(windows))]

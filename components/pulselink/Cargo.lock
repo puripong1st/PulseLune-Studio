@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "pulselink-dsp"
-version = "3.4.4"
+version = "3.4.5"
 dependencies = [
  "nnnoiseless",
  "serde",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "pulselink-obs"
-version = "3.4.4"
+version = "3.4.5"
 dependencies = [
  "pulselink-dsp",
  "pulselink-proto",
@@ -406,11 +406,11 @@ dependencies = [
 
 [[package]]
 name = "pulselink-proto"
-version = "3.4.4"
+version = "3.4.5"
 
 [[package]]
 name = "pulselink-studio"
-version = "3.4.4"
+version = "3.4.5"
 dependencies = [
  "jpeg-encoder",
  "pulselink-dsp",

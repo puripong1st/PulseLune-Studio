@@ -1,7 +1,8 @@
 //! Zero-Allocation Lock-Free Telemetry, Test Tone Trigger & Active Network Diagnostics for PulseLink OBS Plugin.
 
 use pulselink_proto::{
-    decode_discovery_beacon, decode_pong, encode_discovery_beacon_v2, encode_hello_with_flags,
+    bind_discovery_udp_reuse, decode_discovery_beacon, decode_pong, disable_udp_connreset,
+    discovery_broadcast_targets, encode_discovery_beacon_v2, encode_hello_with_flags,
     DEFAULT_CHAT_PORT, DEFAULT_DISCOVERY_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT,
     DEFAULT_MUSIC_PORT, DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, HELLO_FLAG_WIFI,
 };
@@ -26,16 +27,18 @@ const IF_TYPE_IEEE80211: u32 = 71;
 /// Pure-Win32 zero-spawn detection of whether this Streaming OBS PC is on Wi-Fi or wired LAN.
 pub fn detect_obs_link_type() -> &'static str {
     unsafe {
-        let mut if_idx = 0u32;
-        if GetBestInterface(0x0808_0808, &mut if_idx) == 0 {
-            let mut row: MIB_IFROW = std::mem::zeroed();
-            row.dwIndex = if_idx;
-            if GetIfEntry(&mut row) == 0 {
-                return match row.dwType {
-                    IF_TYPE_IEEE80211 => "wifi",
-                    IF_TYPE_ETHERNET_CSMACD => "lan",
-                    _ => "unknown",
-                };
+        for dest in [0x0808_0808u32, 0x0101_A8C0u32, 0x0100_000Au32, 0x0100_10ACu32] {
+            let mut if_idx = 0u32;
+            if GetBestInterface(dest, &mut if_idx) == 0 {
+                let mut row: MIB_IFROW = std::mem::zeroed();
+                row.dwIndex = if_idx;
+                if GetIfEntry(&mut row) == 0 {
+                    return match row.dwType {
+                        IF_TYPE_IEEE80211 => "wifi",
+                        IF_TYPE_ETHERNET_CSMACD => "lan",
+                        _ => continue,
+                    };
+                }
             }
         }
     }
@@ -88,6 +91,52 @@ pub struct DiscoveredSender {
 }
 
 static DISCOVERED_SENDER: OnceLock<Mutex<DiscoveredSender>> = OnceLock::new();
+static MANUAL_OVERRIDE_IP: OnceLock<Mutex<String>> = OnceLock::new();
+static DISCOVERY_BIND_ERR: OnceLock<Mutex<String>> = OnceLock::new();
+
+pub fn set_discovery_error(msg: String) {
+    if let Ok(mut g) = DISCOVERY_BIND_ERR.get_or_init(|| Mutex::new(String::new())).lock() {
+        *g = msg;
+    }
+}
+
+pub fn get_discovery_error() -> String {
+    DISCOVERY_BIND_ERR
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn set_manual_sender_ip(ip: String) {
+    if let Ok(mut g) = MANUAL_OVERRIDE_IP.get_or_init(|| Mutex::new(String::new())).lock() {
+        *g = ip.trim().to_string();
+    }
+}
+
+pub fn get_manual_sender_ip() -> String {
+    MANUAL_OVERRIDE_IP
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+/// Active local IPv4 probe across common LAN gateways (works offline / air-gapped too).
+pub fn detect_obs_lan_ip() -> String {
+    for probe in ["8.8.8.8:80", "192.168.1.1:80", "10.0.0.1:80", "172.16.0.1:80"] {
+        if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(probe).is_ok() {
+                if let Ok(addr) = sock.local_addr() {
+                    if !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
+                        return addr.ip().to_string();
+                    }
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
 
 fn sender_slot() -> &'static Mutex<DiscoveredSender> {
     DISCOVERED_SENDER.get_or_init(|| {
@@ -167,6 +216,7 @@ pub struct AudioSourceMetrics {
     pub last_pong_ms: AtomicU64,
     pub last_rx_ms: AtomicU64,
     pub test_tone_req: AtomicBool,
+    pub last_bind_error: Mutex<String>,
 }
 
 impl AudioSourceMetrics {
@@ -187,6 +237,7 @@ impl AudioSourceMetrics {
             last_pong_ms: AtomicU64::new(0),
             last_rx_ms: AtomicU64::new(0),
             test_tone_req: AtomicBool::new(false),
+            last_bind_error: Mutex::new(String::new()),
         })
     }
 }
@@ -236,6 +287,7 @@ pub struct CamSourceMetrics {
     pub frame_interval_avg_us: AtomicU32,
     pub frame_interval_max_us: AtomicU32,
     pub last_frame_ms: AtomicU64,
+    pub last_error: Mutex<String>,
 }
 
 impl CamSourceMetrics {
@@ -261,6 +313,7 @@ impl CamSourceMetrics {
             frame_interval_avg_us: AtomicU32::new(0),
             frame_interval_max_us: AtomicU32::new(0),
             last_frame_ms: AtomicU64::new(0),
+            last_error: Mutex::new(String::new()),
         })
     }
 }
@@ -431,6 +484,7 @@ pub struct CamSourceSnapshot {
     pub frame_interval_avg_us: u32,
     pub frame_interval_max_us: u32,
     pub last_frame_ms: u64,
+    pub last_error: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -564,6 +618,7 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                     frame_interval_avg_us: m.frame_interval_avg_us.load(Ordering::Relaxed),
                     frame_interval_max_us: m.frame_interval_max_us.load(Ordering::Relaxed),
                     last_frame_ms: m.last_frame_ms.load(Ordering::Relaxed),
+                    last_error: m.last_error.lock().map(|g| g.clone()).unwrap_or_default(),
                 })
                 .collect()
         })
@@ -627,7 +682,19 @@ pub struct DiagnosticsReport {
     pub discovery_ok: bool,
     pub tcp_studio_ok: bool,
     pub tcp_port: u16,
+    pub tcp_http_status: u16,
     pub tcp_rtt_ms: Option<f32>,
+    pub bridge_listening: bool,
+    pub bridge_port: u16,
+    pub bridge_error: String,
+    pub discovery_port: u16,
+    pub discovery_error: String,
+    pub obs_exe_path: String,
+    pub network_profiles: Vec<serde_json::Value>,
+    pub any_public_profile: bool,
+    pub has_obs_udp_rule: bool,
+    pub has_public_fw_rule: bool,
+    pub firewall_risk: bool,
     pub studio_version: String,
     pub studio_link_type: String,
     pub studio_frame_ms: u32,
@@ -971,18 +1038,32 @@ pub fn diagnosis_label(code: &str, th: bool) -> &'static str {
 }
 
 /// Active burst LAN discovery if no sender was seen in the last 6 seconds.
+/// Binds with `SO_REUSEADDR` on port 48309 (or receives unicast replies from sender) so beacons never get missed.
 fn ensure_sender_discovery() -> DiscoveredSender {
+    let manual = get_manual_sender_ip();
     let mut cur = get_discovered_sender();
     let now = uptime_ms();
+    if !manual.is_empty() {
+        cur.ip = manual;
+        if cur.hostname.is_empty() {
+            cur.hostname = "Manual IP".to_string();
+        }
+        return cur;
+    }
     if !cur.ip.is_empty() && cur.last_seen_ms > 0 && now.saturating_sub(cur.last_seen_ms) < 6000 {
         return cur;
     }
 
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+    let sock_opt = bind_discovery_udp_reuse(DEFAULT_DISCOVERY_PORT)
+        .or_else(|| UdpSocket::bind("0.0.0.0:0").ok());
+    if let Some(sock) = sock_opt {
+        disable_udp_connreset(&sock);
         let _ = sock.set_broadcast(true);
         let _ = sock.set_read_timeout(Some(Duration::from_millis(80)));
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OBS-PC".to_string());
         let link = detect_obs_link_type();
+        let lan_ip = detect_obs_lan_ip();
+        let targets = discovery_broadcast_targets(&lan_ip, DEFAULT_DISCOVERY_PORT);
         let beacon = encode_discovery_beacon_v2(
             "obs",
             &host,
@@ -994,34 +1075,38 @@ fn ensure_sender_discovery() -> DiscoveredSender {
             DEFAULT_RETURN_PORT,
             link,
         );
-        let _ = sock.send_to(&beacon, ("255.255.255.255", DEFAULT_DISCOVERY_PORT));
-        let _ = sock.send_to(&beacon, ("127.0.0.1", DEFAULT_DISCOVERY_PORT));
-        let deadline = Instant::now() + Duration::from_millis(320);
+        for addr in &targets {
+            let _ = sock.send_to(&beacon, addr);
+        }
+        let deadline = Instant::now() + Duration::from_millis(450);
         let mut rx = [0u8; 256];
         while Instant::now() < deadline {
-            if let Ok((n, src)) = sock.recv_from(&mut rx) {
-                if let Some(b) = decode_discovery_beacon(&rx[..n]) {
-                    if b.role == "sender" {
-                        record_discovered_sender(
-                            src.ip().to_string(),
-                            b.hostname,
-                            b.game_port,
-                            b.chat_port,
-                            b.music_port,
-                            b.mic_port,
-                            b.return_port,
-                            b.web_port,
-                            b.link_type,
-                        );
-                        break;
+            match sock.recv_from(&mut rx) {
+                Ok((n, src)) => {
+                    if let Some(b) = decode_discovery_beacon(&rx[..n]) {
+                        if b.role == "sender" {
+                            record_discovered_sender(
+                                src.ip().to_string(),
+                                b.hostname,
+                                b.game_port,
+                                b.chat_port,
+                                b.music_port,
+                                b.mic_port,
+                                b.return_port,
+                                b.web_port,
+                                b.link_type,
+                            );
+                            break;
+                        }
                     }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                Err(_) => continue,
             }
         }
     }
 
-    cur = get_discovered_sender();
-    cur
+    get_discovered_sender()
 }
 
 pub(crate) fn probe_udp_port_rtt(ip: &str, port: u16) -> Option<f32> {
@@ -1030,27 +1115,34 @@ pub(crate) fn probe_udp_port_rtt(ip: &str, port: u16) -> Option<f32> {
     }
     let addr: SocketAddr = format!("{ip}:{port}").to_socket_addrs().ok()?.next()?;
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    disable_udp_connreset(&sock);
     let _ = sock.set_read_timeout(Some(Duration::from_millis(180)));
 
     // Try up to 2 quick non-intrusive probes (bus_id 0xFE = diagnostic ping, never hijacks live OBS peer!)
     let mut rx = [0u8; 64];
     for _ in 0..2 {
         let t0 = Instant::now();
-        let ts_us = uptime_ms() * 1000;
+        let ts_us = uptime_ms() * 1000 + (t0.elapsed().as_micros() as u64);
         let flags = if is_obs_on_wifi() { HELLO_FLAG_WIFI } else { 0 };
         let pkt = encode_hello_with_flags(0xFE, flags, ts_us);
         if sock.send_to(&pkt, addr).is_err() {
             return None;
         }
-        let deadline = Instant::now() + Duration::from_millis(200);
+        let deadline = Instant::now() + Duration::from_millis(220);
         while Instant::now() < deadline {
             match sock.recv_from(&mut rx) {
-                Ok((n, _)) => {
-                    if decode_pong(&rx[..n]).is_some() {
-                        let rtt = (t0.elapsed().as_micros() as f32) / 1000.0;
-                        return Some((rtt * 100.0).round() / 100.0);
+                Ok((n, src)) => {
+                    if src.ip() != addr.ip() {
+                        continue;
+                    }
+                    if let Some((_bus, echoed)) = decode_pong(&rx[..n]) {
+                        if echoed == ts_us {
+                            let rtt = (t0.elapsed().as_micros() as f32) / 1000.0;
+                            return Some((rtt * 100.0).round() / 100.0);
+                        }
                     }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
                 Err(_) => break,
             }
         }
@@ -1058,27 +1150,67 @@ pub(crate) fn probe_udp_port_rtt(ip: &str, port: u16) -> Option<f32> {
     None
 }
 
-fn probe_tcp_studio(ip: &str, port: u16) -> (bool, Option<f32>, String, String, u32, bool) {
+fn query_obs_windows_firewall() -> (Vec<serde_json::Value>, bool, bool, bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps = "$p = @(Get-NetConnectionProfile | Where-Object { $_.IPv4Connectivity -ne 'Disconnected' } | ForEach-Object { @{name=$_.Name; alias=$_.InterfaceAlias; category=[string]$_.NetworkCategory} }); \
+                  $r = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'PulseLune*' -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' } | ForEach-Object { $af=$_ | Get-NetFirewallApplicationFilter; $pf=$_ | Get-NetFirewallPortFilter; @{name=$_.DisplayName; profile=[string]$_.Profile; action=[string]$_.Action; proto=[string]$pf.Protocol; prog=[string]$af.Program} }); \
+                  @{profiles=$p; rules=$r} | ConvertTo-Json -Compress -Depth 3";
+        if let Ok(out) = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                    let profiles = v["profiles"].as_array().cloned().unwrap_or_default();
+                    let rules = v["rules"].as_array().cloned().unwrap_or_default();
+                    let any_public = profiles
+                        .iter()
+                        .any(|p| p["category"].as_str().is_some_and(|c| c.eq_ignore_ascii_case("Public")));
+                    let has_public_rule = rules.iter().any(|r| {
+                        r["action"].as_str() == Some("Allow")
+                            && r["profile"].as_str().is_some_and(|pr| {
+                                pr.contains("Public") || pr.eq_ignore_ascii_case("Any")
+                            })
+                    });
+                    let has_obs_udp = rules.iter().any(|r| {
+                        r["action"].as_str() == Some("Allow")
+                            && r["proto"].as_str().is_some_and(|pr| pr.eq_ignore_ascii_case("UDP"))
+                            && r["prog"].as_str().is_some_and(|pg| pg.to_ascii_lowercase().contains("obs64.exe"))
+                    });
+                    let risk = rules.is_empty() || (any_public && !has_public_rule) || !has_obs_udp;
+                    return (profiles, any_public, has_obs_udp, has_public_rule || !risk);
+                }
+            }
+        }
+    }
+    (Vec::new(), false, false, false)
+}
+
+fn probe_tcp_studio(ip: &str, port: u16) -> (bool, u16, Option<f32>, String, String, u32, bool) {
     if ip.is_empty() {
-        return (false, None, String::new(), String::new(), 0, false);
+        return (false, 0, None, String::new(), String::new(), 0, false);
     }
     let Some(addr) = format!("{ip}:{port}")
         .to_socket_addrs()
         .ok()
         .and_then(|mut it| it.next())
     else {
-        return (false, None, String::new(), String::new(), 0, false);
+        return (false, 0, None, String::new(), String::new(), 0, false);
     };
     let t0 = Instant::now();
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(600)) else {
-        return (false, None, String::new(), String::new(), 0, false);
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(700)) else {
+        return (false, 0, None, String::new(), String::new(), 0, false);
     };
     let rtt = ((t0.elapsed().as_micros() as f32) / 1000.0 * 100.0).round() / 100.0;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
     let req = format!("GET /api/state HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
-        return (true, Some(rtt), String::new(), String::new(), 0, false);
+        return (false, 0, Some(rtt), String::new(), String::new(), 0, false);
     }
     let mut raw = Vec::with_capacity(8192);
     let mut buf = [0u8; 2048];
@@ -1090,39 +1222,48 @@ fn probe_tcp_studio(ip: &str, port: u16) -> (bool, Option<f32>, String, String, 
         }
     }
     let txt = String::from_utf8_lossy(&raw);
+    let status_code = txt
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .unwrap_or(0);
+    let http_ok = status_code == 200;
     let body = txt.split("\r\n\r\n").nth(1).unwrap_or("");
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
-        let ver = v
-            .get("version")
-            .or_else(|| v.get("app_version"))
-            .and_then(|x| x.as_str())
-            .map(|s| {
-                if s.starts_with('v') {
-                    s.to_string()
-                } else {
-                    format!("v{s}")
-                }
-            })
-            .unwrap_or_default();
-        let link = v
-            .get("companion")
-            .and_then(|c| c.get("detected_link_type"))
-            .or_else(|| v.get("config").and_then(|c| c.get("network_mode")))
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        let fms = v
-            .get("config")
-            .and_then(|c| c.get("frame_ms"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0) as u32;
-        let streaming = v
-            .get("streaming")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(false);
-        return (true, Some(rtt), ver, link, fms, streaming);
+    if http_ok {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+            let ver = v
+                .get("version")
+                .or_else(|| v.get("app_version"))
+                .and_then(|x| x.as_str())
+                .map(|s| {
+                    if s.starts_with('v') {
+                        s.to_string()
+                    } else {
+                        format!("v{s}")
+                    }
+                })
+                .unwrap_or_default();
+            let link = v
+                .get("companion")
+                .and_then(|c| c.get("detected_link_type"))
+                .or_else(|| v.get("config").and_then(|c| c.get("network_mode")))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let fms = v
+                .get("config")
+                .and_then(|c| c.get("frame_ms"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0) as u32;
+            let streaming = v
+                .get("streaming")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            return (true, status_code, Some(rtt), ver, link, fms, streaming);
+        }
     }
-    (true, Some(rtt), String::new(), String::new(), 0, false)
+    (http_ok, status_code, Some(rtt), String::new(), String::new(), 0, false)
 }
 
 pub fn run_diagnostics() -> DiagnosticsReport {
@@ -1135,16 +1276,22 @@ pub fn run_diagnostics() -> DiagnosticsReport {
         "127.0.0.1".to_string()
     };
 
-    let (tcp_ok, tcp_rtt_ms, studio_version, studio_link_type, studio_frame_ms, studio_streaming) =
+    let (tcp_ok, tcp_http_status, tcp_rtt_ms, studio_version, studio_link_type, studio_frame_ms, studio_streaming) =
         probe_tcp_studio(&probe_ip, sender.web_port);
 
-    if !discovery_ok && tcp_ok {
+    if !discovery_ok && (tcp_ok || tcp_http_status == 403) {
         sender.ip = "127.0.0.1".to_string();
         if sender.hostname.is_empty() {
             sender.hostname = "This PC (Localhost)".to_string();
         }
         discovery_ok = true;
     }
+
+    let (network_profiles, any_public_profile, has_obs_udp_rule, fw_ok) = query_obs_windows_firewall();
+    let has_public_fw_rule = fw_ok && !any_public_profile || (any_public_profile && fw_ok);
+    let firewall_risk = any_public_profile && !fw_ok || !has_obs_udp_rule;
+    let bridge = crate::control_bridge::bridge_ui_snapshot();
+    let disc_err = get_discovery_error();
 
     let (audio_snaps, cam_snaps) = snapshot_sources();
     let return_snaps = snapshot_return_filters();
@@ -1234,7 +1381,19 @@ pub fn run_diagnostics() -> DiagnosticsReport {
         discovery_ok,
         tcp_studio_ok: tcp_ok,
         tcp_port: sender.web_port,
+        tcp_http_status,
         tcp_rtt_ms,
+        bridge_listening: bridge.listening,
+        bridge_port: bridge.port,
+        bridge_error: bridge.last_error,
+        discovery_port: DEFAULT_DISCOVERY_PORT,
+        discovery_error: disc_err,
+        obs_exe_path: host_exe_path().map(|p| p.display().to_string()).unwrap_or_default(),
+        network_profiles,
+        any_public_profile,
+        has_obs_udp_rule,
+        has_public_fw_rule,
+        firewall_risk,
         studio_version,
         studio_link_type,
         studio_frame_ms,
