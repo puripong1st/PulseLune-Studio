@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#-ดาวน์โหลด"><strong>ดาวน์โหลด v3.3.0</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-ดาวน์โหลด"><strong>ดาวน์โหลด v3.4.0</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-ภาพหน้าจอจริง">ภาพหน้าจอ</a> &nbsp;&bull;&nbsp;
   <a href="#-เทียบกับวิธีอื่น">ตารางเทียบ</a> &nbsp;&bull;&nbsp;
   <a href="#-ผลวัดประสิทธิภาพจริง">ผลทดสอบ</a> &nbsp;&bull;&nbsp;
@@ -52,14 +52,18 @@
 
 ---
 
-## ✨ สิ่งใหม่ใน `v3.3.0`
+## ✨ สิ่งใหม่ใน `v3.4.0`
 
-- **อัปเกรด UX/UI เต็มรูปแบบ (ผลประเมิน `63.0 → 100.0 / 100`):** บันทึกสวิตช์/Dropdown/Preset ทันที (รวมโหมดซ่อนกล้องดับทันที), แถบ `"ยังไม่บันทึก · บันทึก / ยกเลิก"` + `beforeunload` เฉพาะช่องกรอกข้อความ/ตัวเลข (รวม Discard รีโหลด Deck Editor), แถบเช็กความพร้อมก่อนไลฟ์ 4 ช่อง, ปุ่มสลับภาษา `TH | EN` และคีย์ลัด `?`, ปุ่มไมค์ปุ่มเดียวเปลี่ยนสถานะ, ขีด 100% + สเกล `0% / 100% / 200%` (`12px`) ครบ 4 ช่องเหนือ fold, ค้นหา/ลบแอปเก่าพร้อม Undo toast, ปุ่มปรับค่าแนะนำพร้อมสรุปยืนยัน และ `l10n.js` **`485` คีย์ (`0` ซ้ำ)**
-- **Smart 6-Key Mobile Deck (`schema: 2`):** ยุบ 12 ปุ่มซ้ำซ้อนเหลือหน้า **`คุมสตรีม` 6 ปุ่ม** (`3×2` `fit-6` พอดีจอทั้งแนวตั้ง/แนวนอน ไม่ตัดขอบ) + หน้า **`โปรไฟล์` 4 ปุ่ม**, ไอคอนแยกชัดเจน, แตะสถานะ `Sender`/`OBS` เพื่อดูรายละเอียดหรือยกเลิกจับคู่ และยืนยันก่อนเริ่ม/หยุดไลฟ์หรือหยุดอัดคลิป
-- **High-Resolution 60fps Frame Pacing:** เปลี่ยนจาก `std::thread::sleep` ใน `screen.rs` เป็น Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` แบบ monotonic deadline และปรับ `h264_mf.rs` `CODECAPI_AVEncCommonQualityVsSpeed` จาก `65` → `40` เพื่อลดเวลาเข้ารหัสบน iGPU
-- **ล้างไฟล์ไม่ได้ใช้และลดขนาด Repo/Binary (`v3.2.2` รวมส่งมอบในรุ่นนี้):** ลบ 251 ไฟล์ที่ไม่ได้ใช้ออกจาก GitHub (`381 → 130` ไฟล์) และลบ dead routes ใน `server.rs` พร้อมคง `LICENSE-Moonlight.txt` และ `LICENSE-PulseLink.txt` ครบ
+- **แก้ภาพแชร์จอใน OBS แลคทุกระดับความละเอียด (`720p–4K`, `30–120 fps`):**
+  - **OBS D3D11 / DXVA Hardware Decode (`video_decoder.rs`):** สร้าง D3D11 device + `IMFDXGIDeviceManager` + `MFT_MESSAGE_SET_D3D_MANAGER` รองรับ Async HW MFT + `DecHiResTimer` (`400 us`), `GetBufferByIndex(0)`, staging texture ใช้ซ้ำ และ fast-path `copy_nv12_plane` (`is_hardware=true`, `drain_dropped=0`)
+  - **ตรวจ HEVC ก่อนเจรจาจริง (`obs/src/lib.rs`, `screen.rs`):** ทดสอบเปิด `HEVC` decoder MFT แบบ lazy ครั้งเดียวก่อนส่ง `X-PulseLune-HEVC: 1`; หากเครื่องสตรีมไม่มี HEVC Video Extensions จะส่ง `0` และเลือก **Zero-Copy HW H.264 (`1440p120 = 109.1 enc / 118.9 dec fps`)** แทนการค้างหรือตกไปใช้ CPU JPEG
+  - **ปรับจูน Sender, Protocol & Pacing (`h264_mf.rs`, `screen.rs`, `server.rs`, `pulselink-proto`):** แก้บั๊ก `CODECAPI_AVEncCommonBufferSize` ใหญ่เกิน 8 เท่า, `OPTIMAL_SPEED`, `QualityVsSpeed=15`, `MaxNumRefFrame=1`, H.264 Level 5.2, NV12 ring 6 ช่อง, `direct_view_cache`, `MfHiResTimer` (`500 us`), ตัด double-wait `AcquireNextFrame`, Pacing burst LAN (`65 Mbps` cap), `MAX_POOL=2048` / 6 in-flight / XOR u64, Smart PLI (`drop_streak >= 2`, `280 ms` cooldown), monotonic OBS `ts_ns`, และ `/api/screen/config` bump `config_version` ทุกครั้ง
+- **ออกแบบหน้าต่างปลั๊กอิน OBS Studio ใหม่ทั้งหมด (`tools_panel.rs`, `tools_ui.html`):**
+  - เปลี่ยนจาก Win32 GDI เดิม (93 KB) เป็น **On-Demand Loopback `127.0.0.1:48287` + Edge/Chrome `--app`** — **ไม่เปิดเธรดหรือพอร์ตตอน `obs_module_load()`**, Token `BCryptGenRandom` 128-bit, กัน `Host`/`Origin`, ปิดเอง `1.2 วิ` หลังปิดหน้าต่าง / `30 วิ` idle
+  - ธีม **60:30:10 Obsidian** (`0 blur`, `0 emoji`, ฟอนต์ `Sarabun` ออฟไลน์ TH/EN) แยก **5 แท็บ** (`ภาพรวม`, `วิดีโอ & ความลื่น` กราฟ 60 วิสด, `เสียง 4-Bus` ปรับ Sync Offset inline + VoiceFX, `จับคู่ & Deck`, `ตรวจระบบ` คัดลอกคำสั่ง Firewall + บันทึก `.txt`)
+  - อัปเกรด **`obs_source_properties`** (pure C ABI OBS 30–34+): โชว์พอร์ตใน `bus_preset`, ซ่อน `custom_port` อัตโนมัติ, slider `jitter_ms` พร้อมหน่วย ` ms`, tooltip และ `OBS_TEXT_INFO`
 
-ดูประวัติรุ่นเก่าทั้งหมด (`v3.2.2` → `0.3.0`) ได้ที่ **[`CHANGELOG.md`](CHANGELOG.md)**
+ดูประวัติรุ่นเก่าทั้งหมด (`v3.3.0` → `0.3.0`) ได้ที่ **[`CHANGELOG.md`](CHANGELOG.md)**
 
 ---
 
@@ -107,11 +111,30 @@
 </table>
 </div>
 
+### หน้าต่างปลั๊กอิน OBS Studio (`Tools → PulseLune Settings`)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/obs-plugin-overview.png" alt="หน้าต่างปลั๊กอิน OBS Studio — ตั้งค่าด่วน 1 คลิก, ค้นหา Gaming PC อัตโนมัติ และเช็กความพร้อมก่อนไลฟ์" width="100%" /><br />
+      <sub><strong>ตั้งค่าด่วน 1 คลิก &amp; ภาพรวม</strong> — ค้นหาเครื่องเกมอัตโนมัติและสร้าง Source ครบชุด</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/obs-plugin-video.png" alt="หน้าต่างปลั๊กอิน OBS Studio — กราฟ FPS, Decode ms และ Max Frame Gap สด 60 วินาที" width="100%" /><br />
+      <sub><strong>วิดีโอ &amp; ความลื่นไหล</strong> — กราฟ 60 วิ, สถานะ HW GPU และตัวนับ FEC / PLI / Dropped</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/obs-plugin-audio.png" alt="หน้าต่างปลั๊กอิน OBS Studio — เสียง 4-Bus, RTT, FEC, ASRC drift, Sync Offset และ VoiceFX" width="100%" /><br />
+      <sub><strong>เสียง 4-Bus &amp; VoiceFX</strong> — แสดงครบทุกช่อง ปรับ Sync Offset และย้าย RNNoise มาทำบน OBS</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 🆚 เทียบกับวิธีอื่น
 
-| ความสามารถ | **PulseLune Studio `v3.3.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+| ความสามารถ | **PulseLune Studio `v3.4.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|
 | **ราคา / ลิขสิทธิ์** | **ฟรี · MIT** | ~5,000–15,000 บาท | ฟรี (runtime หนัก) | บริจาค / ซื้อแพ็กเพิ่ม | ฟรี (GPLv3 + MIT, 2 โปรแกรม) |
 | **ต้องซื้อ Capture Card ไหม?** | **ไม่ต้อง** | ต้องซื้อ (อาจกระทบ VRR/DSC) | ไม่ต้อง | ไม่ต้อง (มีแต่เสียง) | ไม่ต้อง |
@@ -144,23 +167,44 @@
 
 ---
 
+### ผลเมทริกซ์วิดีโอ `v3.4.0` (รันซ้ำได้ด้วย `python scripts/bench-video-matrix.py`)
+
+วัดบน **Intel Core i5-12500H 12C/16T · RAM ~8 GB · Intel UHD Graphics · Windows 11 Build 26200**:
+
+| โหมด | Enc FPS (ส่งครบ) | Enc p50/p95 ms | Mbps | Dec HW | Dec FPS | Dec p50/p95 ms | Drain | สถานะ |
+|---|---:|---:|---:|:---:|---:|---:|---:|:---:|
+| `h264_1280x720_60` | `58.2` (`90/90`) | `6.06 / 8.13` | `8.7` | `True` | `152.7` | `6.32 / 8.63` | `0` | **PASS** |
+| `h264_1280x720_120` | `113.6` (`120/120`) | `5.43 / 6.55` | `11.4` | `True` | `230.0` | `3.99 / 5.98` | `0` | **PASS** |
+| `h264_1920x1080_60` | `58.4` (`90/90`) | `7.47 / 10.44` | `18.7` | `True` | `129.1` | `7.63 / 12.57` | `0` | **PASS** |
+| `h264_1920x1080_120` | `114.3` (`120/120`) | `6.28 / 8.20` | `25.2` | `True` | `162.6` | `5.93 / 9.47` | `0` | **PASS** |
+| `h264_2560x1440_60` | `58.3` (`90/90`) | `12.84 / 15.43` | `33.1` | `True` | `117.0` | `7.66 / 16.53` | `0` | **PASS** |
+| `h264_2560x1440_120` | `109.1` (`120/120`) | `9.01 / 10.04` | `41.8` | `True` | `118.9` | `8.07 / 9.97` | `0` | **PASS** |
+| `h264_3840x2160_30` | `29.7` (`90/90`) | `21.22 / 23.03` | `45.1` | `True` | `58.2` | `16.09 / 28.81` | `0` | **PASS** |
+| `h264_3840x2160_60` | `47.5` (`90/90`) | `20.80 / 24.02` | `42.0` | `True` | `53.5` | `17.60 / 28.74` | `0` | **HW-CAPPED** (iGPU) |
+| `hevc_2560x1440_120` | `111.4` (`120/120`) | `7.95 / 9.72` | `32.0` | — | — | — | — | **Enc PASS** (เครื่องไม่มี HEVC Ext) |
+| `hevc_3840x2160_30` | `30.0` (`90/90`) | `8.46 / 10.66` | `34.2` | — | — | — | — | **Enc PASS** (เครื่องไม่มี HEVC Ext) |
+| `hevc_3840x2160_60` | `52.4` (`90/90`) | `18.43 / 24.05` | `34.7` | — | — | — | — | **HW-CAPPED** (iGPU) |
+
+- **UDP XOR-FEC (`500 KB` @ loss `2.0%`, `fec_k=8`):** `470` shards → encode `191–304 us`, กู้คืน `9` shards ใน `300–377 us` (`ok=true`)
+- **ข้อสังเกต HEVC:** เครื่องพัฒนานี้ยังไม่มี Microsoft HEVC Video Extensions (`No Hevc decoder MFT found`) — `v3.4.0` จึงตรวจอัตโนมัติแล้วส่ง `X-PulseLune-HEVC: 0` เพื่อสลับไปใช้ **Zero-Copy HW H.264** อย่างลื่นไหลอัตโนมัติ (การ์ดจอแยก/เครื่องที่มี HEVC Ext ใช้ HEVC ได้ปกติ)
+
 ## ⬇️ ดาวน์โหลด
 
-ดาวน์โหลดรุ่น **`v3.3.0`** ได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)**:
+ดาวน์โหลดรุ่น **`v3.4.0`** ได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)**:
 
 | ไฟล์ | การใช้งาน | ตรวจสอบความถูกต้อง |
 |---|---|---|
-| **`PulseLune-Studio-3.3.0-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (Obsidian Dark · การ์ดเลือกบทบาท 3 แบบ · ตั้ง Firewall อัตโนมัติ) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`PulseLune-Studio-3.4.0-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (Obsidian Dark · การ์ดเลือกบทบาท 3 แบบ · ตั้ง Firewall อัตโนมัติ) | ดู `SHA256SUMS.txt` ในหน้า Release |
 | **`PulseLune-Sender.exe`** | ตัวโปรแกรมเครื่องเกมแบบไฟล์เดี่ยว | ดู `SHA256SUMS.txt` ในหน้า Release |
-| **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` (ภาพ/เสียง/กล้อง/Return/Bridge) | ดู `SHA256SUMS.txt` ในหน้า Release |
-| **`PulseLune-Studio-3.3.0-source.zip`** | ซอร์สโค้ดฉบับสะอาด (ไม่มีไฟล์ AI/ไม่ได้ใช้) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` (ภาพ/เสียง/กล้อง/Return/Control Center ใหม่) | ดู `SHA256SUMS.txt` ในหน้า Release |
+| **`PulseLune-Studio-3.4.0-source.zip`** | ซอร์สโค้ดฉบับสะอาด (ไม่มีไฟล์ AI/ไม่ได้ใช้) | ดู `SHA256SUMS.txt` ในหน้า Release |
 | **`THIRD-PARTY-NOTICES.txt`** | ใบอนุญาตส่วนประกอบทั้งหมด 72 รายการ | ดู `SHA256SUMS.txt` ในหน้า Release |
 
 ---
 
 ## 🚀 เริ่มต้นใช้งานด่วน
 
-1. **ติดตั้งทั้ง 2 เครื่อง:** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-3.3.0-Setup.exe`** บน **เครื่องเกม** (เลือก *Gaming PC*) และบน **เครื่องสตรีม** (เลือก *Streaming PC*) ตัวติดตั้งจะเพิ่มกฎ Windows Firewall เฉพาะเครือข่าย **Private** และล้างปลั๊กอินเก่า `bin\64bit\pulselune-obs.dll` ให้อัตโนมัติ
+1. **ติดตั้งทั้ง 2 เครื่อง:** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-3.4.0-Setup.exe`** บน **เครื่องเกม** (เลือก *Gaming PC*) และบน **เครื่องสตรีม** (เลือก *Streaming PC*) ตัวติดตั้งจะเพิ่มกฎ Windows Firewall เฉพาะเครือข่าย **Private** และล้างปลั๊กอินเก่า `bin\64bit\pulselune-obs.dll` ให้อัตโนมัติ
 2. **เพิ่ม Source ใน OBS (เครื่องสตรีม):**
    - **`PulseLune Screen Receiver`** — กรอก IPv4 ของเครื่องเกม (พอร์ต `48280`)
    - **`PulseLune Audio Receiver`** — เพิ่มแยกตามช่องที่ต้องการ (`Game`, `Chat`, `Music`, `Mic`)

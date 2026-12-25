@@ -886,10 +886,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                                         screen::set_active(false);
                                     }
                                     *cfg = next;
-                                    if changed_target {
-                                        state.bump_config_version();
-                                        state.config_dirty.store(true, Ordering::Relaxed);
-                                    }
+                                    state.bump_config_version();
+                                    state.config_dirty.store(true, Ordering::Relaxed);
                                 })
                             }
                         }

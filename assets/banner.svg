@@ -45,7 +45,7 @@
     <g transform="translate(0, -32)">
       <rect x="0" y="-14" width="174" height="24" rx="12" fill="#131a26" stroke="#2f3e56" stroke-width="1"/>
       <circle cx="14" cy="-2" r="4" fill="#22c55e"/>
-      <text x="26" y="2" fill="#a8b6ca" font-size="11.5" font-weight="600" letter-spacing="0.4">OPEN SOURCE · MIT · v3.3.0</text>
+      <text x="26" y="2" fill="#a8b6ca" font-size="11.5" font-weight="600" letter-spacing="0.4">OPEN SOURCE · MIT · v3.4.0</text>
     </g>
 
     <text x="0" y="34" fill="#f1f5f9" font-size="52" font-weight="800" letter-spacing="-1">PulseLune Studio</text>

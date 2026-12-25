@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#-download"><strong>Download v3.3.0</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-download"><strong>Download v3.4.0</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-screenshots">Screenshots</a> &nbsp;&bull;&nbsp;
   <a href="#-why-pulselune-studio">Comparison</a> &nbsp;&bull;&nbsp;
   <a href="#-measured-benchmarks">Benchmarks</a> &nbsp;&bull;&nbsp;
@@ -52,14 +52,18 @@
 
 ---
 
-## ✨ What's New in `v3.3.0`
+## ✨ What's New in `v3.4.0`
 
-- **UX/UI Usability Overhaul (`63.0 → 100.0 / 100` verified):** Instant auto-save on toggles/dropdowns/presets (including camera privacy blackout), sticky unsaved bar + `beforeunload` warning for text/numeric inputs (incl. Deck Editor discard/reload), Pre-Live 4-chip readiness bar, global `TH | EN` toggle + `?` keyboard shortcuts dialog, single stateful Mic toggle button, unity 100% slider ticks + `12px` `0% / 100% / 200%` scale above fold, per-app search/filter + stale app removal with Undo toast, 1-click recommended settings confirmation, and `485`-key bilingual `l10n.js` parity (`0` duplicates).
-- **Smart 6-Key Mobile Deck (`schema: 2`):** Consolidated 12 duplicate opposite buttons into a clean 6-key `Controls` (`3×2` `fit-6` on portrait & landscape with zero clipping) + 4-key `Presets` page, distinct icons, clickable `Sender`/`OBS` status sheet with Unpair, and smart confirmations for `Record`/`Live`.
-- **High-Resolution 60fps Frame Pacing:** Replaced coarse `std::thread::sleep` in `screen.rs` with Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` monotonic deadline pacing and tuned `h264_mf.rs` `CODECAPI_AVEncCommonQualityVsSpeed` from `65` → `40` for lower iGPU encode time.
-- **Clean Repo & Lean Binary (`v3.2.2` rolled in):** Removed 251 unused/non-product files from GitHub (`381 → 130` tracked files) and dead embedded routes in `server.rs` while preserving `LICENSE-Moonlight.txt` and `LICENSE-PulseLink.txt`.
+- **Hardware-First Zero-Stutter Video Pipeline (`720p–4K`, `30–120 fps`):**
+  - **OBS D3D11 / DXVA Hardware Decode (`video_decoder.rs`):** Creates D3D11 device + `IMFDXGIDeviceManager` + `MFT_MESSAGE_SET_D3D_MANAGER`, supports Async HW MFTs + `DecHiResTimer` (`400 us`), `GetBufferByIndex(0)`, reusable staging readback, and full-plane `copy_nv12_plane` fast path (`is_hardware=true`, `drain_dropped=0`).
+  - **Honest HEVC Capability Handshake (`obs/src/lib.rs`, `screen.rs`):** Lazily probes `MfVideoDecoder::open_with_fps(Hevc)` before advertising `X-PulseLune-HEVC: 1`; on Windows 11 PCs without HEVC Video Extensions, sends `0` and falls back to **Zero-Copy HW H.264 (`1440p120 = 109.1 enc / 118.9 dec fps`)** instead of black/stalled screens.
+  - **Sender Pacing & VBV Fix (`h264_mf.rs`, `screen.rs`, `server.rs`, `pulselink-proto`):** Fixed 8× byte-unit `CODECAPI_AVEncCommonBufferSize` bug, switched to `OPTIMAL_SPEED`, `QualityVsSpeed=15`, `MaxNumRefFrame=1`, H.264 Level 5.2, 6-slot NV12 ring, `direct_view_cache`, `MfHiResTimer` (`500 us`), `AcquireNextFrame` double-wait elimination, LAN burst pacing (`65 Mbps` cap), `MAX_POOL=2048` / 6 in-flight frames / u64 XOR loop, smart PLI (`drop_streak >= 2`, `280 ms` cooldown), monotonic OBS `ts_ns`, and `/api/screen/config` always bumping `config_version`.
+- **Completely Redesigned OBS Studio Plugin Control Center (`tools_panel.rs`, `tools_ui.html`):**
+  - Replaced the legacy 93 KB Win32 GDI dialog with an **on-demand `127.0.0.1:48287` loopback + Edge/Chrome `--app` console** — **zero threads & zero sockets on `obs_module_load()`**, 128-bit CSPRNG token (`BCryptGenRandom`), `Host`/`Origin` guard, auto-shutdown `1.2 s` after close / `30 s` idle.
+  - Strict **60:30:10 Obsidian** UI (`0 blur`, `0 emoji`, offline `Sarabun` TH/EN fonts, 5 tabs: `Overview`, `Video Smoothness` with live 60s Canvas 2D FPS/Decode/MaxGap sparkline, `Audio 4-Bus` with inline Sync Offset + Offloaded VoiceFX, `Bridge & Deck`, `Diagnostics` with PowerShell Firewall copy & `.txt` report export).
+  - Upgraded pure-C-ABI **`obs_source_properties`** (OBS 30–34+): ports in `bus_preset`, auto-hidden `custom_port`, `jitter_ms` slider with ` ms` suffix, tooltips, and `OBS_TEXT_INFO` transport notes.
 
-Read prior releases (`v3.2.2` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
+Read prior releases (`v3.3.0` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
 
 ---
 
@@ -107,13 +111,32 @@ Read prior releases (`v3.2.2` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**
 </table>
 </div>
 
+### OBS Studio Plugin Control Center (`Tools → PulseLune Settings`)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/obs-plugin-overview.png" alt="PulseLune OBS Plugin Control Center — 1-Click Quick Setup, LAN Discovery and Pre-Live Checklist" width="100%" /><br />
+      <sub><strong>1-Click Quick Setup &amp; Overview</strong> — Auto-discover Gaming PC &amp; create 4-bus + screen + BRB sources</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/obs-plugin-video.png" alt="PulseLune OBS Plugin Video Smoothness — Live 60s FPS, Decode ms and Max Frame Gap Graph" width="100%" /><br />
+      <sub><strong>Video Smoothness Telemetry</strong> — 60s FPS / Decode / Frame Gap graph, HW GPU badge &amp; FEC/PLI counters</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshots/obs-plugin-audio.png" alt="PulseLune OBS Plugin Audio 4-Bus — RTT, Loss, FEC, ASRC drift, Sync Offset and Offloaded VoiceFX" width="100%" /><br />
+      <sub><strong>Audio 4-Bus &amp; Offloaded VoiceFX</strong> — All buses, Sync Offset, Return filter &amp; Streaming PC RNNoise</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 🆚 Why PulseLune Studio?
 
 Most Dual-PC streamers combine **2–4 separate tools** (a capture card or NDI runtime, VoiceMeeter + VB-Cable/VBAN, a webcam bridge, and a Stream Deck app). PulseLune Studio consolidates the entire stack into one free, open-source Windows + OBS package:
 
-| Capability | **PulseLune Studio `v3.3.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+| Capability | **PulseLune Studio `v3.4.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|
 | **Price / License** | **Free · MIT** | $150–$400 hardware | Free (heavy runtime) | Donationware / paid packs | Free (GPLv3 + MIT, 2 repos) |
 | **Capture Card Required?** | **No** | Yes (can affect VRR/DSC) | No | No (audio only) | No |
@@ -178,16 +201,37 @@ flowchart LR
 
 ---
 
+### `v3.4.0` Video Smoothness Matrix (Release Synthetic Benchmark)
+
+Run reproducibly via `python scripts/bench-video-matrix.py` on **Intel Core i5-12500H 12C/16T · ~8 GB RAM · Intel UHD Graphics (`128 MiB` dedicated / `3.9 GiB` shared) · Windows 11 Build 26200**.
+
+| Mode | Enc FPS (Emitted) | Enc p50/p95 ms | Mbps | Dec HW | Dec FPS | Dec p50/p95 ms | Drain | Status |
+|---|---:|---:|---:|:---:|---:|---:|---:|:---:|
+| `h264_1280x720_60` | `58.2` (`90/90`) | `6.06 / 8.13` | `8.7` | `True` | `152.7` | `6.32 / 8.63` | `0` | **PASS** |
+| `h264_1280x720_120` | `113.6` (`120/120`) | `5.43 / 6.55` | `11.4` | `True` | `230.0` | `3.99 / 5.98` | `0` | **PASS** |
+| `h264_1920x1080_60` | `58.4` (`90/90`) | `7.47 / 10.44` | `18.7` | `True` | `129.1` | `7.63 / 12.57` | `0` | **PASS** |
+| `h264_1920x1080_120` | `114.3` (`120/120`) | `6.28 / 8.20` | `25.2` | `True` | `162.6` | `5.93 / 9.47` | `0` | **PASS** |
+| `h264_2560x1440_60` | `58.3` (`90/90`) | `12.84 / 15.43` | `33.1` | `True` | `117.0` | `7.66 / 16.53` | `0` | **PASS** |
+| `h264_2560x1440_120` | `109.1` (`120/120`) | `9.01 / 10.04` | `41.8` | `True` | `118.9` | `8.07 / 9.97` | `0` | **PASS** |
+| `h264_3840x2160_30` | `29.7` (`90/90`) | `21.22 / 23.03` | `45.1` | `True` | `58.2` | `16.09 / 28.81` | `0` | **PASS** |
+| `h264_3840x2160_60` | `47.5` (`90/90`) | `20.80 / 24.02` | `42.0` | `True` | `53.5` | `17.60 / 28.74` | `0` | **HW-CAPPED** (iGPU) |
+| `hevc_2560x1440_120` | `111.4` (`120/120`) | `7.95 / 9.72` | `32.0` | — | — | — | — | **Enc PASS** (No OS HEVC Ext) |
+| `hevc_3840x2160_30` | `30.0` (`90/90`) | `8.46 / 10.66` | `34.2` | — | — | — | — | **Enc PASS** (No OS HEVC Ext) |
+| `hevc_3840x2160_60` | `52.4` (`90/90`) | `18.43 / 24.05` | `34.7` | — | — | — | — | **HW-CAPPED** (iGPU) |
+
+- **UDP XOR-FEC Burst (`500 KB` 4K IDR frame @ `2.0%` loss):** `fec_k=8` (`470` shards) → encode **`191–304 us`**, reassemble+recover `9` shards in **`300–377 us`**, `ok=true`.
+- **HEVC Note:** This dev PC lacks Microsoft's HEVC Video Extensions (`No Hevc decoder MFT found`). `v3.4.0` auto-detects this and negotiates `X-PulseLune-HEVC: 0` so OBS streams smooth **Zero-Copy HW H.264** automatically (discrete RTX/Radeon/Arc GPUs and PCs with HEVC Video Extensions use HEVC seamlessly).
+
 ## ⬇️ Download
 
-Get `v3.3.0` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
+Get `v3.4.0` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
 
 | File | Purpose | Verification |
 |---|---|---|
-| **`PulseLune-Studio-3.3.0-Setup.exe`** | Recommended Windows installer (Obsidian Dark · 3 visual role cards · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Studio-3.4.0-Setup.exe`** | Recommended Windows installer (Obsidian Dark · 3 visual role cards · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
 | **`PulseLune-Sender.exe`** | Standalone Gaming PC app (Screen + 4-Bus Audio + Camera + Mobile Deck host) | See `SHA256SUMS.txt` on release |
-| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (Screen, Audio, Camera, Return Filter & Control Bridge) | See `SHA256SUMS.txt` on release |
-| **`PulseLune-Studio-3.3.0-source.zip`** | Clean packaged source snapshot (no AI/unused files) | See `SHA256SUMS.txt` on release |
+| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (Screen, Audio, Camera, Return Filter & Control Center) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Studio-3.4.0-source.zip`** | Clean packaged source snapshot (no AI/unused files) | See `SHA256SUMS.txt` on release |
 | **`THIRD-PARTY-NOTICES.txt`** | Bundled notices for 72 dependencies | See `SHA256SUMS.txt` on release |
 
 > **System Requirements:** Windows 10 (`Build 17763+` / `20348+` for per-app WASAPI loopback) or Windows 11 x64 · OBS Studio `30–33+` on the Streaming PC · Same trusted LAN or Wi-Fi network.
@@ -196,7 +240,7 @@ Get `v3.3.0` binaries from **[GitHub Releases](https://github.com/puripong1st/Pu
 
 ## 🚀 Quick Start
 
-1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.3.0-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
+1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.4.0-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
 2. **Add OBS Sources (Streaming PC):** Open OBS Studio and add:
    - **`PulseLune Screen Receiver`** — enter your Gaming PC IPv4 (port `48280`).
    - **`PulseLune Audio Receiver`** — add one per bus (`Game`, `Chat`, `Music`, `Mic`) with your Gaming PC IP.

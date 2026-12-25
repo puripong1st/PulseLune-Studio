@@ -64,6 +64,7 @@ const OBS_ICON_TYPE_CAMERA: u32 = 9;
 const OBS_COMBO_TYPE_LIST: i32 = 2;
 const OBS_COMBO_FORMAT_INT: i32 = 1;
 const OBS_TEXT_DEFAULT: i32 = 0;
+const OBS_TEXT_INFO: i32 = 3;
 
 const AUDIO_FORMAT_16BIT: u32 = 2;
 const SPEAKERS_MONO: u32 = 1;
@@ -215,6 +216,12 @@ struct ObsApi {
     obs_source_set_muted: Option<unsafe extern "C" fn(*mut c_void, bool)>,
     obs_source_get_output_flags: Option<unsafe extern "C" fn(*const c_void) -> u32>,
     video_format_get_parameters: Option<unsafe extern "C" fn(i32, i32, *mut [f32; 16], *mut [f32; 3], *mut [f32; 3]) -> bool>,
+    obs_properties_add_int_slider: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, i32, i32, i32) -> *mut c_void>,
+    obs_property_int_set_suffix: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    obs_property_set_visible: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    obs_property_set_long_description: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    obs_property_set_modified_callback: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool)>,
+    obs_properties_get: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
 }
 
 fn bt709_video_params() -> ([f32; 16], [f32; 3], [f32; 3]) {
@@ -396,6 +403,12 @@ unsafe fn init_obs_api() -> bool {
         obs_source_set_muted: resolve_sym(hmod, b"obs_source_set_muted\0"),
         obs_source_get_output_flags: resolve_sym(hmod, b"obs_source_get_output_flags\0"),
         video_format_get_parameters: resolve_sym(hmod, b"video_format_get_parameters\0"),
+        obs_properties_add_int_slider: resolve_sym(hmod, b"obs_properties_add_int_slider\0"),
+        obs_property_int_set_suffix: resolve_sym(hmod, b"obs_property_int_set_suffix\0"),
+        obs_property_set_visible: resolve_sym(hmod, b"obs_property_set_visible\0"),
+        obs_property_set_long_description: resolve_sym(hmod, b"obs_property_set_long_description\0"),
+        obs_property_set_modified_callback: resolve_sym(hmod, b"obs_property_set_modified_callback\0"),
+        obs_properties_get: resolve_sym(hmod, b"obs_properties_get\0"),
     });
     true
 }
@@ -864,68 +877,109 @@ unsafe extern "C" fn source_get_defaults(settings: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn source_get_properties(_data: *mut c_void) -> *mut c_void {
+unsafe extern "C" fn bus_preset_modified(
+    props: *mut c_void,
+    _prop: *mut c_void,
+    settings: *mut c_void,
+) -> bool {
+    let Some(api) = OBS_API.get() else { return false };
+    let (Some(get_p), Some(set_vis)) = (api.obs_properties_get, api.obs_property_set_visible) else {
+        return false;
+    };
+    let preset = (api.obs_data_get_int)(settings, b"bus_preset\0".as_ptr() as *const c_char);
+    let custom = get_p(props, b"custom_port\0".as_ptr() as *const c_char);
+    if !custom.is_null() {
+        set_vis(custom, preset == 3);
+    }
+    true
+}
+
+unsafe fn set_tip(api: &ObsApi, prop: *mut c_void, tip_nul: &'static [u8]) {
+    if !prop.is_null() {
+        if let Some(f) = api.obs_property_set_long_description {
+            f(prop, tip_nul.as_ptr() as *const c_char);
+        }
+    }
+}
+
+unsafe extern "C" fn source_get_properties(data: *mut c_void) -> *mut c_void {
     let Some(api) = OBS_API.get() else {
         return ptr::null_mut();
     };
     let props = (api.obs_properties_create)();
-
     (api.obs_properties_add_text)(
         props,
+        b"pl_info\0".as_ptr() as *const c_char,
+        b"Tip: Open Tools -> PulseLune Settings for 1-click setup, live latency & diagnostics.\0".as_ptr() as *const c_char,
+        OBS_TEXT_INFO,
+    );
+
+    let ip_prop = (api.obs_properties_add_text)(
+        props,
         b"sender_ip\0".as_ptr() as *const c_char,
-        b"Sender IPv4 (or auto)\0".as_ptr() as *const c_char,
+        b"Gaming PC IP ('auto' = Auto-Discover)\0".as_ptr() as *const c_char,
         OBS_TEXT_DEFAULT,
     );
+    set_tip(api, ip_prop, b"Keep 'auto' to locate PulseLune Studio automatically over LAN/Wi-Fi, or enter an IPv4 address.\0");
 
     let bus_list = (api.obs_properties_add_list)(
         props,
         b"bus_preset\0".as_ptr() as *const c_char,
-        b"Audio channel\0".as_ptr() as *const c_char,
+        b"Audio Bus\0".as_ptr() as *const c_char,
         OBS_COMBO_TYPE_LIST,
         OBS_COMBO_FORMAT_INT,
     );
-    (api.obs_property_list_add_int)(
-        bus_list,
-        b"Game\0".as_ptr() as *const c_char,
-        0,
-    );
-    (api.obs_property_list_add_int)(
-        bus_list,
-        b"Voice chat\0".as_ptr() as *const c_char,
-        1,
-    );
-    (api.obs_property_list_add_int)(
-        bus_list,
-        b"Music / VOD\0".as_ptr() as *const c_char,
-        4,
-    );
-    (api.obs_property_list_add_int)(
-        bus_list,
-        b"Microphone\0".as_ptr() as *const c_char,
-        2,
-    );
-    (api.obs_property_list_add_int)(
-        bus_list,
-        b"Custom UDP Port\0".as_ptr() as *const c_char,
-        3,
-    );
+    (api.obs_property_list_add_int)(bus_list, b"Game Audio (UDP 48300)\0".as_ptr() as *const c_char, 0);
+    (api.obs_property_list_add_int)(bus_list, b"Voice Chat / Discord (UDP 48301)\0".as_ptr() as *const c_char, 1);
+    (api.obs_property_list_add_int)(bus_list, b"Music / VOD (UDP 48304)\0".as_ptr() as *const c_char, 4);
+    (api.obs_property_list_add_int)(bus_list, b"Microphone (UDP 48302)\0".as_ptr() as *const c_char, 2);
+    (api.obs_property_list_add_int)(bus_list, b"Custom UDP Port\0".as_ptr() as *const c_char, 3);
+    if let Some(set_cb) = api.obs_property_set_modified_callback {
+        set_cb(bus_list, bus_preset_modified);
+    }
 
-    (api.obs_properties_add_int)(
+    let custom_prop = (api.obs_properties_add_int)(
         props,
         b"custom_port\0".as_ptr() as *const c_char,
-        b"Custom channel port\0".as_ptr() as *const c_char,
+        b"Custom UDP Port\0".as_ptr() as *const c_char,
         1024,
         65535,
         1,
     );
-    (api.obs_properties_add_int)(
-        props,
-        b"jitter_ms\0".as_ptr() as *const c_char,
-        b"Network buffer (ms)\0".as_ptr() as *const c_char,
-        5,
-        50,
-        5,
-    );
+    set_tip(api, custom_prop, b"Used only when Audio Bus is set to Custom UDP Port.\0");
+    if let Some(set_vis) = api.obs_property_set_visible {
+        let initial_preset = if !data.is_null() {
+            let src = &*(data as *const ReceiverSource);
+            src.shared.bus_preset.load(Ordering::Relaxed)
+        } else {
+            0
+        };
+        set_vis(custom_prop, initial_preset == 3);
+    }
+
+    let jit_prop = if let Some(add_slider) = api.obs_properties_add_int_slider {
+        add_slider(
+            props,
+            b"jitter_ms\0".as_ptr() as *const c_char,
+            b"Jitter Buffer\0".as_ptr() as *const c_char,
+            5,
+            50,
+            5,
+        )
+    } else {
+        (api.obs_properties_add_int)(
+            props,
+            b"jitter_ms\0".as_ptr() as *const c_char,
+            b"Jitter Buffer (ms)\0".as_ptr() as *const c_char,
+            5,
+            50,
+            5,
+        )
+    };
+    if let Some(set_suf) = api.obs_property_int_set_suffix {
+        set_suf(jit_prop, b" ms\0".as_ptr() as *const c_char);
+    }
+    set_tip(api, jit_prop, b"Recommended: 10 ms on wired LAN, 15 ms on Wi-Fi. Lower reduces latency; higher absorbs spikes.\0");
     props
 }
 
@@ -1252,8 +1306,10 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             .map(|(_, p)| format!("X-PulseLune-UDP-Video: {p}\r\n"))
             .unwrap_or_default();
         let caps = pulselink_proto::video_capabilities_flags(true);
+        let hevc_ok = if shared.screen { video_decoder::hevc_decode_supported() } else { false };
+        let hevc_hdr = if hevc_ok { "1" } else { "0" };
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nX-PulseLune-HEVC: 1\r\n{udp_hdr_line}Connection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nX-PulseLune-HEVC: {hevc_hdr}\r\n{udp_hdr_line}Connection: close\r\n\r\n"
         );
         if stream.write_all(req.as_bytes()).is_err() {
             sleep_stop(500, &shared.stop);
@@ -1295,8 +1351,24 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
             );
         }
         shared.metrics.connected.store(true, Ordering::Relaxed);
+        shared.metrics.is_screen.store(shared.screen, Ordering::Relaxed);
+        shared.metrics.transport_id.store(if udp_active.is_some() { 1 } else { 0 }, Ordering::Relaxed);
+        unsafe {
+            let h_thr = windows_sys::Win32::System::Threading::GetCurrentThread();
+            windows_sys::Win32::System::Threading::SetThreadPriority(
+                h_thr,
+                windows_sys::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL,
+            );
+        }
         let mut fps_win_start = Instant::now();
         let mut fps_win_frames: u32 = 0;
+        let mut win_bytes: u64 = 0;
+        let mut win_interval_sum_us: u64 = 0;
+        let mut win_interval_max_us: u32 = 0;
+        let mut last_frame_inst: Option<Instant> = None;
+        let mut last_ts_ns: u64 = 0;
+        let mut prev_dropped: u64 = 0;
+        let mut drop_streak: u32 = 0;
         let mut last_decode_done = Instant::now() - Duration::from_secs(1);
         let mut last_tcp_probe = Instant::now();
         let mut skip_streak: u8 = 0;
@@ -1334,28 +1406,36 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 }
                 let mut newest_done: Option<pulselink_proto::CompletedVideoFrame> = None;
                 let mut err_break: Option<&'static str> = None;
-                for _ in 0..512 {
+                for _ in 0..2048 {
                     match usock.recv_from(&mut udp_pkt_buf) {
                         Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
                             got_any_udp = true;
                             if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut jpeg_buf) {
                                 newest_done = Some(done);
+                                drop_streak = 0;
                             }
                             if udp_asm.take_pli() {
-                                await_keyframe = true;
-                                if last_pli_sent.elapsed() >= Duration::from_millis(120) {
-                                    let pli = VideoCtrlPacket {
-                                        kind: VKIND_PLI,
-                                        flags: 0,
-                                        last_frame_id: newest_done.map(|d| d.frame_id).unwrap_or(0),
-                                        ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
-                                    };
-                                    let _ = usock.send_to(&pli.encode(), ctrl_addr);
-                                    last_pli_sent = Instant::now();
-                                    shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                                let cur_drop = udp_asm.frames_dropped;
+                                drop_streak = drop_streak.saturating_add(cur_drop.saturating_sub(prev_dropped).max(1) as u32);
+                                prev_dropped = cur_drop;
+                                // Smart PLI: avoid single-drop freeze storms; only force IDR after >=2 consecutive drops!
+                                if drop_streak >= 2 {
+                                    await_keyframe = true;
+                                    if last_pli_sent.elapsed() >= Duration::from_millis(280) {
+                                        let pli = VideoCtrlPacket {
+                                            kind: VKIND_PLI,
+                                            flags: 0,
+                                            last_frame_id: newest_done.map(|d| d.frame_id).unwrap_or(0),
+                                            ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
+                                        };
+                                        let _ = usock.send_to(&pli.encode(), ctrl_addr);
+                                        last_pli_sent = Instant::now();
+                                        shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                                    }
                                 }
                             }
                             shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
+                            shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
                             if newest_done.is_some() {
                                 break;
                             }
@@ -1477,8 +1557,11 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     }
                 }
                 let Some(dec) = mf_dec.as_mut() else { continue };
+                shared.metrics.is_hw_decoder.store(dec.is_hardware, Ordering::Relaxed);
+                shared.metrics.codec_id.store(if codec == video_decoder::VideoCodec::Hevc { 2 } else { 1 }, Ordering::Relaxed);
                 match dec.decode_annexb_nv12(&jpeg_buf, &mut nv12_y, &mut nv12_uv) {
                     Ok(Some(dims)) => {
+                        shared.metrics.drain_dropped.store(dec.drain_dropped, Ordering::Relaxed);
                         is_nv12 = true;
                         dims
                     }
@@ -1486,7 +1569,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     Err(_) => {
                         await_keyframe = true;
                         if let Some((ref usock, ctrl_addr)) = udp_active {
-                            if last_pli_sent.elapsed() >= Duration::from_millis(200) {
+                            if last_pli_sent.elapsed() >= Duration::from_millis(280) {
                                 let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: 0, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
                                 let _ = usock.send_to(&pli.encode(), ctrl_addr);
                                 last_pli_sent = Instant::now();
@@ -1497,6 +1580,8 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                     }
                 }
             } else {
+                shared.metrics.codec_id.store(0, Ordering::Relaxed);
+                shared.metrics.is_hw_decoder.store(false, Ordering::Relaxed);
                 let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
                 let mut dec = JpegDecoder::new_with_options(Cursor::new(&jpeg_buf[..]), opts);
                 if dec.decode_headers().is_err() {
@@ -1531,11 +1616,18 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
 
             let now_ns = unsafe { (api.os_gettime_ns)() };
             let offset_ns = (hdr.sync_offset_ms as i64) * 1_000_000;
-            let ts_ns = if offset_ns >= 0 {
+            let raw_ts_ns = if offset_ns >= 0 {
                 now_ns.saturating_add(offset_ns as u64)
             } else {
                 now_ns.saturating_sub((-offset_ns) as u64)
             };
+            // Strictly monotonic timestamp guard so OBS async video never drops/freezes on jitter!
+            let ts_ns = if raw_ts_ns <= last_ts_ns {
+                last_ts_ns.saturating_add(1_000_000)
+            } else {
+                raw_ts_ns
+            };
+            last_ts_ns = ts_ns;
 
             let mut data_ptrs = [ptr::null(); 8];
             let mut linesizes = [0u32; 8];
@@ -1589,15 +1681,38 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                 (api.obs_source_output_video)(source_ptr.0, &frame);
             }
 
+            let decode_us_now = shared.metrics.decode_us.load(Ordering::Relaxed);
             shared.metrics.width.store(w as u32, Ordering::Relaxed);
             shared.metrics.height.store(h as u32, Ordering::Relaxed);
             shared.metrics.frames_total.fetch_add(1, Ordering::Relaxed);
+            shared.metrics.last_frame_ms.store(uptime_ms(), Ordering::Relaxed);
+            let now_inst = Instant::now();
+            if let Some(prev) = last_frame_inst {
+                let gap_us = now_inst.duration_since(prev).as_micros().min(5_000_000) as u32;
+                win_interval_sum_us = win_interval_sum_us.saturating_add(gap_us as u64);
+                if gap_us > win_interval_max_us {
+                    win_interval_max_us = gap_us;
+                }
+            }
+            last_frame_inst = Some(now_inst);
+            win_bytes = win_bytes.saturating_add(len as u64);
             fps_win_frames += 1;
             let dt = fps_win_start.elapsed().as_secs_f32();
             if dt >= 1.0 {
                 let fps_x10 = ((fps_win_frames as f32 / dt) * 10.0).round() as u32;
+                let kbps = ((win_bytes as f64 * 8.0) / 1000.0 / (dt as f64)).round() as u32;
+                let avg_us = if fps_win_frames > 0 { (win_interval_sum_us / fps_win_frames as u64) as u32 } else { 0 };
                 shared.metrics.fps_x10.store(fps_x10, Ordering::Relaxed);
+                shared.metrics.bitrate_kbps.store(kbps, Ordering::Relaxed);
+                shared.metrics.frame_interval_avg_us.store(avg_us, Ordering::Relaxed);
+                shared.metrics.frame_interval_max_us.store(win_interval_max_us, Ordering::Relaxed);
+                if shared.screen {
+                    telemetry::record_video_sample(fps_x10 as f32 / 10.0, decode_us_now, avg_us, win_interval_max_us, kbps);
+                }
                 fps_win_frames = 0;
+                win_bytes = 0;
+                win_interval_sum_us = 0;
+                win_interval_max_us = 0;
                 fps_win_start = Instant::now();
             }
         }
@@ -1677,25 +1792,38 @@ unsafe fn video_properties(screen: bool) -> *mut c_void {
     let props = (api.obs_properties_create)();
     (api.obs_properties_add_text)(
         props,
+        b"pl_info\0".as_ptr() as *const c_char,
+        (if screen {
+            b"Transport: TCP handshake + UDP XOR-FEC + PLI (HW D3D11/QSV/NVDEC decode). Open Tools -> PulseLune Settings for live smoothness graph.\0".as_ptr()
+        } else {
+            b"Auto-LED-Off: hiding this camera source immediately drops TCP and turns OFF the Gaming PC webcam LED.\0".as_ptr()
+        }) as *const c_char,
+        OBS_TEXT_INFO,
+    );
+    let ip_prop = (api.obs_properties_add_text)(
+        props,
         b"sender_ip\0".as_ptr() as *const c_char,
-        (if screen { b"Screen sender IPv4 (or auto)\0".as_ptr() } else { b"Camera sender IPv4 (or auto)\0".as_ptr() }) as *const c_char,
+        b"Gaming PC IP ('auto' = Auto-Discover)\0".as_ptr() as *const c_char,
         OBS_TEXT_DEFAULT,
     );
-    (api.obs_properties_add_int)(
+    set_tip(api, ip_prop, b"Keep 'auto' for LAN auto-discovery, or enter the Gaming PC IPv4 address.\0");
+    let port_prop = (api.obs_properties_add_int)(
         props,
         b"web_port\0".as_ptr() as *const c_char,
-        b"Sender TCP port\0".as_ptr() as *const c_char,
+        b"Control TCP Port (Default 48280)\0".as_ptr() as *const c_char,
         1024,
         65535,
         1,
     );
+    set_tip(api, port_prop, b"Used for HTTP handshake and privacy blank signals; Screen video itself streams over UDP+FEC.\0");
     if screen {
-        (api.obs_properties_add_text)(
+        let sid_prop = (api.obs_properties_add_text)(
             props,
             b"source_id\0".as_ptr() as *const c_char,
-            b"Screen source ID (default: primary)\0".as_ptr() as *const c_char,
+            b"Screen Source ID (default: primary)\0".as_ptr() as *const c_char,
             OBS_TEXT_DEFAULT,
         );
+        set_tip(api, sid_prop, b"Leave as 'primary' for single-screen capture, or match an Advanced multi-source slot ID.\0");
     }
     props
 }
@@ -1728,6 +1856,7 @@ unsafe fn create_video_receiver(settings: *mut c_void, source: *mut c_void, scre
     };
 
     let metrics = CamSourceMetrics::new();
+    metrics.is_screen.store(screen, Ordering::Relaxed);
     register_cam_source(metrics.clone());
 
     let shared = Arc::new(CamShared {
@@ -1920,10 +2049,17 @@ unsafe extern "C" fn ret_get_properties(_data: *mut c_void) -> *mut c_void {
     let props = (api.obs_properties_create)();
     (api.obs_properties_add_text)(
         props,
+        b"pl_info\0".as_ptr() as *const c_char,
+        b"DTX Silence Gate: 0% CPU and 0 kbps Wi-Fi when idle (>1.5 s silence).\0".as_ptr() as *const c_char,
+        OBS_TEXT_INFO,
+    );
+    let ip_prop = (api.obs_properties_add_text)(
+        props,
         b"target_ip\0".as_ptr() as *const c_char,
-        b"Gaming PC IP ('auto' = Auto-Discover LAN)\0".as_ptr() as *const c_char,
+        b"Gaming PC IP (auto)\0".as_ptr() as *const c_char,
         OBS_TEXT_DEFAULT,
     );
+    set_tip(api, ip_prop, b"Keep 'auto' to send OBS alerts/TTS back to the auto-discovered Gaming PC.\0");
     (api.obs_properties_add_int)(
         props,
         b"return_port\0".as_ptr() as *const c_char,
@@ -1933,11 +2069,12 @@ unsafe extern "C" fn ret_get_properties(_data: *mut c_void) -> *mut c_void {
         1,
     );
     if let Some(add_b) = api.obs_properties_add_bool {
-        add_b(
+        let fec_prop = add_b(
             props,
             b"wifi_fec\0".as_ptr() as *const c_char,
-            b"Auto XOR-2 FEC on Wi-Fi\0".as_ptr() as *const c_char,
+            b"Wi-Fi Packet Loss Protection (Auto FEC)\0".as_ptr() as *const c_char,
         );
+        set_tip(api, fec_prop, b"Automatically enables XOR-2 FEC parity when this OBS PC is connected over Wi-Fi.\0");
     }
     props
 }

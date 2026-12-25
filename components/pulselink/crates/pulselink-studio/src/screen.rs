@@ -1398,7 +1398,8 @@ pub fn serve_slot_ex(
                             h: u16,
                             fps: u16,
                             payload: &[u8],
-                            any_wifi: bool|
+                            any_wifi: bool,
+                            pacer: &ScreenHiResTimer|
      -> bool {
         let fid = *seq;
         *seq = seq.wrapping_add(1);
@@ -1407,9 +1408,10 @@ pub fn serve_slot_ex(
         let n = encode_video_fec_shards(fid, vflags, w, h, fps, fec_k, payload, shards);
         let mut sent = 0u64;
         for (idx, pkt) in shards[..n].iter().enumerate() {
-            // Avoid coarse 15.6ms Windows sleep() ticks; yield gently only on Wi-Fi bursts.
-            if any_wifi && idx > 0 && (idx % 32) == 0 {
-                std::thread::yield_now();
+            // Pace large IDR bursts (>64 shards) gently with reused high-res waitable timer
+            // (~150 us LAN / ~250 us Wi-Fi per burst) so switches/NIC/Wi-Fi AP don't drop 2+ shards.
+            if idx > 0 && (n > 64 || any_wifi) && (idx % if any_wifi { 16 } else { 24 }) == 0 {
+                pacer.wait_until(Instant::now() + Duration::from_micros(if any_wifi { 250 } else { 150 }));
             }
             let mut retries = 0u8;
             loop {
@@ -1457,6 +1459,12 @@ pub fn serve_slot_ex(
     let mut zc_disabled_until: Option<Instant> = None;
     let mut nal_buf: Vec<u8> = Vec::new();
     let mut last_pli_exec = Instant::now() - Duration::from_secs(1);
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
     let mut cfg_ver_seen = u64::MAX;
     let mut studio_snapshot = state.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut cfg = slot_config_for(&studio_snapshot, &source_id).unwrap_or_else(|| studio_snapshot.screen.clone());
@@ -1476,7 +1484,7 @@ pub fn serve_slot_ex(
         }
         let send_blank_now = |stream: &mut TcpStream, seq: &mut u32, shards: &mut Vec<Vec<u8>>| -> bool {
             if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                let _ = send_udp_payload(sock, dest, seq, shards, CAM_FLAG_PRIVACY_MUTED, true, 0, 0, 0, &[], any_wifi);
+                let _ = send_udp_payload(sock, dest, seq, shards, CAM_FLAG_PRIVACY_MUTED, true, 0, 0, 0, &[], any_wifi, &hi_timer);
             }
             stream.write_all(&blank()).is_ok()
         };
@@ -1598,16 +1606,21 @@ pub fn serve_slot_ex(
             let px_fps = (w as u64) * (h as u64) * (fps.max(1) as u64);
             if any_wifi {
                 // ~13.8 Mbps @ 1080p60 on Wi-Fi
-                (px_fps / 9).clamp(6_000_000, 18_000_000) as u32
+                (px_fps / 9).clamp(6_000_000, 22_000_000) as u32
             } else {
-                // Moonlight-grade LAN sharpness: ~24.8 Mbps @ 1080p60, ~42 Mbps @ 1080p120
-                (px_fps / 5).clamp(8_000_000, 42_000_000) as u32
+                // Moonlight-grade LAN sharpness: ~24.9 Mbps @ 1080p60, ~42 Mbps @ 1080p120, up to 65 Mbps @ 1440p/4K
+                (px_fps / 5).clamp(8_000_000, 65_000_000) as u32
             }
         };
         let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
             "jpeg" => None,
             "hevc" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+            // Graceful fallback: if Streaming PC lacks HEVC Video Extensions, stay on HW H.264 instead of CPU JPEG!
+            "hevc" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
             "h264" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+            "auto" if prefer_hevc && (cfg.max_width >= 2560 || (cfg.max_width >= 1920 && cfg.fps >= 90)) => {
+                Some(crate::h264_mf::HwCodec::Hevc)
+            }
             "auto" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
             "auto" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
             _ => None,
@@ -1657,7 +1670,9 @@ pub fn serve_slot_ex(
                 }
             }
             if let Some(enc) = hw_enc.as_mut() {
-                let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
+                let frame_dur_ms = (1000 / cfg.fps.max(1)).clamp(4, 16);
+                let rem_ms = next_frame_at.saturating_duration_since(Instant::now()).as_millis() as u32;
+                let acq_to = if rem_ms > 0 { rem_ms.min(frame_dur_ms) } else { frame_dur_ms };
                 match c.frame_zero_copy(&studio_snapshot, &cfg, acq_to, enc, &mut nal_buf) {
                     Ok(Some((width, height))) => {
                         emitted_zc = true;
@@ -1676,7 +1691,7 @@ pub fn serve_slot_ex(
                                 payload_len: sent_len as u32,
                             };
                             if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                                if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi) {
+                                if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, &hi_timer) {
                                     break;
                                 }
                                 if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
@@ -1800,7 +1815,7 @@ pub fn serve_slot_ex(
                         payload_len: sent_len as u32,
                     };
                     if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                        if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, sent_is_kf, width, height, header.fps, payload, any_wifi) {
+                        if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, sent_is_kf, width, height, header.fps, payload, any_wifi, &hi_timer) {
                             break;
                         }
                         if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
@@ -1886,10 +1901,15 @@ pub fn serve_slot_ex(
             sample_bytes = 0;
         }
         let frame_dur = Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64);
-        next_frame_at += frame_dur;
         let now = Instant::now();
-        if next_frame_at + frame_dur < now {
-            next_frame_at = now;
+        if zc_timeout {
+            // Do not double-wait after AcquireNextFrame already timed out!
+            next_frame_at = now + Duration::from_millis(2);
+        } else {
+            next_frame_at += frame_dur;
+            if next_frame_at < now {
+                next_frame_at = now;
+            }
         }
         hi_timer.wait_until(next_frame_at);
     }

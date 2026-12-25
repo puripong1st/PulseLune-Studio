@@ -1,6 +1,27 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.3.0`** (UX/UI `63.0 → 100.0/100` + Smart 6-Key Deck + High-Res 60fps Timer + Repo/Disk Cleanup `8.96 GB`)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.0`** (Hardware-First Zero-Stutter Video + HEVC Auto-Negotiation + Redesigned OBS Control Center + OBS Screenshots in README)
+
+**PulseLune Studio `v3.4.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 88/88 tests passed + 4 ignored benches, `libobs 33.0.3` PASS, `verify_obs_ui.py` PASS `0 JS errors / 0 overflow / 0 blur / 0 emoji`, Release `720p–4K × 30–120 fps` Matrix Benchmarked**):
+- **แก้ภาพแชร์จอใน OBS แลคทุกระดับความละเอียด/FPS (`video_decoder.rs`, `h264_mf.rs`, `screen.rs`, `server.rs`, `pulselink-proto`, `obs/src/lib.rs`):**
+  - OBS **D3D11/DXVA Hardware Decode** (`IMFDXGIDeviceManager` + `MFT_MESSAGE_SET_D3D_MANAGER` + Async HW MFT + `DecHiResTimer(400us)` + `GetBufferByIndex(0)` + reusable staging texture + `IMF2DBuffer::Lock2D` + full-plane `copy_nv12_plane`) → `OPENED_DECODER: codec=H264 is_hardware=true`
+  - **HEVC Auto-Negotiation:** พบจากการรัน `bench_decode_matrix` ว่าเครื่องนี้ไม่มี Microsoft HEVC Video Extensions (`No Hevc decoder MFT found`) แต่ปลั๊กอินเดิมส่ง `X-PulseLune-HEVC: 1` เสมอ → เพิ่ม `hevc_decode_supported()` lazy probe + fallback `hevc → h264` HW ใน `screen.rs` เพื่อไม่ให้ค้าง/จอดำที่ `1440p+` หรือ `1080p90+`
+  - แก้ `CODECAPI_AVEncCommonBufferSize` 8× byte bug, `OPTIMAL_SPEED`, `QualityVsSpeed=15`, `MaxNumRefFrame=1`, H.264 Level 5.2, NV12 ring `6`, `direct_view_cache`, `MfHiResTimer(500us)`, 1 frame/submit, ตัด double-wait `AcquireNextFrame`, `CoInitializeEx`, LAN burst pacing (`65 Mbps` cap), bump `config_version` ทุกครั้ง, `MAX_POOL=2048`, in-flight `6`, `xor_slice_u64`, `THREAD_PRIORITY_ABOVE_NORMAL`, UDP drain `2048`, Smart PLI (`drop_streak >= 2`, `280 ms`), monotonic `ts_ns`, และเพิ่ม `Win32_Graphics_Dxgi_Common` + `Win32_Security` ใน `pulselink-obs/Cargo.toml`
+- **ออกแบบหน้าต่างปลั๊กอิน OBS Studio ใหม่ทั้งหมด (`tools_panel.rs`, `tools_ui.html`, `obs_source_properties`):**
+  - **On-Demand `127.0.0.1:48287` + Edge/Chrome `--app`:** 0 threads / 0 sockets ตอน `obs_module_load()`, Token `BCryptGenRandom`, `Host`/`Origin` guard, ปิดเอง `1.2s`/`30s`, `obs_ui_prefs.json`, 60:30:10 Obsidian, 5 แท็บ (`ภาพรวม`, `วิดีโอ & ความลื่น` กราฟ 60 วิ, `เสียง 4-Bus` Sync inline + VoiceFX, `จับคู่ & Deck`, `ตรวจระบบ` + Firewall PS + `.txt`)
+  - อัปเกรด pure-C-ABI **`obs_source_properties`** (OBS 30–34+: ports in `bus_preset`, dynamic `custom_port`, slider `jitter_ms` + ` ms`, tooltips, `OBS_TEXT_INFO`)
+  - เพิ่มภาพหน้าต่างปลั๊กอิน OBS 3 ภาพใน `assets/screenshots/` (`obs-plugin-{overview,video,audio}.png`) และแกลเลอรีใน `README.md` / `README.th.md`
+- **ผลวัดจริง (`--release`, `i5-12500H / 8 GB / Intel UHD / Win11 Build 26200`):**
+  - **UDP XOR-FEC (`500 KB @ 2% loss, fec_k=8`):** enc `191–304 us`, recover `9` shards ใน `300–377 us`, `ok=true`
+  - **H.264:** `720p120` `113.6/230.0 fps` · `1080p60` `58.4/129.1 fps` · `1080p120` `114.3/162.6 fps` · `1440p60` `58.3/117.0 fps` · `1440p120` `109.1/118.9 fps` · `4K30` `29.7/58.2 fps` (ทุกโหมด `drain=0`, `is_hw=true`) · `4K60/90/120` `HW-CAPPED` (`47.5–50.3 / 53.5–63.9 fps`)
+  - **HEVC:** Enc ผ่านครบถึง `1440p120` (`111.4 fps`) และ `4K30` (`30.0 fps`); Decode `OPEN_FAIL` เพราะเครื่องไม่มี OS HEVC Ext
+- **ผลตรวจ:** `cargo test --workspace --offline` **88/88 (`0` warnings)** (`6 DSP + 23 OBS + 8 proto + 51 Sender`), `scripts/build.ps1` + Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` **PASS** (`[PulseLune] v3.4.0`), `verify_obs_ui.py` **PASS**
+- **ดูรายละเอียด:** [docs/phases/3.6-video-lag-fix-and-obs-ui-redesign.md](docs/phases/3.6-video-lag-fix-and-obs-ui-redesign.md) · `dist/stage/SHA256SUMS.txt` · `scripts/bench-video-matrix.py`
+- **ข้อจำกัดที่โปร่งใส:** ต้องรัน `PulseLune-Studio-3.4.0-Setup.exe` แบบ **UAC Admin** ทั้งสองเครื่อง (OBS บนเครื่องพัฒนานี้เคยโหลด **`v3.2.0`** ค้างอยู่!); ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`), ไมค์/กล้อง/มือถือจริง และการ์ดจอแยก/เครื่องที่มี HEVC Extensions
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.3.0`** (UX/UI `63.0 → 100.0/100` + Smart 6-Key Deck + High-Res 60fps Timer + Repo/Disk Cleanup `8.96 GB`)
 
 **PulseLune Studio `v3.3.0`** เสร็จสมบูรณ์ (**0 warnings, 0 errors, 87/87 tests passed, `libobs 33.0.3` PASS, 6-Viewport Headless Edge Audit PASS, independent `UX/UI Usability Evaluator` `100.0 / 100` Verified, `8.96 GB` local disk reclaimed**):
 - **UX/UI Usability Overhaul (`63.0 → 90.0 → 98.0 → 100.0 / 100`, `+37.0` คะแนน):**

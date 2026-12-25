@@ -1,0 +1,912 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="pl-token" content="__PL_TOKEN__">
+<title>PulseLune Studio — OBS Control Center</title>
+<style>
+@font-face{font-family:"Sarabun";font-weight:400;font-style:normal;font-display:swap;src:url("/fonts/sarabun-400-thai.woff2") format("woff2");unicode-range:U+0E00-0E7F,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE80-FEFC}
+@font-face{font-family:"Sarabun";font-weight:400;font-style:normal;font-display:swap;src:url("/fonts/sarabun-400-latin.woff2") format("woff2")}
+@font-face{font-family:"Sarabun";font-weight:600;font-style:normal;font-display:swap;src:url("/fonts/sarabun-600-thai.woff2") format("woff2");unicode-range:U+0E00-0E7F,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE80-FEFC}
+@font-face{font-family:"Sarabun";font-weight:600;font-style:normal;font-display:swap;src:url("/fonts/sarabun-600-latin.woff2") format("woff2")}
+@font-face{font-family:"Sarabun";font-weight:700;font-style:normal;font-display:swap;src:url("/fonts/sarabun-700-thai.woff2") format("woff2");unicode-range:U+0E00-0E7F,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE80-FEFC}
+@font-face{font-family:"Sarabun";font-weight:700;font-style:normal;font-display:swap;src:url("/fonts/sarabun-700-latin.woff2") format("woff2")}
+
+:root{
+  --canvas:#090c12;--recessed:#0c111a;
+  --surface:#131a26;--surface-raised:#1b2434;--surface-hover:#243044;
+  --border:#2f3e56;--border-strong:#597193;
+  --text:#f1f5f9;--text-muted:#a8b6ca;--text-subtle:#94a3b8;
+  --accent:#38bdf8;--accent-ink:#041522;--accent-dim:rgba(56,189,248,.14);--accent-border:rgba(56,189,248,.48);
+  --live:#22c55e;--live-text:#86efac;--live-dim:rgba(34,197,94,.14);--live-border:rgba(34,197,94,.46);
+  --warn:#f59e0b;--warn-text:#fde68a;--warn-dim:rgba(245,158,11,.14);--warn-border:rgba(245,158,11,.46);
+  --danger:#dc2626;--danger-hover:#b91c1c;--danger-icon:#f87171;--danger-text:#fca5a5;--danger-dim:rgba(220,38,38,.16);--danger-border:rgba(248,113,113,.50);
+  --r-panel:12px;--r-ctrl:8px;--r-pill:999px;
+  --font:"Sarabun","Segoe UI",Tahoma,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--canvas);color:var(--text);font-family:var(--font);font-size:13.5px;line-height:1.45;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:none}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+.num{font-variant-numeric:tabular-nums}
+.ico{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ico-sm{width:14px;height:14px}
+
+.shell{display:grid;grid-template-columns:188px minmax(0,1fr);grid-template-rows:48px minmax(0,1fr) 52px;height:100vh;width:100vw}
+.topbar{grid-column:1 / 3;grid-row:1;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--surface);border-bottom:1px solid var(--border);min-width:0}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:14.5px;white-space:nowrap}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--surface-raised);border:1px solid var(--border);display:grid;place-items:center}
+.top-right{display:flex;align-items:center;gap:8px;min-width:0}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:var(--r-pill);border:1px solid var(--border-strong);background:var(--surface-raised);color:var(--text-muted);font-size:12px;font-weight:600;white-space:nowrap}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--text-subtle);flex:none}
+.pill.ok{color:var(--live-text);border-color:var(--live-border);background:var(--live-dim)}.pill.ok i{background:var(--live)}
+.pill.warn{color:var(--warn-text);border-color:var(--warn-border);background:var(--warn-dim)}.pill.warn i{background:var(--warn)}
+.pill.err{color:var(--danger-text);border-color:var(--danger-border);background:var(--danger-dim)}.pill.err i{background:var(--danger-icon)}
+
+.rail{grid-column:1;grid-row:2;background:var(--surface);border-right:1px solid var(--border);padding:10px 8px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
+.rail button{display:flex;align-items:center;gap:9px;width:100%;padding:10px 11px;border-radius:var(--r-ctrl);color:var(--text-muted);font-size:13px;font-weight:600;text-align:left;min-height:40px;transition:background .12s,color .12s}
+.rail button:hover{background:var(--surface-raised);color:var(--text)}
+.rail button[aria-current="page"]{background:var(--accent-dim);color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+
+.main{grid-column:2;grid-row:2;overflow-y:auto;padding:14px 16px;min-height:0}
+.tab-page{display:flex;flex-direction:column;gap:12px;max-width:1080px;margin:0 auto}
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.page-head h1{font-size:19px;font-weight:700;letter-spacing:-.01em}
+.page-head p{font-size:12.5px;color:var(--text-muted);margin-top:2px}
+
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-panel);padding:12px 14px;min-width:0}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.panel-head h2{font-size:14px;font-weight:700}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.stack{display:flex;flex-direction:column;gap:9px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row-between{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hint{font-size:12px;color:var(--text-muted)}
+.hint.warn{color:var(--warn-text)}
+.hint.err{color:var(--danger-text)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 13px;border-radius:var(--r-ctrl);border:1px solid var(--border-strong);background:var(--surface-raised);color:var(--text);font-size:12.5px;font-weight:600;white-space:nowrap;transition:background .12s,border-color .12s}
+.btn:hover:not(:disabled){background:var(--surface-hover)}
+.btn:disabled{opacity:.48;cursor:not-allowed}
+.btn.lg{min-height:42px;padding:0 16px;font-size:13.5px}
+.btn.sm{min-height:32px;padding:0 10px;font-size:12px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover:not(:disabled){filter:brightness(1.06)}
+.btn.live{background:var(--live);border-color:var(--live);color:#04150c}
+.btn.warn{background:var(--warn-dim);border-color:var(--warn-border);color:var(--warn-text)}
+.btn.danger{border-color:var(--danger-border);background:var(--danger-dim);color:var(--danger-text)}
+.btn.danger-solid{background:var(--danger);border-color:var(--danger-border);color:#fff}
+.btn.danger-solid:hover:not(:disabled){background:var(--danger-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--text-muted)}
+.btn.ghost:hover:not(:disabled){background:var(--surface-raised);color:var(--text)}
+
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field label{font-size:12px;color:var(--text-muted);font-weight:600}
+input[type="text"],input[type="number"],input[type="password"],select{min-height:36px;padding:0 10px;border-radius:var(--r-ctrl);border:1px solid var(--border-strong);background:var(--recessed);color:var(--text);min-width:0}
+input[type="range"]{accent-color:var(--accent);cursor:pointer}
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;user-select:none}
+.switch input{appearance:none;width:36px;height:20px;border-radius:999px;background:var(--surface-hover);border:1px solid var(--border-strong);position:relative;flex:none;cursor:pointer;transition:background .15s}
+.switch input::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text);transition:transform .15s}
+.switch input:checked{background:var(--accent);border-color:var(--accent)}
+.switch input:checked::before{transform:translateX(16px);background:var(--accent-ink)}
+
+.stat-tile{background:var(--recessed);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:9px 11px;min-width:0}
+.stat-tile span{display:block;font-size:12px;color:var(--text-subtle)}
+.stat-tile b{display:block;font-size:16px;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-pill);font-size:12px;font-weight:600;border:1px solid var(--border-strong);background:var(--surface-raised);color:var(--text-muted);white-space:nowrap}
+.badge.ok{color:var(--live-text);border-color:var(--live-border);background:var(--live-dim)}
+.badge.warn{color:var(--warn-text);border-color:var(--warn-border);background:var(--warn-dim)}
+.badge.err{color:var(--danger-text);border-color:var(--danger-border);background:var(--danger-dim)}
+.badge.sky{color:var(--accent);border-color:var(--accent-border);background:var(--accent-dim)}
+
+.alert{padding:10px 12px;border-radius:var(--r-ctrl);border:1px solid var(--warn-border);background:var(--warn-dim);color:var(--warn-text);font-size:12.5px}
+.alert.err{border-color:var(--danger-border);background:var(--danger-dim);color:var(--danger-text)}
+.alert.ok{border-color:var(--live-border);background:var(--live-dim);color:var(--live-text)}
+
+.step-card{display:flex;gap:10px;padding:10px 12px;border-radius:var(--r-ctrl);border:1px solid var(--border);background:var(--recessed)}
+.step-num{width:24px;height:24px;border-radius:50%;background:var(--accent-dim);border:1px solid var(--accent-border);color:var(--accent);font-weight:700;font-size:12px;display:grid;place-items:center;flex:none}
+.check-item{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:var(--r-ctrl);border:1px solid var(--border);background:var(--recessed);font-size:12.5px}
+.bus-row{padding:10px 12px;border-radius:var(--r-ctrl);border:1px solid var(--border);background:var(--recessed);display:flex;flex-direction:column;gap:6px}
+.pin-box{font-family:ui-monospace,Consolas,monospace;font-size:34px;font-weight:700;letter-spacing:8px;text-align:center;padding:14px 18px;border-radius:var(--r-panel);background:var(--recessed);border:1.5px solid var(--accent-border);color:var(--accent)}
+.pin-bar{height:5px;border-radius:999px;background:var(--recessed);border:1px solid var(--border);overflow:hidden}
+.pin-bar>i{display:block;height:100%;width:100%;background:var(--accent);transition:width .4s linear}
+
+.spark-box{background:var(--recessed);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:8px 10px}
+.spark-box canvas{width:100%;height:148px;display:block}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border)}
+th{color:var(--text-subtle);font-weight:600;font-size:12px}
+
+.bottombar{grid-column:1 / 3;grid-row:3;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--surface);border-top:1px solid var(--border)}
+.status-line{font-size:12.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.status-line.ok{color:var(--live-text)}
+.status-line.err{color:var(--danger-text)}
+
+dialog{background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--r-panel);padding:18px;max-width:600px;width:92vw;margin:auto}
+dialog::backdrop{background:rgba(4,7,12,.78)}
+pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow:auto;max-height:320px;white-space:pre-wrap}
+
+@media(max-width:760px){
+  .shell{grid-template-columns:1fr;grid-template-rows:48px 46px minmax(0,1fr) 52px}
+  .topbar{grid-column:1;grid-row:1}
+  .rail{grid-column:1;grid-row:2;flex-direction:row;border-right:none;border-bottom:1px solid var(--border);padding:4px 8px;overflow-x:auto}
+  .rail button{width:auto;white-space:nowrap;min-height:36px;padding:0 10px}
+  .rail button[aria-current="page"]{box-shadow:inset 0 -2px 0 var(--accent)}
+  .main{grid-column:1;grid-row:3}
+  .bottombar{grid-column:1;grid-row:4}
+  .grid-2{grid-template-columns:1fr}
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 10 5-3v10l-5-3z"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11.4 4.5M14 11a5 5 0 0 0-7.07 0l-2.83 2.83a5 5 0 0 0 7.07 7.07L12.6 19.5"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/></symbol>
+</svg>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg width="20" height="20" viewBox="0 0 256 256" aria-hidden="true">
+          <path d="M169 38a87 87 0 1 0 49 139A82 82 0 0 1 169 38Z" fill="#38bdf8"/>
+          <path d="M38 139h49l14-22 20 49 25-68 19 41h53" fill="none" stroke="#22c55e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <span>PulseLune OBS</span>
+      <span class="badge num" id="verBadge">v—</span>
+    </div>
+    <div class="top-right">
+      <span class="pill" id="senderPill"><i></i><span id="senderPillTxt">—</span></span>
+      <span class="pill num" id="healthPill" hidden><i></i><span id="healthPillTxt">—</span></span>
+      <button type="button" class="btn sm warn" id="updateTopBtn" hidden></button>
+      <button type="button" class="btn sm ghost" id="langBtn">TH | EN</button>
+    </div>
+  </header>
+
+  <nav class="rail" aria-label="OBS Plugin Navigation">
+    <button type="button" data-tab="overview" aria-current="page"><svg class="ico"><use href="#i-home"/></svg><span data-t="tab_overview">ภาพรวม</span></button>
+    <button type="button" data-tab="video"><svg class="ico"><use href="#i-video"/></svg><span data-t="tab_video">วิดีโอ &amp; ความลื่น</span></button>
+    <button type="button" data-tab="audio"><svg class="ico"><use href="#i-audio"/></svg><span data-t="tab_audio">เสียง 4-Bus</span></button>
+    <button type="button" data-tab="bridge"><svg class="ico"><use href="#i-link"/></svg><span data-t="tab_bridge">จับคู่ &amp; Deck</span></button>
+    <button type="button" data-tab="diag"><svg class="ico"><use href="#i-activity"/></svg><span data-t="tab_diag">ตรวจระบบ</span></button>
+  </nav>
+
+  <main class="main">
+    <!-- TAB 1: OVERVIEW -->
+    <section class="tab-page" id="tab-overview">
+      <div class="page-head">
+        <div>
+          <h1 data-t="ov_title">ตั้งค่าด่วน &amp; ภาพรวม</h1>
+          <p data-t="ov_sub">สร้างแหล่งรับภาพ เสียง 4 แทร็ก และฉาก BRB ครบจบในคลิกเดียว</p>
+        </div>
+        <button type="button" class="btn sm" id="refreshBtn"><svg class="ico ico-sm"><use href="#i-refresh"/></svg><span data-t="btn_refresh">รีเฟรช</span></button>
+      </div>
+
+      <div id="moonlightAlert" class="alert" hidden></div>
+
+      <div class="panel stack">
+        <div class="panel-head"><h2 data-t="wiz_title">1-Click Quick Setup (3 ขั้นตอน)</h2><span class="badge sky" id="linkBadge">—</span></div>
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <div class="stack" style="flex:1">
+            <b data-t="step1_title">เชื่อมเครื่องเกม (Gaming PC)</b>
+            <p class="hint" id="discHint">—</p>
+            <div class="row">
+              <input id="manualIpInput" type="text" placeholder="เช่น 192.168.1.39 หรือ auto" style="flex:1;min-width:180px">
+              <button type="button" class="btn" id="saveManualIpBtn" data-t="btn_save_ip">ใช้ IP นี้</button>
+              <button type="button" class="btn" id="clearManualIpBtn" data-t="btn_auto_ip">Auto</button>
+            </div>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <div class="stack" style="flex:1">
+            <b data-t="step2_title">เลือกแหล่งข้อมูลที่ต้องการสร้างใน OBS</b>
+            <div class="row" style="gap:16px">
+              <label class="switch"><input type="checkbox" id="optMusic" checked><span data-t="opt_music">Music / VOD (48304)</span></label>
+              <label class="switch"><input type="checkbox" id="optVod" checked><span data-t="opt_vod">แยก VOD Track 2</span></label>
+              <label class="switch"><input type="checkbox" id="optCam"><span data-t="opt_cam">Webcam เครื่องเกม</span></label>
+            </div>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <div class="row-between" style="flex:1">
+            <div class="row">
+              <button type="button" class="btn lg primary" id="autoSetupBtn" data-t="btn_autosetup">Auto-Setup OBS Sources (1 คลิก)</button>
+              <button type="button" class="btn lg danger" id="cleanupDupBtn"><svg class="ico ico-sm"><use href="#i-trash"/></svg><span data-t="btn_cleanup">ลบ Source ซ้ำ</span></button>
+            </div>
+            <span class="hint" id="setupResultHint"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel stack">
+        <div class="panel-head"><h2 data-t="ready_title">เช็กความพร้อมก่อนไลฟ์</h2><span class="badge" id="srcCountBadge">0</span></div>
+        <div id="preflightList" class="grid-2"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: VIDEO SMOOTHNESS -->
+    <section class="tab-page" id="tab-video" hidden>
+      <div class="page-head">
+        <div>
+          <h1 data-t="vid_title">วิดีโอ &amp; ความลื่นไหล (Live Smoothness)</h1>
+          <p data-t="vid_sub">แยกสถานะ Screen Receiver และ Camera Receiver พร้อมกราฟจับอาการกระตุก 60 วินาที</p>
+        </div>
+      </div>
+
+      <div class="panel stack">
+        <div class="panel-head">
+          <h2 data-t="vid_graph">กราฟ FPS และ Frame Gap (60 วินาทีล่าสุด)</h2>
+          <span class="hint"><span style="color:var(--accent)">■ FPS</span> &nbsp; <span style="color:var(--live-text)">■ Decode ms</span> &nbsp; <span style="color:var(--warn-text)">■ Max Gap ms</span></span>
+        </div>
+        <div class="spark-box"><canvas id="videoCanvas" width="960" height="148"></canvas></div>
+      </div>
+
+      <div id="videoCards" class="stack"></div>
+    </section>
+
+    <!-- TAB 3: AUDIO 4-BUS & RETURN -->
+    <section class="tab-page" id="tab-audio" hidden>
+      <div class="page-head">
+        <div>
+          <h1 data-t="aud_title">เสียง 4-Bus, Audio Return &amp; VoiceFX</h1>
+          <p data-t="aud_sub">แสดงครบทุกช่องไม่ตัดทิ้ง พร้อม RTT, FEC, ASRC drift และปรับ Sync Offset รายช่อง</p>
+        </div>
+        <button type="button" class="btn sm" id="testAllTonesBtn" data-t="btn_test_all">ส่งเสียงทดสอบทุกช่อง</button>
+      </div>
+      <div id="audioList" class="stack"></div>
+      <div class="panel stack">
+        <div class="panel-head">
+          <h2 data-t="vfx_title">Offloaded VoiceFX (ประมวลผลไมค์บนเครื่องสตรีม)</h2>
+          <label class="switch"><input type="checkbox" id="vfxEnabled"><span data-t="vfx_enable">เปิดใช้งาน (ปิด = 0% CPU)</span></label>
+        </div>
+        <div class="grid-4">
+          <div class="field"><label data-t="vfx_preset">โทนเสียง</label>
+            <select id="vfxPreset">
+              <option value="broadcast">Broadcast</option>
+              <option value="crisp">Crisp</option>
+              <option value="raw">Raw</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+          <label class="switch" style="margin-top:18px"><input type="checkbox" id="vfxRnnoise"><span>RNNoise</span></label>
+          <label class="switch" style="margin-top:18px"><input type="checkbox" id="vfxHpf"><span>HPF 80Hz</span></label>
+          <label class="switch" style="margin-top:18px"><input type="checkbox" id="vfxComp"><span>Compressor</span></label>
+        </div>
+        <div class="row-between">
+          <span class="hint" data-t="vfx_hint">ลดภาระเครื่องเกมโดยย้าย RNNoise / EQ / Compressor มาทำบน OBS</span>
+          <button type="button" class="btn sm primary" id="saveVfxBtn" data-t="btn_save">บันทึก VoiceFX</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: BRIDGE & DECK -->
+    <section class="tab-page" id="tab-bridge" hidden>
+      <div class="page-head">
+        <div>
+          <h1 data-t="br_title">OBS Control Bridge &amp; Mobile Deck</h1>
+          <p data-t="br_sub">จับคู่กับ PulseLune Studio บนเครื่องเกมด้วย PIN 6 หลัก (ใช้ครั้งเดียว หมดอายุใน 120 วินาที)</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="panel stack">
+          <div class="panel-head"><h2 data-t="br_status">สถานะการจับคู่</h2><span class="badge" id="brStateBadge">—</span></div>
+          <div class="stat-tile"><span data-t="br_port">พอร์ต Bridge</span><b class="num" id="brPortVal">TCP 48286</b></div>
+          <div class="stat-tile"><span data-t="br_paired">เครื่องที่จับคู่แล้ว</span><b id="brPairedVal">—</b></div>
+          <div class="alert warn" id="brLockoutAlert" hidden></div>
+          <button type="button" class="btn danger" id="revokeBridgeBtn" hidden data-t="btn_revoke">ยกเลิกการจับคู่</button>
+        </div>
+        <div class="panel stack">
+          <div class="panel-head"><h2 data-t="br_pin_title">PIN สำหรับจับคู่</h2><span class="badge sky num" id="pinCountdownBadge" hidden>120s</span></div>
+          <div class="pin-box" id="pinDisplay">— — — — — —</div>
+          <div class="pin-bar"><i id="pinBarFill" style="width:0%"></i></div>
+          <div class="row">
+            <button type="button" class="btn primary" id="genPinBtn" data-t="btn_gen_pin">สร้าง PIN ใหม่</button>
+            <button type="button" class="btn" id="copyPinBtn" disabled><svg class="ico ico-sm"><use href="#i-copy"/></svg><span data-t="btn_copy_pin">คัดลอก PIN</span></button>
+          </div>
+          <p class="hint" data-t="br_hint">กรอก PIN นี้ในหน้า Control Center บนเครื่องเกม (ไม่คัดลอกทับคลิปบอร์ดจนกว่าจะกดปุ่มคัดลอก)</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: DIAGNOSTICS & UPDATES -->
+    <section class="tab-page" id="tab-diag" hidden>
+      <div class="page-head">
+        <div>
+          <h1 data-t="diag_title">ตรวจระบบ, Self-Heal &amp; อัปเดต</h1>
+          <p data-t="diag_sub">ทดสอบ TCP 48280, Bridge 48286 และ UDP 48300–48304 พร้อมวิธีแก้ในคลิกเดียว</p>
+        </div>
+        <div class="row">
+          <button type="button" class="btn primary" id="runDiagBtn" data-t="btn_run_diag">Run Full Diagnostics</button>
+          <button type="button" class="btn sm" id="viewReportBtn" data-t="btn_view_report">ดู/คัดลอกรายงาน</button>
+        </div>
+      </div>
+
+      <div id="diagRecBox" class="alert" hidden></div>
+
+      <div class="panel stack">
+        <div class="panel-head"><h2 data-t="diag_ports">ผลตรวจพอร์ตและเครือข่าย</h2><span class="badge num" id="diagCodeBadge">—</span></div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th data-t="th_name">รายการ</th><th data-t="th_port">พอร์ต</th><th data-t="th_status">สถานะ</th><th>RTT</th><th>Loss</th></tr></thead>
+            <tbody id="diagTableBody"><tr><td colspan="5" class="hint" data-t="diag_empty">กด Run Full Diagnostics เพื่อเริ่มตรวจ</td></tr></tbody>
+          </table>
+        </div>
+        <div class="row">
+          <button type="button" class="btn sm" id="copyFwCmdBtn"><svg class="ico ico-sm"><use href="#i-copy"/></svg><span data-t="btn_copy_fw">คัดลอกคำสั่งเปิด Firewall (PowerShell)</span></button>
+          <button type="button" class="btn sm" id="viewTimelineBtn" data-t="btn_timeline">ดู Event Timeline</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel stack">
+          <div class="panel-head"><h2 data-t="hist_title">ประวัติ &amp; แจ้งเตือน</h2><button type="button" class="btn sm danger" id="clearHistBtn" data-t="btn_clear_hist">ล้างประวัติ</button></div>
+          <div class="row-between">
+            <label class="switch"><input type="checkbox" id="histEnabled"><span data-t="opt_hist">บันทึกประวัติ 20 รอบล่าสุด</span></label>
+            <select id="lossThresholdSel" aria-label="Loss alert threshold">
+              <option value="0">Off</option>
+              <option value="1">Loss &gt;= 1%</option>
+              <option value="3">Loss &gt;= 3%</option>
+              <option value="5">Loss &gt;= 5%</option>
+            </select>
+          </div>
+          <div class="row-between">
+            <label class="switch"><input type="checkbox" id="reportFullChk"><span data-t="opt_report_full">แนบรายละเอียดเต็มในรายงาน</span></label>
+          </div>
+          <div id="histList" class="hint">—</div>
+        </div>
+        <div class="panel stack">
+          <div class="panel-head"><h2 data-t="upd_title">อัปเดตปลั๊กอิน OBS</h2><span class="badge num" id="updStateBadge">—</span></div>
+          <p class="hint" id="updMsg">—</p>
+          <div class="row">
+            <button type="button" class="btn" id="checkUpdBtn" data-t="btn_check_upd">ตรวจอัปเดต</button>
+            <button type="button" class="btn primary" id="applyUpdBtn" hidden data-t="btn_apply_upd">อัปเดตทันที</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottombar">
+    <div class="row" style="min-width:0;flex:1">
+      <button type="button" class="btn sm" id="replayBtn" data-t="btn_replay">Save Replay</button>
+      <span class="status-line" id="statusLine" role="status" aria-live="polite">PulseLune Pure-Rust · Zero Idle Overhead</span>
+    </div>
+    <button type="button" class="btn lg danger-solid" id="panicBrbBtn"><svg class="ico ico-sm"><use href="#i-shield"/></svg><span data-t="btn_brb">BRB ฉุกเฉิน</span></button>
+  </footer>
+</div>
+
+<dialog id="modalDlg">
+  <h2 id="modalTitle" style="margin-bottom:10px"></h2>
+  <div id="modalBody"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px" id="modalActions"></div>
+</dialog>
+
+<script>
+const TOKEN = document.querySelector('meta[name="pl-token"]')?.content || "";
+const $ = id => document.getElementById(id);
+let lang = "th", activeTab = "overview", lastState = null, pollTimer = null, busy = false;
+let pinText = "", lastReport = "";
+
+const I18N = {
+  th: {
+    tab_overview:"ภาพรวม", tab_video:"วิดีโอ & ความลื่น", tab_audio:"เสียง 4-Bus", tab_bridge:"จับคู่ & Deck", tab_diag:"ตรวจระบบ",
+    ov_title:"ตั้งค่าด่วน & ภาพรวม", ov_sub:"สร้างแหล่งรับภาพ เสียง 4 แทร็ก และฉาก BRB ครบจบในคลิกเดียว",
+    btn_refresh:"รีเฟรช", wiz_title:"1-Click Quick Setup (3 ขั้นตอน)", step1_title:"เชื่อมเครื่องเกม (Gaming PC)",
+    btn_save_ip:"ใช้ IP นี้", btn_auto_ip:"Auto", step2_title:"เลือกแหล่งข้อมูลที่ต้องการสร้างใน OBS",
+    opt_music:"Music / VOD (48304)", opt_vod:"แยก VOD Track 2", opt_cam:"Webcam เครื่องเกม",
+    btn_autosetup:"Auto-Setup OBS Sources (1 คลิก)", btn_cleanup:"ลบ Source ซ้ำ",
+    ready_title:"เช็กความพร้อมก่อนไลฟ์",
+    vid_title:"วิดีโอ & ความลื่นไหล (Live Smoothness)", vid_sub:"แยกสถานะ Screen Receiver และ Camera Receiver พร้อมกราฟจับอาการกระตุก 60 วินาที",
+    vid_graph:"กราฟ FPS และ Frame Gap (60 วินาทีล่าสุด)",
+    aud_title:"เสียง 4-Bus, Audio Return & VoiceFX", aud_sub:"แสดงครบทุกช่องไม่ตัดทิ้ง พร้อม RTT, FEC, ASRC drift และปรับ Sync Offset รายช่อง",
+    btn_test_all:"ส่งเสียงทดสอบทุกช่อง", vfx_title:"Offloaded VoiceFX (ประมวลผลไมค์บนเครื่องสตรีม)",
+    vfx_enable:"เปิดใช้งาน (ปิด = 0% CPU)", vfx_preset:"โทนเสียง", vfx_hint:"ลดภาระเครื่องเกมโดยย้าย RNNoise / EQ / Compressor มาทำบน OBS",
+    btn_save:"บันทึก VoiceFX",
+    br_title:"OBS Control Bridge & Mobile Deck", br_sub:"จับคู่กับ PulseLune Studio บนเครื่องเกมด้วย PIN 6 หลัก (ใช้ครั้งเดียว หมดอายุใน 120 วินาที)",
+    br_status:"สถานะการจับคู่", br_port:"พอร์ต Bridge", br_paired:"เครื่องที่จับคู่แล้ว", btn_revoke:"ยกเลิกการจับคู่",
+    br_pin_title:"PIN สำหรับจับคู่", btn_gen_pin:"สร้าง PIN ใหม่", btn_copy_pin:"คัดลอก PIN",
+    br_hint:"กรอก PIN นี้ในหน้า Control Center บนเครื่องเกม (ไม่คัดลอกทับคลิปบอร์ดจนกว่าจะกดปุ่มคัดลอก)",
+    diag_title:"ตรวจระบบ, Self-Heal & อัปเดต", diag_sub:"ทดสอบ TCP 48280, Bridge 48286 และ UDP 48300–48304 พร้อมวิธีแก้ในคลิกเดียว",
+    btn_run_diag:"Run Full Diagnostics", btn_view_report:"ดู/คัดลอกรายงาน", diag_ports:"ผลตรวจพอร์ตและเครือข่าย",
+    th_name:"รายการ", th_port:"พอร์ต", th_status:"สถานะ", diag_empty:"กด Run Full Diagnostics เพื่อเริ่มตรวจ",
+    btn_copy_fw:"คัดลอกคำสั่งเปิด Firewall (PowerShell)", btn_timeline:"ดู Event Timeline",
+    hist_title:"ประวัติ & แจ้งเตือน", btn_clear_hist:"ล้างประวัติ", opt_hist:"บันทึกประวัติ 20 รอบล่าสุด",
+    opt_report_full:"แนบรายละเอียดเต็มในรายงาน", upd_title:"อัปเดตปลั๊กอิน OBS",
+    btn_check_upd:"ตรวจอัปเดต", btn_apply_upd:"อัปเดตทันที",
+    btn_replay:"Save Replay", btn_brb:"BRB ฉุกเฉิน",
+    confirm_brb:"เปิดโหมดฉุกเฉิน BRB ทันที?", confirm_revoke:"ยกเลิกการจับคู่ OBS Bridge?",
+    confirm_clear:"ล้างประวัติการตรวจทั้งหมด?", ok:"ตกลง", cancel:"ยกเลิก", close:"ปิด", copy:"คัดลอก", save_txt:"บันทึก .txt"
+  },
+  en: {
+    tab_overview:"Overview", tab_video:"Video Smoothness", tab_audio:"Audio 4-Bus", tab_bridge:"Bridge & Deck", tab_diag:"Diagnostics",
+    ov_title:"Quick Setup & Overview", ov_sub:"Create video, 4-bus audio, and BRB scene in one click",
+    btn_refresh:"Refresh", wiz_title:"1-Click Quick Setup (3 Steps)", step1_title:"Connect Gaming PC",
+    btn_save_ip:"Use IP", btn_auto_ip:"Auto", step2_title:"Select OBS sources to create",
+    opt_music:"Music / VOD (48304)", opt_vod:"Exclude VOD Track 2", opt_cam:"Gaming PC Webcam",
+    btn_autosetup:"Auto-Setup OBS Sources (1-Click)", btn_cleanup:"Remove Duplicates",
+    ready_title:"Pre-Live Readiness Checklist",
+    vid_title:"Video Smoothness Telemetry", vid_sub:"Separate Screen & Camera Receiver stats with a 60-second stutter graph",
+    vid_graph:"FPS & Frame Gap Graph (Last 60s)",
+    aud_title:"Audio 4-Bus, Return & VoiceFX", aud_sub:"Every bus shown with RTT, FEC, ASRC drift, and per-bus Sync Offset",
+    btn_test_all:"Test All Buses", vfx_title:"Offloaded VoiceFX (Streaming PC)",
+    vfx_enable:"Enabled (0% CPU when off)", vfx_preset:"Voice Preset", vfx_hint:"Offload RNNoise / EQ / Compressor from Gaming PC onto OBS",
+    btn_save:"Save VoiceFX",
+    br_title:"OBS Control Bridge & Mobile Deck", br_sub:"Pair PulseLune Studio using a single-use 6-digit PIN (120s TTL)",
+    br_status:"Pairing Status", br_port:"Bridge Port", br_paired:"Paired Sender", btn_revoke:"Revoke Pairing",
+    br_pin_title:"Pairing PIN", btn_gen_pin:"Generate New PIN", btn_copy_pin:"Copy PIN",
+    br_hint:"Enter this PIN on your Gaming PC Control Center (never overwrites clipboard automatically)",
+    diag_title:"Diagnostics, Self-Heal & Updates", diag_sub:"Probe TCP 48280, Bridge 48286, and UDP 48300–48304 with 1-click fixes",
+    btn_run_diag:"Run Full Diagnostics", btn_view_report:"View / Copy Report", diag_ports:"Port & Network Probes",
+    th_name:"Item", th_port:"Port", th_status:"Status", diag_empty:"Click Run Full Diagnostics to start",
+    btn_copy_fw:"Copy Firewall Command (PowerShell)", btn_timeline:"View Event Timeline",
+    hist_title:"History & Alerts", btn_clear_hist:"Clear History", opt_hist:"Keep last 20 diagnostics",
+    opt_report_full:"Include extended details in report", upd_title:"OBS Plugin Updates",
+    btn_check_upd:"Check Updates", btn_apply_upd:"Update Now",
+    btn_replay:"Save Replay", btn_brb:"Panic BRB",
+    confirm_brb:"Engage Panic BRB scene immediately?", confirm_revoke:"Revoke OBS Bridge pairing?",
+    confirm_clear:"Clear diagnostic history?", ok:"Confirm", cancel:"Cancel", close:"Close", copy:"Copy", save_txt:"Save .txt"
+  }
+};
+const tr = k => (I18N[lang] && I18N[lang][k]) || k;
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = tr(el.dataset.t); });
+  $("langBtn").textContent = lang === "th" ? "TH | EN" : "EN | TH";
+}
+
+function setStatus(msg, kind = "") {
+  const el = $("statusLine");
+  el.textContent = msg;
+  el.className = "status-line" + (kind === "ok" ? " ok" : kind === "err" ? " err" : "");
+}
+
+async function api(path, body) {
+  const opts = { cache: "no-store", headers: { "X-PL-Token": TOKEN } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const d = await r.json();
+  if (!r.ok || d.ok === false) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+
+function showModal(title, contentEl, buttons) {
+  const dlg = $("modalDlg");
+  $("modalTitle").textContent = title;
+  $("modalBody").replaceChildren(contentEl);
+  const acts = $("modalActions");
+  acts.replaceChildren();
+  for (const b of buttons) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn " + (b.cls || "");
+    btn.textContent = b.label;
+    btn.onclick = () => { dlg.close(); b.fn?.(); };
+    acts.append(btn);
+  }
+  dlg.showModal();
+}
+
+function askConfirm(msg) {
+  return new Promise(res => {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = msg;
+    showModal(tr("ok"), p, [
+      { label: tr("cancel"), fn: () => res(false) },
+      { label: tr("ok"), cls: "danger-solid", fn: () => res(true) }
+    ]);
+  });
+}
+
+function setTab(t) {
+  activeTab = t;
+  document.querySelectorAll(".rail button").forEach(b => b.setAttribute("aria-current", b.dataset.tab === t ? "page" : "false"));
+  document.querySelectorAll(".tab-page").forEach(p => p.hidden = p.id !== "tab-" + t);
+  if (t === "video" && lastState) drawSpark(lastState.video_history || []);
+}
+document.querySelectorAll(".rail button").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+function drawSpark(pts) {
+  const cv = $("videoCanvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#1b2434";
+  ctx.lineWidth = 1;
+  for (let i = 1; i <= 3; i++) {
+    const y = (H / 4) * i;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  if (!pts.length) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "14px Sarabun, Segoe UI, sans-serif";
+    ctx.fillText(lang === "th" ? "กำลังรอข้อมูลเฟรมจาก Screen Receiver..." : "Waiting for Screen Receiver frames...", 18, H / 2);
+    return;
+  }
+  const plot = (vals, maxV, color, dash = []) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    vals.forEach((v, i) => {
+      const x = pts.length === 1 ? W : (i / (pts.length - 1)) * (W - 16) + 8;
+      const y = H - 14 - Math.min(1, Math.max(0, v / maxV)) * (H - 36);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+  };
+  const maxFps = Math.max(60, ...pts.map(p => p.fps || 0));
+  const maxMs = Math.max(33.3, ...pts.map(p => Math.max(p.decode_ms || 0, p.max_gap_ms || 0)));
+  plot(pts.map(p => p.fps || 0), maxFps, "#38bdf8");
+  plot(pts.map(p => p.decode_ms || 0), maxMs, "#22c55e");
+  plot(pts.map(p => p.max_gap_ms || 0), maxMs, "#f59e0b", [5, 4]);
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "11px Sarabun, Segoe UI, sans-serif";
+  ctx.fillText(Math.round(maxFps) + " fps", 8, 13);
+  ctx.fillText("0", 8, H - 4);
+  const msLabel = maxMs.toFixed(0) + " ms";
+  ctx.fillText(msLabel, W - ctx.measureText(msLabel).width - 8, 13);
+}
+
+const PREFLIGHT_LABELS = {
+  video_signal: { th: "สัญญาณวิดีโอ", en: "Video Signal" },
+  camera: { th: "กล้องเว็บแคม", en: "Camera" },
+  microphone: { th: "ไมโครโฟน", en: "Microphone" },
+  duplicate_audio: { th: "ตรวจเสียงซ้ำ Moonlight", en: "Duplicate Audio" },
+  av_sync: { th: "ซิงก์ภาพและเสียง", en: "A/V Sync" },
+  encoder: { th: "ตัวเข้ารหัสวิดีโอ", en: "Encoder" },
+  network: { th: "คุณภาพเครือข่าย", en: "Network" },
+  disk_space: { th: "พื้นที่ดิสก์", en: "Disk Space" },
+  privacy_panic: { th: "โหมดฉุกเฉิน Panic", en: "Panic Mode" }
+};
+const UPD_LABELS = {
+  idle: { th: "พร้อมตรวจ", en: "Ready" },
+  checking: { th: "กำลังตรวจ...", en: "Checking..." },
+  up_to_date: { th: "ล่าสุดแล้ว", en: "Up to date" },
+  available: { th: "มีเวอร์ชันใหม่", en: "Update available" },
+  downloading: { th: "กำลังดาวน์โหลด...", en: "Downloading..." },
+  applying: { th: "กำลังติดตั้ง...", en: "Applying..." },
+  error: { th: "ผิดพลาด", en: "Error" }
+};
+
+function render(s) {
+  lastState = s;
+  $("verBadge").textContent = "v" + (s.version || "—");
+  const senderOk = !!(s.sender_ip);
+  $("senderPill").className = "pill " + (senderOk ? "ok" : "warn");
+  $("senderPillTxt").textContent = senderOk ? `${s.sender_hostname || "Gaming PC"} · ${s.sender_ip}` : (lang === "th" ? "รอสัญญาณ LAN" : "Waiting for LAN");
+  $("linkBadge").textContent = s.link_type === "wifi" ? "Wi-Fi (FEC k=4)" : "LAN (FEC k=8)";
+  $("discHint").textContent = senderOk
+    ? (lang === "th" ? `พบเครื่องเกม: ${s.sender_ip} (พอร์ต TCP ${s.web_port})` : `Discovered: ${s.sender_ip} (TCP ${s.web_port})`)
+    : (lang === "th" ? "ยังไม่พบสัญญาณ LAN — เปิด PulseLune Studio บนเครื่องเกม หรือกรอก IPv4 ด้านล่าง" : "No LAN beacon yet — open PulseLune Studio on Gaming PC or enter IPv4 below");
+  if (document.activeElement !== $("manualIpInput") && s.prefs?.manual_ip && !$("manualIpInput").value) {
+    $("manualIpInput").value = s.prefs.manual_ip;
+  }
+
+  // Moonlight conflict alert
+  const ml = $("moonlightAlert");
+  if (s.moonlight_conflict) {
+    ml.hidden = false;
+    ml.textContent = lang === "th"
+      ? "ตรวจพบ Moonlight Source ที่อาจเปิดส่งเสียงซ้ำ — แนะนำปิดเสียง/Mute ตัวเก่าใน OBS เพื่อไม่ให้เสียงซ้อน"
+      : "Moonlight Source detected with potential duplicate audio — mute duplicate audio in OBS to avoid echo.";
+  } else {
+    ml.hidden = true;
+  }
+
+  // Source counts & Readiness Checklist
+  const totalSrc = (s.audio?.length || 0) + (s.video?.length || 0) + (s.returns?.length || 0);
+  const liveAudio = (s.audio || []).filter(a => a.active).length;
+  $("srcCountBadge").textContent = `${totalSrc} ${lang === "th" ? "sources" : "sources"} (${liveAudio} live)`;
+
+  const pl = $("preflightList");
+  pl.replaceChildren();
+  const checks = s.preflight || [];
+  if (!checks.length) {
+    const d = document.createElement("div"); d.className = "hint"; d.textContent = "—"; pl.append(d);
+  } else {
+    for (const c of checks) {
+      const row = document.createElement("div"); row.className = "check-item";
+      const sp = document.createElement("span");
+      sp.textContent = (PREFLIGHT_LABELS[c.label] && PREFLIGHT_LABELS[c.label][lang]) || c.label;
+      const b = document.createElement("span");
+      b.className = "badge " + (c.status === "ok" ? "ok" : c.status === "warn" ? "warn" : "err");
+      b.textContent = c.detail;
+      row.append(sp, b); pl.append(row);
+    }
+  }
+
+  // Health pill (live screen FPS & decoder mode in topbar)
+  const vids = s.video || [];
+  const primaryScr = vids.find(v => v.is_screen && v.connected) || vids.find(v => v.connected);
+  const hp = $("healthPill");
+  if (primaryScr) {
+    hp.hidden = false;
+    const maxGap = (primaryScr.frame_interval_max_us || 0) / 1000;
+    const cls = maxGap > 45 ? "err" : maxGap > 28 ? "warn" : "ok";
+    hp.className = "pill num " + cls;
+    $("healthPillTxt").textContent = `${primaryScr.width}×${primaryScr.height} · ${(primaryScr.fps || 0).toFixed(1)} fps · ${primaryScr.is_hw_decoder ? "HW" : "SW"}`;
+  } else {
+    hp.hidden = true;
+  }
+
+  // Video cards (Screen & Camera strictly separated!)
+  const vc = $("videoCards");
+  vc.replaceChildren();
+  if (!vids.length) {
+    const p = document.createElement("div"); p.className = "panel hint";
+    p.textContent = lang === "th" ? "ยังไม่มี PulseLune Screen / Camera Receiver ใน OBS — กด Auto-Setup ในหน้าภาพรวม" : "No PulseLune Screen / Camera Receiver in OBS yet — click Auto-Setup on Overview";
+    vc.append(p);
+  } else {
+    for (const v of vids) {
+      const card = document.createElement("div"); card.className = "panel stack";
+      const name = v.is_screen ? "PulseLune Screen Receiver" : "PulseLune Camera Receiver";
+      const stCls = v.connected ? "ok" : v.visible ? "warn" : "";
+      const stTxt = v.connected ? "LIVE" : v.visible ? (lang === "th" ? "รอภาพ" : "Waiting") : (lang === "th" ? "ซ่อน (LED OFF)" : "Hidden (LED OFF)");
+      const decBadge = v.is_hw_decoder ? `<span class="badge ok">HW GPU</span>` : `<span class="badge warn">SW CPU</span>`;
+      const avgMs = ((v.frame_interval_avg_us || 0) / 1000).toFixed(1);
+      const maxNum = (v.frame_interval_max_us || 0) / 1000;
+      const maxMs = maxNum.toFixed(1);
+      const decMs = ((v.decode_us || 0) / 1000).toFixed(2);
+      const targetMs = v.fps > 1 ? 1000 / v.fps : 16.7;
+      const paceBadge = !v.connected ? "" : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
+      card.innerHTML = `<div class="panel-head"><h2>${name}</h2><div class="row">${paceBadge}<span class="badge sky">${v.transport}</span><span class="badge">${v.codec}</span>${decBadge}<span class="badge ${stCls}">${stTxt}</span></div></div>
+      <div class="grid-4">
+        <div class="stat-tile"><span>Resolution</span><b class="num">${v.width || 0}×${v.height || 0}</b></div>
+        <div class="stat-tile"><span>FPS</span><b class="num">${(v.fps || 0).toFixed(1)} fps</b></div>
+        <div class="stat-tile"><span>Bitrate</span><b class="num">${((v.bitrate_kbps || 0)/1000).toFixed(1)} Mbps</b></div>
+        <div class="stat-tile"><span>Decode Time</span><b class="num">${decMs} ms</b></div>
+        <div class="stat-tile"><span>Frame Gap (Avg / Max)</span><b class="num">${avgMs} / ${maxMs} ms</b></div>
+        <div class="stat-tile"><span>FEC Recovered</span><b class="num">${v.udp_fec_recovered || 0}</b></div>
+        <div class="stat-tile"><span>PLI Sent</span><b class="num">${v.pli_sent || 0}</b></div>
+        <div class="stat-tile"><span>Dropped / Drain</span><b class="num">${v.dropped_frames || 0} / ${v.drain_dropped || 0}</b></div>
+      </div>`;
+      vc.append(card);
+    }
+  }
+  if (activeTab === "video") drawSpark(s.video_history || []);
+
+  // Audio buses (ALL sources shown — skip DOM replacement while user is editing a Sync Offset input!)
+  const editingSync = !!document.activeElement?.closest("#audioList .sync-in");
+  if (!editingSync) {
+    const al = $("audioList");
+    al.replaceChildren();
+    const auds = s.audio || [];
+    const rets = s.returns || [];
+    if (!auds.length && !rets.length) {
+      const p = document.createElement("div"); p.className = "panel hint";
+      p.textContent = lang === "th" ? "ยังไม่มี PulseLune Audio Receiver ใน OBS — กด Auto-Setup ในหน้าภาพรวม" : "No PulseLune Audio Receiver in OBS yet — click Auto-Setup on Overview";
+      al.append(p);
+    }
+    for (const a of auds) {
+      const row = document.createElement("div"); row.className = "bus-row";
+      const cls = !a.bound_ok ? "err" : a.active ? "ok" : "warn";
+      const st = !a.bound_ok ? "Bind Err" : a.active ? "LIVE" : (lang === "th" ? "รอเสียง" : "Waiting");
+      const rtt = a.rtt_ms != null ? a.rtt_ms.toFixed(1) + " ms" : "—";
+      row.innerHTML = `<div class="row-between"><div class="row"><b>${a.bus_name}</b><span class="badge num">UDP ${a.port}</span><span class="badge ${cls}">${st}</span></div><div class="row"><span class="hint">Sync (ms)</span><input type="number" class="sync-in" min="-500" max="500" step="5" value="${a.sync_offset_ms}" style="width:76px;min-height:30px"><button type="button" class="btn sm sync-btn">Apply</button><button type="button" class="btn sm tone-btn">Test Tone</button></div></div>
+      <div class="row hint num" style="gap:14px"><span>RTT: ${rtt}</span><span>Est: ${a.est_latency_ms} ms</span><span>Loss: ${a.loss_pct}%</span><span>FEC: ${a.packets_recovered}</span><span>ASRC: ${a.asrc_ppm} ppm</span><span>Jitter: ${a.jitter_ms} ms</span></div>`;
+      row.querySelector(".tone-btn").onclick = () => run(() => api("/api/test_tone", { id: a.id }), lang === "th" ? `ส่งเสียงทดสอบ ${a.bus_name} แล้ว` : `Sent test tone to ${a.bus_name}`);
+      row.querySelector(".sync-btn").onclick = () => {
+        const ms = Number(row.querySelector(".sync-in").value) || 0;
+        run(() => api("/api/sync", { id: a.id, offset_ms: ms }), `Sync ${a.bus_name} = ${ms} ms`);
+      };
+      al.append(row);
+    }
+    for (const r of rets) {
+      const row = document.createElement("div"); row.className = "bus-row";
+      row.innerHTML = `<div class="row-between"><div class="row"><b>Audio Return Filter</b><span class="badge num">UDP ${r.port}</span><span class="badge ${r.active ? "ok" : ""}">${r.active ? "ACTIVE" : "DTX Idle"}</span></div><span class="hint num">Packets sent: ${r.packets_sent}</span></div>`;
+      al.append(row);
+    }
+  }
+
+  // VoiceFX (only sync when not focused)
+  if (s.voicefx && !document.activeElement?.closest("#tab-audio .panel")) {
+    $("vfxEnabled").checked = !!s.voicefx.enabled;
+    $("vfxPreset").value = s.voicefx.preset || "broadcast";
+    $("vfxRnnoise").checked = !!s.voicefx.rnnoise_enabled;
+    $("vfxHpf").checked = !!s.voicefx.hpf_enabled;
+    $("vfxComp").checked = !!s.voicefx.comp_enabled;
+  }
+
+  // Bridge
+  const br = s.bridge || {};
+  $("brPortVal").textContent = "TCP " + (br.port || 48286);
+  $("brStateBadge").className = "badge " + (br.paired ? "ok" : br.listening ? "sky" : "err");
+  $("brStateBadge").textContent = br.paired ? (lang === "th" ? "จับคู่แล้ว" : "Paired") : br.listening ? "Listening" : "Offline";
+  $("brPairedVal").textContent = br.paired ? (br.paired_sender || "PulseLune Studio") : "—";
+  $("revokeBridgeBtn").hidden = !br.paired;
+  if (br.lockout_remaining_secs > 0) {
+    $("brLockoutAlert").hidden = false;
+    $("brLockoutAlert").textContent = lang === "th" ? `ล็อกชั่วคราว ${br.lockout_remaining_secs} วินาที (กรอก PIN ผิดครบ 5 ครั้ง)` : `Locked for ${br.lockout_remaining_secs}s (5 invalid PIN attempts)`;
+  } else {
+    $("brLockoutAlert").hidden = true;
+  }
+  pinText = br.active_pin || "";
+  if (pinText) {
+    $("pinDisplay").textContent = pinText.split("").join(" ");
+    $("copyPinBtn").disabled = false;
+    $("pinCountdownBadge").hidden = false;
+    $("pinCountdownBadge").textContent = br.pin_expires_in_secs + "s";
+    $("pinBarFill").style.width = Math.min(100, (br.pin_expires_in_secs / 120) * 100) + "%";
+  } else {
+    $("pinDisplay").textContent = "— — — — — —";
+    $("copyPinBtn").disabled = true;
+    $("pinCountdownBadge").hidden = true;
+    $("pinBarFill").style.width = "0%";
+  }
+
+  // Updates
+  const u = s.update || {};
+  const uState = u.state || "idle";
+  $("updStateBadge").className = "badge num " + (uState === "up_to_date" ? "ok" : uState === "available" ? "warn" : uState === "error" ? "err" : (uState === "checking" || uState === "downloading" || uState === "applying") ? "sky" : "");
+  $("updStateBadge").textContent = (UPD_LABELS[uState] && UPD_LABELS[uState][lang]) || uState;
+  $("updMsg").textContent = u.message || "";
+  $("applyUpdBtn").hidden = u.state !== "available";
+  $("updateTopBtn").hidden = u.state !== "available";
+  if (u.state === "available") $("updateTopBtn").textContent = "Update " + (u.latest_version || "");
+
+  // History prefs
+  if (s.history) {
+    $("histEnabled").checked = !!s.history.enabled;
+    $("lossThresholdSel").value = String(Math.round(s.history.loss_warning_threshold_pct || 0));
+    $("histList").textContent = `${s.history.count || 0} / 20 ${lang === "th" ? "รายการที่บันทึกไว้" : "saved entries"}`;
+  }
+  if (s.prefs) {
+    $("reportFullChk").checked = !!s.prefs.report_full_details;
+  }
+}
+
+async function refresh() {
+  try {
+    const s = await api("/api/state");
+    render(s);
+  } catch (e) {
+    setStatus(e.message, "err");
+  }
+}
+
+async function run(fn, okMsg) {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await fn();
+    if (okMsg) setStatus(okMsg, "ok");
+    await refresh();
+    return r;
+  } catch (e) {
+    setStatus(e.message, "err");
+  } finally {
+    busy = false;
+  }
+}
+
+$("langBtn").onclick = () => {
+  lang = lang === "th" ? "en" : "th";
+  applyLang();
+  api("/api/prefs", { lang }).catch(() => {});
+  if (lastState) render(lastState);
+};
+$("refreshBtn").onclick = () => run(() => api("/api/state"), lang === "th" ? "อัปเดตข้อมูลแล้ว" : "Refreshed");
+$("saveManualIpBtn").onclick = () => run(() => api("/api/manual_ip", { ip: $("manualIpInput").value.trim() }), lang === "th" ? "บันทึก IP เครื่องเกมแล้ว" : "Saved manual IP");
+$("clearManualIpBtn").onclick = () => { $("manualIpInput").value = ""; run(() => api("/api/manual_ip", { ip: "" }), lang === "th" ? "กลับเป็นโหมด Auto-Discover" : "Reset to Auto-Discover"); };
+$("autoSetupBtn").onclick = () => run(async () => {
+  const r = await api("/api/setup", { include_music: $("optMusic").checked, vod_exclude_t2: $("optVod").checked, include_cam: $("optCam").checked });
+  $("setupResultHint").textContent = r.summary || "OK";
+}, lang === "th" ? "Auto-Setup เรียบร้อย" : "Auto-Setup complete");
+$("cleanupDupBtn").onclick = () => run(async () => {
+  const r = await api("/api/cleanup", {});
+  $("setupResultHint").textContent = r.summary || "OK";
+}, lang === "th" ? "ลบ Source ซ้ำแล้ว" : "Duplicates cleaned");
+$("testAllTonesBtn").onclick = () => run(() => api("/api/test_tone", {}), lang === "th" ? "ส่งเสียงทดสอบทุกช่องแล้ว" : "Test tone sent to all buses");
+$("saveVfxBtn").onclick = () => run(() => api("/api/voicefx", {
+  enabled: $("vfxEnabled").checked, preset: $("vfxPreset").value,
+  rnnoise_enabled: $("vfxRnnoise").checked, hpf_enabled: $("vfxHpf").checked, comp_enabled: $("vfxComp").checked
+}), lang === "th" ? "บันทึก VoiceFX แล้ว" : "VoiceFX saved");
+$("genPinBtn").onclick = () => run(() => api("/api/bridge/pin", {}), lang === "th" ? "สร้าง PIN 6 หลักใหม่แล้ว" : "Generated new 6-digit PIN");
+$("copyPinBtn").onclick = async () => { if (pinText) { await navigator.clipboard.writeText(pinText); setStatus("PIN copied", "ok"); } };
+$("revokeBridgeBtn").onclick = async () => { if (await askConfirm(tr("confirm_revoke"))) run(() => api("/api/bridge/revoke", {}), lang === "th" ? "ยกเลิกการจับคู่แล้ว" : "Pairing revoked"); };
+$("runDiagBtn").onclick = () => run(async () => {
+  const r = await api("/api/diagnostics", { full: $("reportFullChk").checked });
+  lastReport = r.report_text || "";
+  const d = r.report || {};
+  const dc = (d.diagnosis_code || "").toLowerCase();
+  $("diagCodeBadge").textContent = dc || "—";
+  $("diagCodeBadge").className = "badge num " + (dc === "ok" ? "ok" : dc === "sender_offline" || dc === "firewall_udp" ? "err" : "warn");
+  const box = $("diagRecBox");
+  box.hidden = false;
+  box.className = "alert " + (dc === "ok" ? "ok" : dc === "sender_offline" || dc === "firewall_udp" ? "err" : "warn");
+  box.textContent = lang === "th" ? (d.recommendation_th || "") : (d.recommendation_en || "");
+  const tb = $("diagTableBody");
+  tb.replaceChildren();
+  const addRow = (name, port, ok, rtt, loss) => {
+    const trEl = document.createElement("tr");
+    trEl.innerHTML = `<td>${name}</td><td class="num">${port}</td><td><span class="badge ${ok ? "ok" : "err"}">${ok ? "OK" : "FAIL"}</span></td><td class="num">${rtt}</td><td class="num">${loss}</td>`;
+    tb.append(trEl);
+  };
+  addRow("Studio TCP", d.tcp_port || 48280, !!d.tcp_studio_ok, d.tcp_rtt_ms != null ? d.tcp_rtt_ms.toFixed(1) + " ms" : "—", "—");
+  for (const b of (d.buses || [])) {
+    addRow(b.name, b.port, !!b.reachable && !!b.bound_ok, b.rtt_ms != null ? b.rtt_ms.toFixed(1) + " ms" : "—", b.loss_pct != null ? b.loss_pct.toFixed(2) + "%" : "—");
+  }
+}, lang === "th" ? "ตรวจระบบครบแล้ว" : "Diagnostics finished");
+$("viewReportBtn").onclick = () => {
+  const pre = document.createElement("pre");
+  pre.textContent = lastReport || (lang === "th" ? "ยังไม่มีรายงาน — กด Run Full Diagnostics ก่อน" : "No report yet — run diagnostics first");
+  showModal(tr("btn_view_report"), pre, [
+    { label: tr("save_txt"), fn: () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([pre.textContent], { type: "text/plain;charset=utf-8" }));
+      a.download = "pulselune-obs-diagnostics.txt";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    }},
+    { label: tr("copy"), cls: "primary", fn: () => navigator.clipboard.writeText(pre.textContent) },
+    { label: tr("close") }
+  ]);
+};
+$("viewTimelineBtn").onclick = () => run(async () => {
+  const r = await api("/api/timeline");
+  const pre = document.createElement("pre");
+  pre.textContent = r.json || "[]";
+  showModal("Event Timeline", pre, [{ label: tr("copy"), cls: "primary", fn: () => navigator.clipboard.writeText(pre.textContent) }, { label: tr("close") }]);
+});
+$("copyFwCmdBtn").onclick = async () => {
+  const cmd = 'New-NetFirewallRule -DisplayName "PulseLune OBS (Private)" -Direction Inbound -Protocol UDP -LocalPort 48300-48304,48309 -Profile Private -Action Allow; New-NetFirewallRule -DisplayName "PulseLune OBS Bridge (Private)" -Direction Inbound -Protocol TCP -LocalPort 48286 -Profile Private -Action Allow';
+  await navigator.clipboard.writeText(cmd);
+  setStatus(lang === "th" ? "คัดลอกคำสั่ง PowerShell เปิด Firewall แล้ว" : "Copied PowerShell Firewall command", "ok");
+};
+$("histEnabled").onchange = () => run(() => api("/api/history/toggle", { enabled: $("histEnabled").checked }));
+$("lossThresholdSel").onchange = () => run(() => api("/api/history/toggle", { loss_threshold_pct: Number($("lossThresholdSel").value) }));
+$("reportFullChk").onchange = () => api("/api/prefs", { report_full_details: $("reportFullChk").checked }).catch(() => {});
+$("clearHistBtn").onclick = async () => { if (await askConfirm(tr("confirm_clear"))) run(() => api("/api/history/clear", {}), "Cleared"); };
+$("checkUpdBtn").onclick = () => run(() => api("/api/update/check", {}), lang === "th" ? "กำลังตรวจอัปเดต..." : "Checking updates...");
+$("applyUpdBtn").onclick = () => run(() => api("/api/update/apply", {}), lang === "th" ? "กำลังติดตั้งอัปเดต..." : "Applying update...");
+$("updateTopBtn").onclick = () => setTab("diag");
+$("replayBtn").onclick = () => run(() => api("/api/replay_save", {}), "Replay saved");
+$("panicBrbBtn").onclick = async () => { if (await askConfirm(tr("confirm_brb"))) run(() => api("/api/panic_brb", {}), "BRB ENGAGED"); };
+
+window.addEventListener("pagehide", () => {
+  try { navigator.sendBeacon("/api/close?token=" + encodeURIComponent(TOKEN), ""); } catch (_) {}
+});
+
+(async () => {
+  try {
+    const s = await api("/api/state");
+    if (s.prefs?.lang === "en" || s.prefs?.lang === "th") lang = s.prefs.lang;
+    applyLang();
+    render(s);
+  } catch (e) {
+    applyLang();
+    setStatus(e.message, "err");
+  }
+  pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, 1000);
+  setInterval(() => { api("/api/ping", {}).catch(() => {}); }, 5000);
+})();
+</script>
+</body>
+</html>

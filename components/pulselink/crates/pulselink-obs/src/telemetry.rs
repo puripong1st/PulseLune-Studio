@@ -212,35 +212,94 @@ impl ReturnFilterMetrics {
     }
 }
 
-/// Lock-free atomic metrics updated by each `PulseLink Camera Receiver` source thread.
+/// Lock-free atomic metrics updated by each `PulseLune Screen/Camera Receiver` source thread.
 pub struct CamSourceMetrics {
     pub id: u64,
+    pub is_screen: AtomicBool,
     pub visible: AtomicBool,
     pub connected: AtomicBool,
     pub width: AtomicU32,
     pub height: AtomicU32,
     pub fps_x10: AtomicU32,
+    pub bitrate_kbps: AtomicU32,
+    /// 0=JPEG, 1=H.264, 2=HEVC
+    pub codec_id: AtomicU32,
+    /// 0=TCP, 1=UDP+FEC+PLI
+    pub transport_id: AtomicU32,
+    pub is_hw_decoder: AtomicBool,
     pub frames_total: AtomicU64,
+    pub dropped_frames: AtomicU64,
+    pub drain_dropped: AtomicU64,
     pub udp_fec_recovered: AtomicU64,
     pub pli_sent: AtomicU64,
     pub decode_us: AtomicU32,
+    pub frame_interval_avg_us: AtomicU32,
+    pub frame_interval_max_us: AtomicU32,
+    pub last_frame_ms: AtomicU64,
 }
 
 impl CamSourceMetrics {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             id: next_source_id(),
+            is_screen: AtomicBool::new(false),
             visible: AtomicBool::new(true),
             connected: AtomicBool::new(false),
             width: AtomicU32::new(0),
             height: AtomicU32::new(0),
             fps_x10: AtomicU32::new(0),
+            bitrate_kbps: AtomicU32::new(0),
+            codec_id: AtomicU32::new(0),
+            transport_id: AtomicU32::new(0),
+            is_hw_decoder: AtomicBool::new(false),
             frames_total: AtomicU64::new(0),
+            dropped_frames: AtomicU64::new(0),
+            drain_dropped: AtomicU64::new(0),
             udp_fec_recovered: AtomicU64::new(0),
             pli_sent: AtomicU64::new(0),
             decode_us: AtomicU32::new(0),
+            frame_interval_avg_us: AtomicU32::new(0),
+            frame_interval_max_us: AtomicU32::new(0),
+            last_frame_ms: AtomicU64::new(0),
         })
     }
+}
+
+#[derive(Clone, Serialize)]
+pub struct VideoSamplePoint {
+    pub t_s: u64,
+    pub fps: f32,
+    pub decode_ms: f32,
+    pub frame_ms: f32,
+    pub max_gap_ms: f32,
+    pub kbps: u32,
+}
+
+static VIDEO_HISTORY: OnceLock<Mutex<std::collections::VecDeque<VideoSamplePoint>>> = OnceLock::new();
+
+pub fn record_video_sample(fps: f32, decode_us: u32, frame_avg_us: u32, frame_max_us: u32, kbps: u32) {
+    let q = VIDEO_HISTORY.get_or_init(|| Mutex::new(std::collections::VecDeque::with_capacity(64)));
+    if let Ok(mut ring) = q.lock() {
+        if ring.len() >= 60 {
+            ring.pop_front();
+        }
+        ring.push_back(VideoSamplePoint {
+            t_s: uptime_ms() / 1000,
+            fps: (fps * 10.0).round() / 10.0,
+            decode_ms: ((decode_us as f32) / 100.0).round() / 10.0,
+            frame_ms: ((frame_avg_us as f32) / 100.0).round() / 10.0,
+            max_gap_ms: ((frame_max_us as f32) / 100.0).round() / 10.0,
+            kbps,
+        });
+    }
+}
+
+pub fn snapshot_video_history() -> Vec<VideoSamplePoint> {
+    VIDEO_HISTORY
+        .get()
+        .and_then(|q| q.lock().ok())
+        .map(|r| r.iter().cloned().collect())
+        .unwrap_or_default()
 }
 
 static AUDIO_REGISTRY: OnceLock<Mutex<Vec<Arc<AudioSourceMetrics>>>> = OnceLock::new();
@@ -353,15 +412,25 @@ pub struct AudioSourceSnapshot {
 #[derive(Clone, Serialize)]
 pub struct CamSourceSnapshot {
     pub id: u64,
+    pub is_screen: bool,
     pub visible: bool,
     pub connected: bool,
     pub width: u32,
     pub height: u32,
     pub fps: f32,
+    pub bitrate_kbps: u32,
+    pub codec: &'static str,
+    pub transport: &'static str,
+    pub is_hw_decoder: bool,
     pub frames_total: u64,
+    pub dropped_frames: u64,
+    pub drain_dropped: u64,
     pub udp_fec_recovered: u64,
     pub pli_sent: u64,
     pub decode_us: u32,
+    pub frame_interval_avg_us: u32,
+    pub frame_interval_max_us: u32,
+    pub last_frame_ms: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -468,15 +537,33 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
             list.iter()
                 .map(|m| CamSourceSnapshot {
                     id: m.id,
+                    is_screen: m.is_screen.load(Ordering::Relaxed),
                     visible: m.visible.load(Ordering::Relaxed),
                     connected: m.connected.load(Ordering::Relaxed),
                     width: m.width.load(Ordering::Relaxed),
                     height: m.height.load(Ordering::Relaxed),
                     fps: (m.fps_x10.load(Ordering::Relaxed) as f32) / 10.0,
+                    bitrate_kbps: m.bitrate_kbps.load(Ordering::Relaxed),
+                    codec: match m.codec_id.load(Ordering::Relaxed) {
+                        2 => "HEVC",
+                        1 => "H.264",
+                        _ => "JPEG",
+                    },
+                    transport: if m.transport_id.load(Ordering::Relaxed) == 1 {
+                        "UDP+FEC+PLI"
+                    } else {
+                        "TCP"
+                    },
+                    is_hw_decoder: m.is_hw_decoder.load(Ordering::Relaxed),
                     frames_total: m.frames_total.load(Ordering::Relaxed),
+                    dropped_frames: m.dropped_frames.load(Ordering::Relaxed),
+                    drain_dropped: m.drain_dropped.load(Ordering::Relaxed),
                     udp_fec_recovered: m.udp_fec_recovered.load(Ordering::Relaxed),
                     pli_sent: m.pli_sent.load(Ordering::Relaxed),
                     decode_us: m.decode_us.load(Ordering::Relaxed),
+                    frame_interval_avg_us: m.frame_interval_avg_us.load(Ordering::Relaxed),
+                    frame_interval_max_us: m.frame_interval_max_us.load(Ordering::Relaxed),
+                    last_frame_ms: m.last_frame_ms.load(Ordering::Relaxed),
                 })
                 .collect()
         })
@@ -670,6 +757,23 @@ pub fn diagnostic_loss_warning_threshold() -> f32 {
             })
             .load(Ordering::Relaxed),
     )
+}
+
+pub fn set_diagnostic_loss_warning_threshold(val: f32) -> bool {
+    let clamped = if val <= 0.0 { 0.0 } else { val.clamp(0.5, 50.0) };
+    let Ok(_guard) = DIAGNOSTIC_HISTORY_LOCK.lock() else {
+        return false;
+    };
+    let mut history = read_diagnostic_history();
+    history.loss_warning_threshold_pct = clamped;
+    if write_diagnostic_history(&history) {
+        DIAGNOSTIC_LOSS_THRESHOLD_BITS
+            .get_or_init(|| AtomicU32::new(clamped.to_bits()))
+            .store(clamped.to_bits(), Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
 }
 
 pub fn cycle_diagnostic_loss_warning_threshold() -> Option<f32> {

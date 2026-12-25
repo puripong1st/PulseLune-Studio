@@ -927,6 +927,22 @@ impl VideoCtrlPacket {
 /// Split an encoded video frame into MTU-safe `PLKV` data shards plus 1 XOR parity shard per `fec_group_k` shards.
 /// Reuses `out_shards` to eliminate per-frame heap allocations on the Gaming PC hot path.
 /// Returns number of shards populated in `out_shards`.
+#[inline]
+fn xor_slice_u64(dst: &mut [u8], src: &[u8]) {
+    let n = dst.len().min(src.len());
+    let mut i = 0;
+    while i + 8 <= n {
+        let a = u64::from_ne_bytes(dst[i..i + 8].try_into().unwrap());
+        let b = u64::from_ne_bytes(src[i..i + 8].try_into().unwrap());
+        dst[i..i + 8].copy_from_slice(&(a ^ b).to_ne_bytes());
+        i += 8;
+    }
+    while i < n {
+        dst[i] ^= src[i];
+        i += 1;
+    }
+}
+
 pub fn encode_video_fec_shards(
     frame_id: u32,
     vshard_flags: u8,
@@ -1006,9 +1022,7 @@ pub fn encode_video_fec_shards(
             parity_buf = [0u8; VIDEO_SHARD_MAX_PAYLOAD];
             parity_len = 0;
         }
-        for (j, &byte) in chunk.iter().enumerate() {
-            parity_buf[j] ^= byte;
-        }
+        xor_slice_u64(&mut parity_buf, chunk);
         if chunk.len() > parity_len {
             parity_len = chunk.len();
         }
@@ -1119,11 +1133,7 @@ impl InFlightFrame {
                 continue;
             }
             if let Some(ref existing) = self.data[si] {
-                for (j, &byte) in existing.iter().enumerate() {
-                    if j < recovered.len() {
-                        recovered[j] ^= byte;
-                    }
-                }
+                xor_slice_u64(&mut recovered, existing);
             }
         }
         recovered.truncate(exact);
@@ -1133,7 +1143,7 @@ impl InFlightFrame {
     }
 
     fn recycle_into(&mut self, pool: &mut Vec<Vec<u8>>) {
-        const MAX_POOL: usize = 512;
+        const MAX_POOL: usize = 2048;
         for slot in &mut self.data {
             if let Some(mut v) = slot.take() {
                 if pool.len() < MAX_POOL {
@@ -1265,7 +1275,7 @@ impl UdpVideoFecAssembler {
                 i
             }
             None => {
-                if self.frames.len() >= 4 {
+                if self.frames.len() >= 6 {
                     if let Some((min_i, _)) = self
                         .frames
                         .iter()
@@ -1641,5 +1651,54 @@ mod tests {
         };
         let enc = c.encode();
         assert_eq!(VideoCtrlPacket::decode(&enc), Some(c));
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_udp_fec_burst() {
+        let sizes = [50_000usize, 150_000, 350_000, 500_000];
+        let ks = [4u8, 8u8];
+        let losses_x10 = [0u32, 5, 10, 20]; // 0%, 0.5%, 1%, 2%
+        for &sz in &sizes {
+            let payload: Vec<u8> = (0..sz).map(|i| ((i.wrapping_mul(131)) ^ (i >> 3)) as u8).collect();
+            for &k in &ks {
+                for &loss_x10 in &losses_x10 {
+                    let mut shards = Vec::new();
+                    let t_enc = std::time::Instant::now();
+                    let total_shards = encode_video_fec_shards(
+                        10,
+                        VSHARD_FLAG_H264 | VSHARD_FLAG_KEYFRAME,
+                        2560,
+                        1440,
+                        60,
+                        k,
+                        &payload,
+                        &mut shards,
+                    );
+                    let enc_us = t_enc.elapsed().as_micros();
+
+                    let mut asm = UdpVideoFecAssembler::new();
+                    let mut out = Vec::with_capacity(sz);
+                    let t_rx = std::time::Instant::now();
+                    let mut done = false;
+                    let stride = if loss_x10 == 0 { usize::MAX } else { (1000 / loss_x10 as usize).max(2) };
+                    for (i, s) in shards[..total_shards].iter().enumerate() {
+                        if loss_x10 > 0 && i % stride == 1 {
+                            continue;
+                        }
+                        if asm.push_shard(s, &mut out).is_some() {
+                            done = true;
+                        }
+                    }
+                    let rx_us = t_rx.elapsed().as_micros();
+                    let ok_exact = done && out == payload;
+                    println!(
+                        "BENCH_FEC {{\"bytes\":{sz},\"fec_k\":{k},\"loss_pct\":{:.1},\"shards\":{total_shards},\"enc_us\":{enc_us},\"rx_us\":{rx_us},\"recovered\":{},\"ok\":{ok_exact}}}",
+                        loss_x10 as f64 / 10.0,
+                        asm.shards_recovered
+                    );
+                }
+            }
+        }
     }
 }

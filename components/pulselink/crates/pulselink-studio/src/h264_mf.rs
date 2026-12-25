@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 use windows::core::Interface;
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11DeviceContext1, ID3D11Multithread,
@@ -23,8 +23,12 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
-    D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
+    D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
     D3D11_VPOV_DIMENSION_TEXTURE2D,
+};
+use windows::Win32::System::Threading::{
+    CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
@@ -41,7 +45,8 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonQualityVsSpeed,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncCommonRealTime,
     CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncMPVDefaultBPictureCount,
-    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, MEError, METransformHaveOutput,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame,
+    CODECAPI_AVEncVideoMaxNumRefFrame, MEError, METransformHaveOutput,
     METransformNeedInput, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
@@ -49,7 +54,8 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
     MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
     MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-    MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+    MF_MT_MAJOR_TYPE, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
+    MF_MT_SUBTYPE,
     MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX,
     MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
@@ -129,7 +135,7 @@ pub fn bgra_to_nv12(bgra: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
 }
 
 /// Hardware D3D11 VideoProcessor converting & scaling BGRA -> NV12 (BT.709 limited) on the GPU.
-/// Uses a 3-surface NV12 ring buffer so async HW MFTs never race against overwriting textures.
+/// Uses a 6-surface NV12 ring buffer so async HW MFTs never race against overwriting textures.
 struct GpuColorConverter {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -141,8 +147,9 @@ struct GpuColorConverter {
     bgra_copy_view: Option<ID3D11VideoProcessorInputView>,
     bgra_copy_rtv: Option<ID3D11RenderTargetView>,
     direct_input_supported: Option<bool>,
-    nv12_ring: [ID3D11Texture2D; 3],
-    ov_ring: [ID3D11VideoProcessorOutputView; 3],
+    direct_view_cache: Vec<(usize, ID3D11VideoProcessorInputView)>,
+    nv12_ring: [ID3D11Texture2D; 6],
+    ov_ring: [ID3D11VideoProcessorOutputView; 6],
     ring_idx: usize,
     in_w: u32,
     in_h: u32,
@@ -181,7 +188,7 @@ impl GpuColorConverter {
                 OutputFrameRate: rate,
                 OutputWidth: ow,
                 OutputHeight: oh,
-                Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+                Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
             };
             let vp_enum = video_dev
                 .CreateVideoProcessorEnumerator(&content_desc)
@@ -210,9 +217,9 @@ impl GpuColorConverter {
                     },
                 },
             };
-            let mut texs = Vec::with_capacity(3);
-            let mut ovs = Vec::with_capacity(3);
-            for _ in 0..3 {
+            let mut texs = Vec::with_capacity(6);
+            let mut ovs = Vec::with_capacity(6);
+            for _ in 0..6 {
                 let mut t = None;
                 device
                     .CreateTexture2D(&tex_desc, None, Some(&mut t))
@@ -225,8 +232,8 @@ impl GpuColorConverter {
                 ovs.push(ov.ok_or("Missing NV12 output view")?);
                 texs.push(t);
             }
-            let nv12_ring: [ID3D11Texture2D; 3] = texs.try_into().map_err(|_| "NV12 ring init")?;
-            let ov_ring: [ID3D11VideoProcessorOutputView; 3] = ovs.try_into().map_err(|_| "OV ring init")?;
+            let nv12_ring: [ID3D11Texture2D; 6] = texs.try_into().map_err(|_| "NV12 ring init")?;
+            let ov_ring: [ID3D11VideoProcessorOutputView; 6] = ovs.try_into().map_err(|_| "OV ring init")?;
 
             let src_rect = RECT { left: 0, top: 0, right: in_w as i32, bottom: in_h as i32 };
             let dst_rect = RECT { left: 0, top: 0, right: ow as i32, bottom: oh as i32 };
@@ -252,6 +259,7 @@ impl GpuColorConverter {
                 bgra_copy_view: None,
                 bgra_copy_rtv: None,
                 direct_input_supported: None,
+                direct_view_cache: Vec::with_capacity(4),
                 nv12_ring,
                 ov_ring,
                 ring_idx: 0,
@@ -288,13 +296,16 @@ impl GpuColorConverter {
             let mut src_desc = D3D11_TEXTURE2D_DESC::default();
             bgra_tex.GetDesc(&mut src_desc);
 
-            // Use direct view ONLY when no privacy masks are needed and driver supports it.
+            // Use cached direct view when no privacy masks are needed (zero per-frame COM view churn!).
             let mut direct_view: Option<ID3D11VideoProcessorInputView> = None;
             if mask_rects.is_empty()
                 && self.direct_input_supported != Some(false)
                 && (src_desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32) != 0
             {
-                if self
+                let key = bgra_tex.as_raw() as usize;
+                if let Some((_, cached)) = self.direct_view_cache.iter().find(|(k, _)| *k == key) {
+                    direct_view = Some(cached.clone());
+                } else if self
                     .video_dev
                     .CreateVideoProcessorInputView(
                         bgra_tex,
@@ -305,6 +316,12 @@ impl GpuColorConverter {
                     .is_ok()
                 {
                     self.direct_input_supported = Some(true);
+                    if let Some(ref v) = direct_view {
+                        if self.direct_view_cache.len() >= 8 {
+                            self.direct_view_cache.remove(0);
+                        }
+                        self.direct_view_cache.push((key, v.clone()));
+                    }
                 } else {
                     self.direct_input_supported = Some(false);
                 }
@@ -360,7 +377,7 @@ impl GpuColorConverter {
             };
 
             let slot = self.ring_idx;
-            self.ring_idx = (self.ring_idx + 1) % 3;
+            self.ring_idx = (self.ring_idx + 1) % 6;
             let stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 OutputIndex: 0,
@@ -417,6 +434,44 @@ unsafe fn create_own_d3d_device() -> Option<(ID3D11Device, ID3D11DeviceContext)>
     Some((device?, context?))
 }
 
+struct MfHiResTimer(Option<HANDLE>);
+impl MfHiResTimer {
+    fn new() -> Self {
+        let h = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                0x001F_0003,
+            )
+            .ok()
+        };
+        Self(h)
+    }
+    #[inline]
+    fn wait_us(&self, us: u64) {
+        if let Some(h) = self.0 {
+            let due_100ns = -((us as i64).saturating_mul(10).max(1));
+            unsafe {
+                if SetWaitableTimer(h, &due_100ns, 0, None, None, false).is_ok() {
+                    let _ = WaitForSingleObject(h, 20);
+                    return;
+                }
+            }
+        }
+        std::thread::yield_now();
+    }
+}
+impl Drop for MfHiResTimer {
+    fn drop(&mut self) {
+        if let Some(h) = self.0 {
+            unsafe {
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
+
 struct MfGuard(bool);
 impl Drop for MfGuard {
     fn drop(&mut self) {
@@ -452,6 +507,7 @@ pub struct HwH264Encoder {
     need_input_tokens: u32,
     out_buf_size: u32,
     out_provides_samples: bool,
+    wait_timer: MfHiResTimer,
     // Must stay LAST so all COM/MF/D3D interfaces release BEFORE `MFShutdown()`.
     _mf_guard: MfGuard,
 }
@@ -558,11 +614,16 @@ impl HwH264Encoder {
                 let _ = out_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
                 if codec == HwCodec::H264 {
                     let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
+                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, 52u32);
                 }
                 if let Err(first_err) = mft.SetOutputType(0, &out_type, 0) {
                     if codec == HwCodec::H264 {
-                        let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
-                        mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType: {e}"))?;
+                        // Fallback cleanly if driver caps level < 5.2 or rejects High profile.
+                        let _ = out_type.DeleteItem(&MF_MT_MPEG2_LEVEL);
+                        if mft.SetOutputType(0, &out_type, 0).is_err() {
+                            let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
+                            mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType: {e}"))?;
+                        }
                     } else {
                         return Err(format!("SetOutputType ({}): {first_err}", codec.as_str(false)));
                     }
@@ -587,10 +648,12 @@ impl HwH264Encoder {
                     let _ = api.SetValue(&CODECAPI_AVEncCommonLowLatency, &windows_core::VARIANT::from(true));
                     let _ = api.SetValue(&CODECAPI_AVEncCommonRealTime, &windows_core::VARIANT::from(true));
                     let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &windows_core::VARIANT::from(0u32));
+                    let _ = api.SetValue(&CODECAPI_AVEncVideoMaxNumRefFrame, &windows_core::VARIANT::from(1u32));
                     let gop = (fps * 2).clamp(30, 120);
                     let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &windows_core::VARIANT::from(gop));
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(40u32));
-                    let vbv = (bitrate_bps / fps.max(1)).saturating_mul(2).max(256 * 1024);
+                    let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(15u32));
+                    // Byte-unit VBV (~2 frames @ CBR, clamped 64..512 KB) to prevent 16-frame IDR bursts!
+                    let vbv = (bitrate_bps / 8 / fps.max(1)).saturating_mul(2).clamp(64 * 1024, 512 * 1024);
                     let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
                     if codec == HwCodec::H264 {
                         let _ = api.SetValue(&CODECAPI_AVEncH264CABACEnable, &windows_core::VARIANT::from(true));
@@ -635,6 +698,7 @@ impl HwH264Encoder {
                         need_input_tokens: 0,
                         out_buf_size,
                         out_provides_samples,
+                        wait_timer: MfHiResTimer::new(),
                         _mf_guard: MfGuard(true),
                     })
                 }
@@ -777,14 +841,15 @@ impl HwH264Encoder {
                                 self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
                                 fed = true;
                             } else {
-                                // Retain extra input token per async MFT contract instead of dropping!
-                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(8);
+                                // Cap retained tokens to 4 so our 6-slot NV12 ring never gets overwritten in flight!
+                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(4);
                                 if produced {
                                     return Ok(true);
                                 }
                             }
                         } else if ev_type == METransformHaveOutput.0 as u32 {
-                            if self.pull_output(out_nal)? {
+                            // Emit at most 1 frame per submit_sample so two frames never glue into one NAL!
+                            if !produced && self.pull_output(out_nal)? {
                                 produced = true;
                             }
                             if fed && produced {
@@ -805,7 +870,8 @@ impl HwH264Encoder {
                             spins += 1;
                             std::thread::yield_now();
                         } else {
-                            std::thread::sleep(std::time::Duration::from_millis(1));
+                            // High-res 500 us wait (avoids Windows 15.6ms coarse Sleep(1) stutter!).
+                            self.wait_timer.wait_us(500);
                         }
                     }
                     Err(e) => return Err(format!("GetEvent failed: {e}")),
@@ -1027,5 +1093,168 @@ mod tests {
             "1080p BENCHMARK -> CPU_bgra_to_nv12={cpu_ms:.2} ms/frame | GPU_0copy_VP+QSV={gpu_ms:.2} ms/frame | emitted={emitted} | err={last_err:?}"
         );
         assert!(last_err.is_none(), "GPU 0-copy error: {last_err:?}");
+    }
+
+    fn pct(sorted: &[f64], p: f64) -> f64 {
+        if sorted.is_empty() {
+            return 0.0;
+        }
+        let idx = (((sorted.len() - 1) as f64) * p).round() as usize;
+        sorted[idx.min(sorted.len() - 1)]
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_encode_matrix() {
+        use std::io::Write;
+        let dump_dir = std::env::var("PL_BENCH_DUMP").ok().filter(|s| !s.is_empty());
+        if let Some(ref d) = dump_dir {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let filter = std::env::var("PL_BENCH_FILTER").unwrap_or_default().to_ascii_lowercase();
+        let res_list = [(1280u32, 720u32), (1920, 1080), (2560, 1440), (3840, 2160)];
+        let fps_list = [30u32, 60, 90, 120];
+        let codecs = [HwCodec::H264, HwCodec::Hevc];
+        let timer = MfHiResTimer::new();
+
+        for codec in codecs {
+            let cname = match codec {
+                HwCodec::H264 => "h264",
+                HwCodec::Hevc => "hevc",
+            };
+            for &(w, h) in &res_list {
+                for &fps in &fps_list {
+                    let tag = format!("{cname}_{w}x{h}_{fps}");
+                    if !filter.is_empty() && !tag.contains(&filter) {
+                        continue;
+                    }
+                    let base_bps: u32 = match (w, fps) {
+                        (1280, f) => 6_000_000 + f * 50_000,
+                        (1920, f) => 12_000_000 + f * 120_000,
+                        (2560, f) => 22_000_000 + f * 200_000,
+                        _ => 38_000_000 + fps * 250_000,
+                    };
+                    let bps = if codec == HwCodec::Hevc { (base_bps * 3) / 4 } else { base_bps }.min(65_000_000);
+                    let mut enc = match HwH264Encoder::open_codec(codec, w, h, fps, bps) {
+                        Ok(e) => e,
+                        Err(e) => {
+                            println!(
+                                "BENCH_ENC {{\"tag\":\"{tag}\",\"status\":\"UNSUPPORTED\",\"err\":\"{}\"}}",
+                                e.replace('"', "'")
+                            );
+                            continue;
+                        }
+                    };
+                    let (Some(dev), Some(ctx)) = (enc.d3d_device.clone(), enc.d3d_context.clone()) else {
+                        println!("BENCH_ENC {{\"tag\":\"{tag}\",\"status\":\"NO_D3D11\"}}");
+                        continue;
+                    };
+                    let tex_desc = D3D11_TEXTURE2D_DESC {
+                        Width: w,
+                        Height: h,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Usage: D3D11_USAGE_DEFAULT,
+                        BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+                        CPUAccessFlags: 0,
+                        MiscFlags: 0,
+                    };
+                    let mut tex_opt: Option<ID3D11Texture2D> = None;
+                    let mut rtv_opt: Option<ID3D11RenderTargetView> = None;
+                    unsafe {
+                        if dev.CreateTexture2D(&tex_desc, None, Some(&mut tex_opt)).is_err() {
+                            println!("BENCH_ENC {{\"tag\":\"{tag}\",\"status\":\"TEX_FAIL\"}}");
+                            continue;
+                        }
+                        if let Some(ref t) = tex_opt {
+                            let _ = dev.CreateRenderTargetView(t, None, Some(&mut rtv_opt));
+                        }
+                    }
+                    let bgra_tex = tex_opt.unwrap();
+                    let rtv = rtv_opt.unwrap();
+                    let mut nal = Vec::with_capacity(512 * 1024);
+
+                    // Warmup 20 frames (unmeasured)
+                    let mut ok = true;
+                    for i in 0..20u32 {
+                        let c = (i as f32 * 0.05) % 1.0;
+                        let col = [c, 0.25 + (1.0 - c) * 0.5, 0.4, 1.0];
+                        unsafe { ctx.ClearRenderTargetView(&rtv, &col); }
+                        if enc.encode_d3d11_texture(&bgra_tex, w, h, &mut nal).is_err() {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok {
+                        println!("BENCH_ENC {{\"tag\":\"{tag}\",\"status\":\"WARMUP_FAIL\"}}");
+                        continue;
+                    }
+
+                    enc.request_keyframe();
+                    let measure_frames: usize = if fps >= 90 { 120 } else { 90 };
+                    let frame_us = 1_000_000u64 / fps as u64;
+                    let mut enc_ms = Vec::with_capacity(measure_frames);
+                    let mut total_bytes: u64 = 0;
+                    let mut emitted: usize = 0;
+                    let mut max_frame_bytes: usize = 0;
+                    let mut err_str: Option<String> = None;
+                    let mut dump_buf = if dump_dir.is_some() { Vec::with_capacity(4 * 1024 * 1024) } else { Vec::new() };
+                    let wall_start = Instant::now();
+                    for i in 0..measure_frames {
+                        let t0 = Instant::now();
+                        let c = ((i * 7) % 255) as f32 / 255.0;
+                        let col = [c * 0.8, ((i * 13) % 255) as f32 / 255.0 * 0.6, (1.0 - c) * 0.9, 1.0];
+                        unsafe { ctx.ClearRenderTargetView(&rtv, &col); }
+                        match enc.encode_d3d11_texture(&bgra_tex, w, h, &mut nal) {
+                            Ok(true) if !nal.is_empty() => {
+                                enc_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                                emitted += 1;
+                                total_bytes += nal.len() as u64;
+                                if nal.len() > max_frame_bytes {
+                                    max_frame_bytes = nal.len();
+                                }
+                                if dump_dir.is_some() {
+                                    dump_buf.extend_from_slice(&(nal.len() as u32).to_le_bytes());
+                                    dump_buf.extend_from_slice(&nal);
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                err_str = Some(e);
+                                break;
+                            }
+                        }
+                        let el_us = t0.elapsed().as_micros() as u64;
+                        if el_us < frame_us {
+                            timer.wait_us(frame_us - el_us);
+                        }
+                    }
+                    let wall_s = wall_start.elapsed().as_secs_f64().max(0.001);
+                    let achieved_fps = emitted as f64 / wall_s;
+                    let avg_kbps = (total_bytes as f64 * 8.0 / 1000.0) / wall_s;
+                    enc_ms.sort_by(|a, b| a.total_cmp(b));
+                    let p50 = pct(&enc_ms, 0.50);
+                    let p95 = pct(&enc_ms, 0.95);
+                    let p99 = pct(&enc_ms, 0.99);
+                    let mx = enc_ms.last().copied().unwrap_or(0.0);
+                    let cap_ok = err_str.is_none() && achieved_fps >= (fps as f64) * 0.90 && emitted >= (measure_frames * 85) / 100;
+                    let status = if err_str.is_some() { "ERR" } else if cap_ok { "PASS" } else { "HW-CAPPED" };
+                    if let Some(ref d) = dump_dir {
+                        if !dump_buf.is_empty() {
+                            let p = std::path::Path::new(d).join(format!("{tag}.bin"));
+                            if let Ok(mut f) = std::fs::File::create(p) {
+                                let _ = f.write_all(&dump_buf);
+                            }
+                        }
+                    }
+                    println!(
+                        "BENCH_ENC {{\"tag\":\"{tag}\",\"codec\":\"{cname}\",\"w\":{w},\"h\":{h},\"target_fps\":{fps},\"achieved_fps\":{achieved_fps:.1},\"emitted\":{emitted},\"submitted\":{measure_frames},\"enc_p50_ms\":{p50:.2},\"enc_p95_ms\":{p95:.2},\"enc_p99_ms\":{p99:.2},\"enc_max_ms\":{mx:.2},\"avg_kbps\":{avg_kbps:.0},\"max_kb\":{:.1},\"status\":\"{status}\"}}",
+                        max_frame_bytes as f64 / 1024.0
+                    );
+                }
+            }
+        }
     }
 }

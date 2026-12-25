@@ -734,6 +734,50 @@ pub fn revoke_pairing() {
     st.save_auth();
 }
 
+#[derive(Clone, Serialize)]
+pub struct BridgeUiSnapshot {
+    pub listening: bool,
+    pub port: u16,
+    pub paired: bool,
+    pub paired_sender: String,
+    pub paired_at_ms: u64,
+    pub active_pin: Option<String>,
+    pub pin_expires_in_secs: u64,
+    pub lockout_remaining_secs: u64,
+}
+
+/// Rich snapshot for the redesigned OBS Control Center UI.
+pub fn bridge_ui_snapshot() -> BridgeUiSnapshot {
+    let now = now_unix_ms();
+    let listening = BRIDGE_LISTENING.load(Ordering::Acquire);
+    let port = BRIDGE_PORT.load(Ordering::Acquire);
+    let mut st = global_state().lock().unwrap();
+    let active_pin = st.active_pin_unexpired(now);
+    let pin_expires_in_secs = if active_pin.is_some() {
+        st.pin
+            .as_ref()
+            .map(|p| p.expires_at_ms.saturating_sub(now) / 1000)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let lockout_remaining_secs = st.pin_lockout_until_ms.saturating_sub(now) / 1000;
+    let (paired, paired_sender, paired_at_ms) = match st.auth.as_ref() {
+        Some(a) => (true, a.paired_sender.clone(), a.paired_at_ms),
+        None => (false, String::new(), 0),
+    };
+    BridgeUiSnapshot {
+        listening,
+        port,
+        paired,
+        paired_sender,
+        paired_at_ms,
+        active_pin,
+        pin_expires_in_secs,
+        lockout_remaining_secs,
+    }
+}
+
 /// Returns `(listening, port, active_pin_if_unexpired, is_paired)`.
 pub fn bridge_status_summary() -> (bool, u16, Option<String>, bool) {
     let listening = BRIDGE_LISTENING.load(Ordering::Acquire);

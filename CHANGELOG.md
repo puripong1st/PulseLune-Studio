@@ -5,6 +5,28 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v3.4.0` — 2026-12-25 (Hardware-First Zero-Stutter Video · HEVC Auto-Negotiation · Redesigned OBS Control Center)
+
+- **OBS Hardware-First Video Decoder (`video_decoder.rs`, `obs/src/lib.rs`, `pulselink-obs/Cargo.toml`):**
+  - Creates D3D11 device + `IMFDXGIDeviceManager` + `MFT_MESSAGE_SET_D3D_MANAGER` so sync DXVA2/D3D11VA and Async HW MFTs decode on the GPU (`OPENED_DECODER: codec=H264 is_hardware=true`, `drain_dropped=0`).
+  - Supports `MF_TRANSFORM_ASYNC_UNLOCK=1` + `IMFMediaEventGenerator` + `DecHiResTimer` (`400 us`), `GetBufferByIndex(0)`, `IMFDXGIBuffer` → reusable staging readback, `IMF2DBuffer::Lock2D`, and full-plane `copy_nv12_plane`.
+  - Fixed standalone `pulselink-obs` feature gating (`Win32_Graphics_Dxgi_Common`, `Win32_Security`).
+  - Added `hevc_decode_supported()` lazy probe so OBS sends `X-PulseLune-HEVC: 0` when Windows lacks HEVC Video Extensions (instead of blindly advertising `1` and causing black/frozen streams at `1440p+` or `1080p90+`).
+  - Raised receiver thread priority (`THREAD_PRIORITY_ABOVE_NORMAL`), UDP drain cap `512 → 2048`, smart PLI (`drop_streak >= 2`, `280 ms` cooldown), and strictly monotonic OBS `ts_ns`.
+- **Sender & Protocol Smoothness (`h264_mf.rs`, `screen.rs`, `server.rs`, `pulselink-proto`):**
+  - Fixed 8× byte-unit bug in `CODECAPI_AVEncCommonBufferSize`, switched to `OPTIMAL_SPEED`, `QualityVsSpeed=15`, `MaxNumRefFrame=1`, H.264 Level 5.2, 6-slot NV12 ring, `direct_view_cache`, `MfHiResTimer` (`500 us`), and max 1 frame per `submit_sample`.
+  - Eliminated `AcquireNextFrame` double-wait aliasing, added `CoInitializeEx`, LAN burst pacing (`65 Mbps` LAN / `22 Mbps` Wi-Fi cap), graceful `hevc` → `h264` HW fallback when `prefer_hevc == false`, and always bumped `config_version` on `/api/screen/config`.
+  - Upgraded `pulselink-proto` `MAX_POOL` `512 → 2048`, max in-flight frames `4 → 6`, and top-level `xor_slice_u64` (`500 KB @ 2% loss` recovered in `~300 us`).
+- **Redesigned OBS Studio Plugin Control Center (`tools_panel.rs`, `tools_ui.html`, `obs_source_properties`):**
+  - Replaced legacy 93 KB Win32 GDI dialog with an **on-demand `127.0.0.1:48287` loopback + Edge/Chrome `--app` console** (zero idle overhead on `obs_module_load()`, 128-bit `BCryptGenRandom` token, `Host`/`Origin` guard, auto-shutdown `1.2 s` after close / `30 s` idle, `obs_ui_prefs.json`).
+  - 60:30:10 Obsidian UI (`0 blur`, `0 emoji`, offline `Sarabun` TH/EN, 5 tabs: `Overview`, `Video Smoothness` with live 60s Canvas 2D graph, `Audio 4-Bus` with inline Sync Offset & Offloaded VoiceFX, `Bridge & Deck`, `Diagnostics` with Firewall PowerShell copy & `.txt` export).
+  - Upgraded pure-C-ABI `obs_source_properties` (OBS 30–34+): ports in `bus_preset`, dynamic `custom_port` visibility, `jitter_ms` slider with ` ms` suffix, tooltips, and `OBS_TEXT_INFO` transport notes.
+- **Repeatable Matrix Benchmarks & README Gallery:**
+  - Added `#[ignore]` `bench_encode_matrix`, `bench_decode_matrix`, `bench_udp_fec_burst`, and `scripts/bench-video-matrix.py` (`720p–4K × 30–120 fps` real results: `1440p120` H.264 `109.1 enc / 118.9 dec fps`, `4K30` H.264 `29.7 enc / 58.2 dec fps`, `4K60` honestly marked `HW-CAPPED` on Intel UHD).
+  - Added 3 OBS plugin screenshots (`obs-plugin-overview.png`, `obs-plugin-video.png`, `obs-plugin-audio.png`) to `README.md` and `README.th.md`.
+
+---
+
 ## `v3.3.0` — 2026-12-25 (UX/UI Usability Overhaul · Smart 6-Key Deck · High-Res 60fps Frame Pacing)
 
 - **UX/UI Usability Overhaul (Desktop `index.html`, `glass.css`, `l10n.js`, `server.rs`):**
