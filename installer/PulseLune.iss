@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v3.4.1 (Inno Setup 6.7.3)
-; Obsidian Dark theme + 1-click visual Role Cards + OBS auto-detection + role-scoped Firewall
+; PulseLune Studio Windows Installer v3.4.2 (Inno Setup 6.7.3)
+; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + role-scoped Firewall
 
-#define AppVersion "3.4.1"
+#define AppVersion "3.4.2"
 #define Stage "..\dist\stage"
 #define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 
@@ -33,6 +33,8 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=yes
+UsePreviousSetupType=no
+UsePreviousTasks=no
 
 [Languages]
 Name: "thai"; MessagesFile: "compiler:Languages\Thai.isl"
@@ -41,7 +43,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 ; Thai
 thai.RolePageTitle=เครื่องนี้ใช้งานแบบไหน?
-thai.RolePageSub=คลิกเลือกเพียงครั้งเดียว — ระบบตรวจ OBS ในเครื่องให้แล้ว
+thai.RolePageSub=เลือกบทบาทที่ต้องการด้านล่าง แล้วกด "ต่อไป" เพื่อตรวจสรุปก่อนติดตั้ง
 thai.Recommended=(แนะนำสำหรับเครื่องนี้)
 thai.RoleGamingTitle=เครื่องเล่นเกม (Gaming PC)
 thai.RoleGamingHint=ส่งภาพ 60–120 FPS เสียงแยกช่อง กล้อง และ PulseLune Deck ไปยังเครื่องสตรีม
@@ -49,6 +51,14 @@ thai.RoleStreamTitle=เครื่องสตรีมที่มี OBS (St
 thai.RoleStreamHint=ติดตั้งปลั๊กอินรับภาพ/เสียงเข้า OBS Studio พร้อม Control Bridge และ Tools Panel
 thai.RoleBothTitle=ใช้ทั้งคู่ในเครื่องเดียว (All-in-One)
 thai.RoleBothHint=ติดตั้งทั้งโปรแกรมส่งและปลั๊กอิน OBS เหมาะสำหรับสตรีมเครื่องเดียวหรือทดสอบ
+thai.SummaryWillGaming=จะติดตั้งเฉพาะ: โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe)%nจะไม่ติดตั้ง: ปลั๊กอิน OBS (pulselune-obs.dll)
+thai.SummaryWillStream=จะติดตั้งเฉพาะ: ปลั๊กอิน OBS (pulselune-obs.dll)%nจะไม่ติดตั้ง: โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe)
+thai.SummaryWillBoth=จะติดตั้งทั้งคู่: โปรแกรมเครื่องเล่นเกม (PulseLune-Sender.exe) และปลั๊กอิน OBS (pulselune-obs.dll)
+thai.LeftoverObsNote=หมายเหตุ: พบ pulselune-obs.dll เดิมบนเครื่องนี้ — ตัวติดตั้งจะไม่แตะต้องไฟล์นั้น
+thai.LeftoverSenderNote=หมายเหตุ: พบ PulseLune-Sender.exe เดิมบนเครื่องนี้ — ตัวติดตั้งจะไม่แตะต้องและไม่อัปเดตไฟล์นั้น
+thai.NoCompSelected=กรุณาเลือกอย่างน้อย 1 ส่วนประกอบก่อนดำเนินการต่อ
+thai.ReadyInstall=สิ่งที่จะติดตั้งจริง
+thai.ReadyDocsDir=โฟลเดอร์เอกสาร/ตัวถอนการติดตั้ง
 thai.AdvancedCheck=แสดงตัวเลือกขั้นสูง (เลือกโฟลเดอร์ติดตั้ง / Components เอง)
 thai.ObsFound=ตรวจพบ OBS Studio:
 thai.ObsMissing=ไม่พบ OBS Studio ในเครื่องนี้ (ถ้าเป็นเครื่องสตรีม กรุณาติดตั้ง OBS ก่อน)
@@ -79,7 +89,7 @@ thai.NextStreaming=เครื่องสตรีม (OBS):%n  1. เปิ�
 
 ; English
 english.RolePageTitle=How will this PC be used?
-english.RolePageSub=Click one option — OBS installation is checked automatically.
+english.RolePageSub=Select one role below, then click Next to review before installing.
 english.Recommended=(Recommended for this PC)
 english.RoleGamingTitle=Gaming PC (Sender)
 english.RoleGamingHint=Sends 60-120 FPS video, separated audio, webcam and PulseLune Deck to your streaming PC.
@@ -87,6 +97,14 @@ english.RoleStreamTitle=Streaming PC with OBS (Receiver)
 english.RoleStreamHint=Installs the OBS video/audio receiver plugin, Control Bridge and Tools panel.
 english.RoleBothTitle=Both roles on this PC (All-in-One)
 english.RoleBothHint=Installs both Sender and OBS plugin for single-PC streaming or local testing.
+english.SummaryWillGaming=Will install ONLY: Gaming PC Sender (PulseLune-Sender.exe)%nWill NOT install: OBS Plugin (pulselune-obs.dll)
+english.SummaryWillStream=Will install ONLY: OBS Plugin (pulselune-obs.dll)%nWill NOT install: Gaming PC Sender (PulseLune-Sender.exe)
+english.SummaryWillBoth=Will install BOTH: Gaming PC Sender (PulseLune-Sender.exe) and OBS Plugin (pulselune-obs.dll)
+english.LeftoverObsNote=Note: an existing pulselune-obs.dll was found — Setup will leave it untouched.
+english.LeftoverSenderNote=Note: an existing PulseLune-Sender.exe was found — Setup will leave it untouched and NOT update it.
+english.NoCompSelected=Please select at least one component before continuing.
+english.ReadyInstall=What will be installed
+english.ReadyDocsDir=Docs / Uninstaller folder
 english.AdvancedCheck=Show advanced options (choose folder / components manually)
 english.ObsFound=OBS Studio detected:
 english.ObsMissing=OBS Studio not detected (install OBS first if this is your Streaming PC)
@@ -190,9 +208,11 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 [Code]
 var
   RolePage: TWizardPage;
-  BtnGaming, BtnStream, BtnBoth: TNewButton;
+  RbGaming, RbStream, RbBoth: TNewRadioButton;
+  HintGaming, HintStream, HintBoth: TNewStaticText;
   AdvCheck: TNewCheckBox;
   ObsInfoLabel: TNewStaticText;
+  SummaryLabel: TNewStaticText;
   NextStepsPage: TOutputMsgWizardPage;
   SelectedRole: string;
   CachedObsFound: Boolean;
@@ -323,18 +343,40 @@ begin
   end;
 end;
 
-procedure RoleBtnClick(Sender: TObject);
+procedure UpdateRoleSummary;
+var
+  Txt, ObsDllPath, SenderExePath: string;
 begin
-  if Sender = BtnGaming then ApplyRole('gaming')
-  else if Sender = BtnStream then ApplyRole('streaming')
+  ObsDllPath := ExpandConstant('{commonappdata}\obs-studio\plugins\pulselune-obs\pulselune-obs.dll');
+  SenderExePath := ExpandConstant('{app}\PulseLune-Sender.exe');
+  if RbGaming.Checked then
+  begin
+    Txt := CustomMessage('SummaryWillGaming');
+    if FileExists(ObsDllPath) then
+      Txt := Txt + #13#10 + CustomMessage('LeftoverObsNote');
+  end
+  else if RbStream.Checked then
+  begin
+    Txt := CustomMessage('SummaryWillStream');
+    if FileExists(SenderExePath) then
+      Txt := Txt + #13#10 + CustomMessage('LeftoverSenderNote');
+  end
+  else
+    Txt := CustomMessage('SummaryWillBoth');
+  SummaryLabel.Caption := Txt;
+end;
+
+procedure RoleRadioClick(Sender: TObject);
+begin
+  if RbGaming.Checked then ApplyRole('gaming')
+  else if RbStream.Checked then ApplyRole('streaming')
   else ApplyRole('both');
-  WizardForm.NextButton.OnClick(WizardForm.NextButton);
+  UpdateRoleSummary;
 end;
 
 procedure InitializeWizard;
 var
-  Y: Integer;
-  W: Integer;
+  Y, W, Indent: Integer;
 begin
   CachedObsExe := DetectObsInstall;
   CachedObsFound := CachedObsExe <> '';
@@ -353,64 +395,100 @@ begin
 
   RolePage := CreateCustomPage(wpWelcome, CustomMessage('RolePageTitle'), CustomMessage('RolePageSub'));
   W := RolePage.SurfaceWidth;
-  Y := ScaleY(4);
+  Indent := ScaleX(22);
+  Y := ScaleY(2);
 
-  BtnGaming := TNewButton.Create(RolePage);
-  BtnGaming.Parent := RolePage.Surface;
-  BtnGaming.Style := bsCommandLink;
-  BtnGaming.Left := 0;
-  BtnGaming.Top := Y;
-  BtnGaming.Width := W;
-  BtnGaming.Height := ScaleY(66);
-  BtnGaming.Font.Size := 10;
+  RbGaming := TNewRadioButton.Create(RolePage);
+  RbGaming.Parent := RolePage.Surface;
+  RbGaming.Left := 0;
+  RbGaming.Top := Y;
+  RbGaming.Width := W;
+  RbGaming.Height := ScaleY(20);
+  RbGaming.Font.Style := [fsBold];
   if not CachedObsFound then
-    BtnGaming.Caption := CustomMessage('RoleGamingTitle') + '  ' + CustomMessage('Recommended')
+    RbGaming.Caption := CustomMessage('RoleGamingTitle') + '  ' + CustomMessage('Recommended')
   else
-    BtnGaming.Caption := CustomMessage('RoleGamingTitle');
-  BtnGaming.CommandLinkHint := CustomMessage('RoleGamingHint');
-  BtnGaming.OnClick := @RoleBtnClick;
-  Y := Y + BtnGaming.Height + ScaleY(8);
+    RbGaming.Caption := CustomMessage('RoleGamingTitle');
+  RbGaming.OnClick := @RoleRadioClick;
+  Y := Y + RbGaming.Height + ScaleY(2);
 
-  BtnStream := TNewButton.Create(RolePage);
-  BtnStream.Parent := RolePage.Surface;
-  BtnStream.Style := bsCommandLink;
-  BtnStream.Left := 0;
-  BtnStream.Top := Y;
-  BtnStream.Width := W;
-  BtnStream.Height := ScaleY(66);
-  BtnStream.Font.Size := 10;
+  HintGaming := TNewStaticText.Create(RolePage);
+  HintGaming.Parent := RolePage.Surface;
+  HintGaming.Left := Indent;
+  HintGaming.Top := Y;
+  HintGaming.Width := W - Indent;
+  HintGaming.Height := ScaleY(28);
+  HintGaming.WordWrap := True;
+  HintGaming.Caption := CustomMessage('RoleGamingHint');
+  Y := Y + HintGaming.Height + ScaleY(6);
+
+  RbStream := TNewRadioButton.Create(RolePage);
+  RbStream.Parent := RolePage.Surface;
+  RbStream.Left := 0;
+  RbStream.Top := Y;
+  RbStream.Width := W;
+  RbStream.Height := ScaleY(20);
+  RbStream.Font.Style := [fsBold];
   if CachedObsFound then
-    BtnStream.Caption := CustomMessage('RoleStreamTitle') + '  ' + CustomMessage('Recommended')
+    RbStream.Caption := CustomMessage('RoleStreamTitle') + '  ' + CustomMessage('Recommended')
   else
-    BtnStream.Caption := CustomMessage('RoleStreamTitle');
-  BtnStream.CommandLinkHint := CustomMessage('RoleStreamHint');
-  BtnStream.OnClick := @RoleBtnClick;
-  Y := Y + BtnStream.Height + ScaleY(8);
+    RbStream.Caption := CustomMessage('RoleStreamTitle');
+  RbStream.OnClick := @RoleRadioClick;
+  Y := Y + RbStream.Height + ScaleY(2);
 
-  BtnBoth := TNewButton.Create(RolePage);
-  BtnBoth.Parent := RolePage.Surface;
-  BtnBoth.Style := bsCommandLink;
-  BtnBoth.Left := 0;
-  BtnBoth.Top := Y;
-  BtnBoth.Width := W;
-  BtnBoth.Height := ScaleY(62);
-  BtnBoth.Font.Size := 10;
-  BtnBoth.Caption := CustomMessage('RoleBothTitle');
-  BtnBoth.CommandLinkHint := CustomMessage('RoleBothHint');
-  BtnBoth.OnClick := @RoleBtnClick;
-  Y := Y + BtnBoth.Height + ScaleY(12);
+  HintStream := TNewStaticText.Create(RolePage);
+  HintStream.Parent := RolePage.Surface;
+  HintStream.Left := Indent;
+  HintStream.Top := Y;
+  HintStream.Width := W - Indent;
+  HintStream.Height := ScaleY(28);
+  HintStream.WordWrap := True;
+  HintStream.Caption := CustomMessage('RoleStreamHint');
+  Y := Y + HintStream.Height + ScaleY(6);
+
+  RbBoth := TNewRadioButton.Create(RolePage);
+  RbBoth.Parent := RolePage.Surface;
+  RbBoth.Left := 0;
+  RbBoth.Top := Y;
+  RbBoth.Width := W;
+  RbBoth.Height := ScaleY(20);
+  RbBoth.Font.Style := [fsBold];
+  RbBoth.Caption := CustomMessage('RoleBothTitle');
+  RbBoth.OnClick := @RoleRadioClick;
+  Y := Y + RbBoth.Height + ScaleY(2);
+
+  HintBoth := TNewStaticText.Create(RolePage);
+  HintBoth.Parent := RolePage.Surface;
+  HintBoth.Left := Indent;
+  HintBoth.Top := Y;
+  HintBoth.Width := W - Indent;
+  HintBoth.Height := ScaleY(28);
+  HintBoth.WordWrap := True;
+  HintBoth.Caption := CustomMessage('RoleBothHint');
+  Y := Y + HintBoth.Height + ScaleY(10);
 
   ObsInfoLabel := TNewStaticText.Create(RolePage);
   ObsInfoLabel.Parent := RolePage.Surface;
   ObsInfoLabel.Left := 0;
   ObsInfoLabel.Top := Y;
   ObsInfoLabel.Width := W;
+  ObsInfoLabel.Height := ScaleY(26);
   ObsInfoLabel.WordWrap := True;
   if CachedObsFound then
     ObsInfoLabel.Caption := CustomMessage('ObsFound') + ' ' + CachedObsExe
   else
     ObsInfoLabel.Caption := CustomMessage('ObsMissing');
-  Y := Y + ScaleY(28);
+  Y := Y + ObsInfoLabel.Height + ScaleY(6);
+
+  SummaryLabel := TNewStaticText.Create(RolePage);
+  SummaryLabel.Parent := RolePage.Surface;
+  SummaryLabel.Left := 0;
+  SummaryLabel.Top := Y;
+  SummaryLabel.Width := W;
+  SummaryLabel.Height := ScaleY(56);
+  SummaryLabel.WordWrap := True;
+  SummaryLabel.Font.Style := [fsBold];
+  Y := Y + SummaryLabel.Height + ScaleY(8);
 
   AdvCheck := TNewCheckBox.Create(RolePage);
   AdvCheck.Parent := RolePage.Surface;
@@ -419,6 +497,13 @@ begin
   AdvCheck.Width := W;
   AdvCheck.Caption := CustomMessage('AdvancedCheck');
   AdvCheck.Checked := False;
+
+  if SelectedRole = 'streaming' then
+    RbStream.Checked := True
+  else
+    RbGaming.Checked := True;
+  ApplyRole(SelectedRole);
+  UpdateRoleSummary;
 
   NextStepsPage := CreateOutputMsgPage(
     wpInstalling,
@@ -443,8 +528,20 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if (CurPageID = RolePage.ID) and (not AdvCheck.Checked) then
+  if CurPageID = RolePage.ID then
+  begin
+    if RbGaming.Checked then SelectedRole := 'gaming'
+    else if RbStream.Checked then SelectedRole := 'streaming'
+    else SelectedRole := 'both';
     ApplyRole(SelectedRole);
+  end;
+
+  if (CurPageID = wpSelectComponents) and (not WizardIsComponentSelected('gaming')) and (not WizardIsComponentSelected('streaming')) then
+  begin
+    MsgBox(CustomMessage('NoCompSelected'), mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
 
   if (CurPageID = wpReady) and (not WizardSilent) then
   begin
@@ -458,24 +555,35 @@ end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 var
-  RoleTxt, PortsTxt, NetTxt, ObsTxt: string;
+  RoleTxt, PortsTxt, NetTxt, ObsTxt, InstallTxt, ObsDllPath, SenderExePath: string;
 begin
   QueryNetworkOnce;
+  ObsDllPath := ExpandConstant('{commonappdata}\obs-studio\plugins\pulselune-obs\pulselune-obs.dll');
+  SenderExePath := ExpandConstant('{app}\PulseLune-Sender.exe');
   if WizardIsComponentSelected('gaming') and WizardIsComponentSelected('streaming') then
   begin
     RoleTxt := CustomMessage('TypeBoth');
+    InstallTxt := CustomMessage('SummaryWillBoth');
     PortsTxt := 'TCP 48280, 48286 | UDP 48300-48304, 48309 + app/OBS UDP video';
   end
   else if WizardIsComponentSelected('streaming') then
   begin
     RoleTxt := CustomMessage('TypeStreaming');
+    InstallTxt := CustomMessage('SummaryWillStream');
+    if FileExists(SenderExePath) then
+      InstallTxt := InstallTxt + #13#10 + CustomMessage('LeftoverSenderNote');
     PortsTxt := 'TCP 48286 | UDP 48300-48302, 48304, 48309 + obs64.exe UDP video';
   end
   else
   begin
     RoleTxt := CustomMessage('TypeGaming');
+    InstallTxt := CustomMessage('SummaryWillGaming');
+    if FileExists(ObsDllPath) then
+      InstallTxt := InstallTxt + #13#10 + CustomMessage('LeftoverObsNote');
     PortsTxt := 'TCP 48280 | UDP 48303, 48309 + PulseLune-Sender.exe UDP control';
   end;
+
+  StringChangeEx(InstallTxt, #13#10, NewLine + Space, True);
 
   if CachedObsFound then
     ObsTxt := CachedObsExe
@@ -490,14 +598,17 @@ begin
     NetTxt := CustomMessage('NetUnknown') + ' (' + CachedLanIp + ')';
 
   Result := CustomMessage('ReadyRole') + ':' + NewLine + Space + RoleTxt + NewLine + NewLine +
+    CustomMessage('ReadyInstall') + ':' + NewLine + Space + InstallTxt + NewLine + NewLine +
     CustomMessage('ReadyObs') + ':' + NewLine + Space + ObsTxt + NewLine + NewLine +
     CustomMessage('ReadyPorts') + ':' + NewLine + Space + PortsTxt + NewLine + NewLine +
     CustomMessage('ReadyNet') + ':' + NewLine + Space + NetTxt + NewLine;
 
   if WizardIsComponentSelected('streaming') then
-    Result := Result + NewLine + 'OBS Plugin:' + NewLine + Space + ExpandConstant('{commonappdata}\obs-studio\plugins\pulselune-obs\pulselune-obs.dll') + NewLine;
+    Result := Result + NewLine + 'OBS Plugin:' + NewLine + Space + ObsDllPath + NewLine;
   if WizardIsComponentSelected('gaming') and (MemoDirInfo <> '') then
-    Result := Result + NewLine + MemoDirInfo + NewLine;
+    Result := Result + NewLine + MemoDirInfo + NewLine
+  else if not WizardIsComponentSelected('gaming') then
+    Result := Result + NewLine + CustomMessage('ReadyDocsDir') + ':' + NewLine + Space + ExpandConstant('{app}') + NewLine;
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + MemoTasksInfo + NewLine;
 end;

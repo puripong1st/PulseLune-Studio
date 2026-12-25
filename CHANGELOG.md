@@ -5,6 +5,15 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v3.4.2` — 2026-12-25 (Installer RadioButton Role Selector & Live Install Preview)
+
+- **Windows Installer (`installer/PulseLune.iss`):**
+  - Replaced instant-advance `bsCommandLink` buttons on `RolePage` with 3 explicit `TNewRadioButton` options (`Gaming PC` / `Streaming PC` / `All-in-One`) and a live summary label showing exactly which binary will and will not be installed, plus leftover-file notices when the opposite binary already exists on disk.
+  - Added `UsePreviousSetupType=no` and `UsePreviousTasks=no` so Inno Setup never silently restores an older install's role over the current choice.
+  - Read `SelectedRole` directly from `.Checked` state on leaving `RolePage` (and synced `ApplyRole` even when Advanced mode is checked), prevented continuing with zero components selected on `wpSelectComponents`, and added an explicit *"What will be installed"* block and docs/uninstaller folder line to `UpdateReadyMemo`.
+
+---
+
 ## `v3.4.1` — 2026-12-25 (OBS Window Logo, Scrollbar Removal & Installer Role/OBS Launch Fixes)
 
 - **OBS Control Center Icon & Scrollbars (`tools_panel.rs`, `tools_ui.html`):**

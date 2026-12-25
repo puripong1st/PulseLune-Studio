@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="#-download"><strong>Download v3.4.1</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-download"><strong>Download v3.4.2</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-screenshots">Screenshots</a> &nbsp;&bull;&nbsp;
   <a href="#-why-pulselune-studio">Comparison</a> &nbsp;&bull;&nbsp;
   <a href="#-measured-benchmarks">Benchmarks</a> &nbsp;&bull;&nbsp;
@@ -52,7 +52,14 @@
 
 ---
 
-## ✨ What's New in `v3.4.1`
+## ✨ What's New in `v3.4.2`
+
+- **Installer Role Selector Overhaul (`installer/PulseLune.iss`):**
+  - Replaced instant-jump `bsCommandLink` buttons on `RolePage` with 3 explicit **`TNewRadioButton`** options (`Gaming PC` / `Streaming PC` / `All-in-One`) and a live summary showing exactly which binary **will** and **will NOT** be installed (plus a note when an older binary from the opposite role is already present on disk).
+  - Added `UsePreviousSetupType=no` and `UsePreviousTasks=no` so Inno Setup never silently restores an older install's role over your selection.
+  - Synced `SelectedRole` and `ApplyRole` directly from the checked radio button on leaving `RolePage`, guarded against zero components selected in Advanced mode, and expanded the Ready summary with an explicit *"What will be installed"* block and docs/uninstaller folder path.
+
+## ✨ Earlier in `v3.4.1`
 
 - **OBS Control Center Logo & Scrollbar Fixes (`tools_panel.rs`, `tools_ui.html`):**
   - Embedded `pulselune.ico` + `pulselune-mark.png`, added `/favicon.ico`, `/icon.png`, `/manifest.webmanifest` routes, dedicated `--user-data-dir`, `--window-size=1140,800`, and one-shot `WM_SETICON` so the Edge `--app` titlebar and Windows taskbar immediately display the PulseLune logo.
@@ -145,7 +152,7 @@ Read prior releases (`v3.3.0` → `0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**
 
 Most Dual-PC streamers combine **2–4 separate tools** (a capture card or NDI runtime, VoiceMeeter + VB-Cable/VBAN, a webcam bridge, and a Stream Deck app). PulseLune Studio consolidates the entire stack into one free, open-source Windows + OBS package:
 
-| Capability | **PulseLune Studio `v3.4.1`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
+| Capability | **PulseLune Studio `v3.4.2`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|
 | **Price / License** | **Free · MIT** | $150–$400 hardware | Free (heavy runtime) | Donationware / paid packs | Free (GPLv3 + MIT, 2 repos) |
 | **Capture Card Required?** | **No** | Yes (can affect VRR/DSC) | No | No (audio only) | No |
@@ -233,14 +240,14 @@ Run reproducibly via `python scripts/bench-video-matrix.py` on **Intel Core i5-1
 
 ## ⬇️ Download
 
-Get `v3.4.1` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
+Get `v3.4.2` binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
 
 | File | Purpose | Verification |
 |---|---|---|
-| **`PulseLune-Studio-3.4.1-Setup.exe`** | Recommended Windows installer (Obsidian Dark · 3 visual role cards · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Studio-3.4.2-Setup.exe`** | Recommended Windows installer (Obsidian Dark · RadioButton role selector · live install preview · auto-detects OBS · Firewall setup) | See `SHA256SUMS.txt` on release |
 | **`PulseLune-Sender.exe`** | Standalone Gaming PC app (Screen + 4-Bus Audio + Camera + Mobile Deck host) | See `SHA256SUMS.txt` on release |
 | **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (Screen, Audio, Camera, Return Filter & Control Center) | See `SHA256SUMS.txt` on release |
-| **`PulseLune-Studio-3.4.1-source.zip`** | Clean packaged source snapshot (no AI/unused files) | See `SHA256SUMS.txt` on release |
+| **`PulseLune-Studio-3.4.2-source.zip`** | Clean packaged source snapshot (no AI/unused files) | See `SHA256SUMS.txt` on release |
 | **`THIRD-PARTY-NOTICES.txt`** | Bundled notices for 72 dependencies | See `SHA256SUMS.txt` on release |
 
 > **System Requirements:** Windows 10 (`Build 17763+` / `20348+` for per-app WASAPI loopback) or Windows 11 x64 · OBS Studio `30–33+` on the Streaming PC · Same trusted LAN or Wi-Fi network.
@@ -249,7 +256,7 @@ Get `v3.4.1` binaries from **[GitHub Releases](https://github.com/puripong1st/Pu
 
 ## 🚀 Quick Start
 
-1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.4.1-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
+1. **Install on Both PCs:** Close OBS Studio, run **`PulseLune-Studio-3.4.2-Setup.exe`** on your **Gaming PC** (select *Gaming PC*) and on your **Streaming PC** (select *Streaming PC*). The installer sets up `profile=private` Windows Firewall rules automatically and removes any legacy `bin\64bit\pulselune-obs.dll`.
 2. **Add OBS Sources (Streaming PC):** Open OBS Studio and add:
    - **`PulseLune Screen Receiver`** — enter your Gaming PC IPv4 (port `48280`).
    - **`PulseLune Audio Receiver`** — add one per bus (`Game`, `Chat`, `Music`, `Mic`) with your Gaming PC IP.

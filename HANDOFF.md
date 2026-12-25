@@ -1,6 +1,12 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v3.4.1`** (OBS Window Logo + Zero Scrollbars + Installer Role/OBS Launch Fixes)
+## สถานะล่าสุด · 2026-12-25 · **`v3.4.2`** (Installer RadioButton Role Selector & Live Install Preview)
+
+- **Installer (`installer/PulseLune.iss`):** เปลี่ยนหน้าเลือกบทบาทจากปุ่มกระโดดหน้า (`bsCommandLink`) เป็น **3 `TNewRadioButton`** (`RbGaming`, `RbStream`, `RbBoth`) พร้อม `SummaryLabel` แสดงสดว่าจะติดตั้งอะไร/ไม่ติดตั้งอะไร (และเตือนหากพบไฟล์เก่าของอีกบทบาทค้างอยู่บนเครื่อง), เพิ่ม `UsePreviousSetupType=no` + `UsePreviousTasks=no`, อ่าน `SelectedRole` ตรงจาก `.Checked` ตอนออกจาก `RolePage`, กันไม่ให้กดผ่าน `wpSelectComponents` แบบเลือก 0 component และเพิ่มหัวข้อ *"สิ่งที่จะติดตั้งจริง"* กับโฟลเดอร์เอกสาร/ตัวถอนการติดตั้งใน `UpdateReadyMemo`
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v3.4.1`** (OBS Window Logo + Zero Scrollbars + Installer Role/OBS Launch Fixes)
 
 - **OBS Control Center (`tools_panel.rs`, `tools_ui.html`):** ฝัง `pulselune.ico` + `pulselune-mark.png`, เพิ่ม `/favicon.ico`, `/icon.png`, `/manifest.webmanifest`, `--user-data-dir`, `--window-size=1140,800`, one-shot `WM_SETICON`, `color-scheme: dark`, `100dvh/100%`, ซ่อนแถบเลื่อนขวา/ล่าง และปรับระยะห่างหน้า `ภาพรวม` พอดีจอแม้มีแถบเตือน Moonlight
 - **Installer (`installer/PulseLune.iss`):** แก้ `ApplyRole` (`gaming,!streaming` / `!gaming,streaming` + sync `TypesCombo`), เพิ่ม `WorkingDir` + `runasoriginaluser` สำหรับเปิด `obs64.exe` และ `PulseLune-Sender.exe`, ตรวจหา OBS จาก default + Registry + Steam, กรอง virtual adapter ใน `QueryNetworkOnce` และแสดงพาธปลายทางจริงในหน้าสรุป

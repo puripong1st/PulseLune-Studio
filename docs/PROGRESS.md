@@ -412,8 +412,16 @@
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.3.0` (`78e76b7`)
 - ขั้นต่อไป: commit + annotated tag `v3.4.0` + push `main`/`v3.4.0` + publish GitHub Release `v3.4.0`
 
-## 2026-12-25 · 3.6 (`v3.4.1`) · แก้โลโก้หน้าต่าง OBS, ลบแถบเลื่อนขวา/ล่าง และแก้ตัวติดตั้ง `PulseLune.iss` · implemented / testing
+## 2026-12-25 · 3.6 (`v3.4.1`) · แก้โลโก้หน้าต่าง OBS, ลบแถบเลื่อนขวา/ล่าง และแก้ตัวติดตั้ง `PulseLune.iss` · released (`5cb1283`)
 - คำขอ: โลโก้หน้าต่างปลั๊กอิน OBS ยังไม่เป็นโลโก้แอพ, นำแถบเลื่อนด้านขวาและด้านล่างออก, ตัว setup กดเลือกแล้วแสดงข้อมูลไม่ตรงและไม่สามารถเปิด OBS ได้
 - สาเหตุจริง: (1) `tools_ui.html`/`tools_panel.rs` ไม่มี `/favicon.ico`, `<link rel="icon">`, `--user-data-dir` และ `WM_SETICON`; (2) `tools_ui.html` ขาด `color-scheme: dark`, ใช้ `100vh/100vw` และไม่ได้ซ่อน scrollbar chrome; (3) `installer/PulseLune.iss` เรียก `WizardSelectComponents('streaming')` โดยไม่ยกเลิก `gaming` (`!gaming`) และเปิด `obs64.exe` โดยไม่มี `WorkingDir` / `runasoriginaluser`
 - ไฟล์ที่เปลี่ยน: `pulselink-obs/src/{tools_panel.rs, tools_ui.html}`, `installer/PulseLune.iss`, `assets/banner.svg`, `assets/screenshots/obs-plugin-{video,audio}.png`, `design-system/pulselune-studio/MASTER.md`, 4 `Cargo.toml`, `README.md`, `README.th.md`, `CHANGELOG.md`, `HANDOFF.md`
+- ผลตรวจจริง: `cargo test` **88/88 (0 warnings)**, `scripts/build.ps1` + Inno Setup 6.7.3 **0 warnings**, `libobs 33.0.3` `[PulseLune] v3.4.1` **PASS**, Release ID `497091304` (6 assets)
 - วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.0` (`a6d2fba`)
+
+## 2026-12-25 · 3.6 (`v3.4.2`) · ปรับตัวติดตั้ง `PulseLune.iss` เป็น RadioButton + Live Summary + `UsePreviousSetupType=no` · implemented / testing
+- คำขอ: ผู้ใช้แจ้งหลังรัน `v3.4.1` ตอน 15:09 ว่า *"ทำไมกดติ้กว่าเครื่องเล่นเกมมันติดตั้งตัวสตรีมให้ งงมาก"*
+- หลักฐานที่ตรวจพบจริงบนเครื่อง: Registry บันทึก `Setup Type=streaming`, `Selected Components=streaming`, `Deselected Components=gaming`, `pulselune-obs.dll` อัปเดตเป็น `v3.4.1` (`5e61ed72...`), `PulseLune-Sender.exe` ยังเป็น `v3.4.0` (`976f1ff4...`) ค้างจาก 09:34 และ Firewall มีเฉพาะกฎฝั่ง `streaming`
+- สาเหตุ UX/โค้ด: `InitializeWizard` ตั้ง `SelectedRole := 'streaming'` เบื้องหลังเมื่อพบ OBS โดยไม่มี Radio/Checkmark บน `bsCommandLink` (กด `ต่อไป` จึงลง `streaming` ทันที), ไม่ได้ปิด `UsePreviousSetupType`, และไฟล์เก่า/ไฟล์ร่วมใน `Program Files\PulseLune Studio` ทำให้ดูเหมือนลงปนกัน
+- ไฟล์ที่เปลี่ยน: `installer/PulseLune.iss`, 4 `Cargo.toml`, `Cargo.lock`, `assets/banner.svg`, `design-system/pulselune-studio/MASTER.md`, `README.md`, `README.th.md`, `CHANGELOG.md`, `HANDOFF.md`, `docs/phases/3.6-video-lag-fix-and-obs-ui-redesign.md`
+- วิธีคืนค่า: ย้อน git tag กลับไปที่ `v3.4.1` (`5cb1283`)
