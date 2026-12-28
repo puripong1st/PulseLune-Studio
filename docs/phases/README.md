@@ -29,6 +29,12 @@
 | [3.9](3.9-all-pipeline-ultra-zero-latency.md) | แก้ดีเลย์ครบทุกสายสัญญาณ (D3D11 Zero-Copy Custom Draw, Audio/Mic 5 ms MTU-Safe, Camera Drain, WLAN/qWave QoS) | ผ่านในเครื่อง + Released (`v3.5.0`) |
 | [3.10](3.10-audio-fix-realtime-meters-and-ux.md) | แก้เสียงไม่เข้า + หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink + Noise Gate ลากสด + ปรับ UX/UI ตั้งค่าง่าย | ผ่านในเครื่อง + Released (`v4.0.0`) |
 | [3.11](3.11-readme-visual-showcase-and-seo.md) | อัปเกรด `README.md`/`README.th.md`, ภาพหน้าจอชี้จุดเด่น EN/TH (`v4.0.0`), Banner, Social Preview และ SEO | เสร็จสมบูรณ์ (`v4.0.0` Docs/SEO) |
+| [3.12](3.12-screen-camera-preview-fix.md) | แก้ปุ่มดูตัวอย่างหน้าจอ (จอดำ) / พิกัดกรอบปิดบัง / ตัวอย่างกล้องค้าง | ผ่านการตรวจในเครื่อง |
+| [3.13](3.13-stream-smoothness-audit.md) | ตรวจ stream smoothness, audio/mic delay, preview และ PulseLink coexistence | 4.0.1 ผ่าน tests/build/package/preview ในเครื่อง · รอทดสอบสองเครื่องและ release |
+| [3.14](3.14-fps-cap-and-hw-encoder-fix.md) | แก้อาการ FPS ตัน ~30 FPS, Async HW Encoder Stalls, Bitrate Reopen Storm และ CPU JPEG Fallback | 4.0.2 ผ่าน tests/bench/build/OBS/E2E ในเครื่อง · รอติดตั้งสองเครื่องและ release |
+| [3.15](3.15-nvenc-rtx3060-jpeg-fallback-fix.md) | แก้ NVENC/RTX 3060 Fallback ลง CPU JPEG (multi-MFT/negotiation/GPU probe) และแสดงสาเหตุจริงบน UI | 4.0.3 ผ่านในเครื่อง + ผู้ใช้ยืนยันดีขึ้น/หลุดจาก JPEG แล้ว |
+| [3.16](3.16-async-pipeline-and-wifi-bitrate-tuning.md) | Async HW Pipeline, Wi-Fi Bitrate (Moonlight-grade) และลด RX Micro-Freeze (`v4.0.4`) | 4.0.4 ผ่าน tests/build/OBS/E2E/idle ในเครื่อง · รวมต่อใน `v4.0.5` |
+| [3.17](3.17-moonlight-jitter-fifo-and-gpu-fence.md) | Port Moonlight `GpuJitterFifo` + `D3D11_QUERY_EVENT` Fence + Blt Throttle (`v4.0.5`) | 4.0.5 ผ่าน tests/build/OBS/E2E/idle ในเครื่อง · รอทดสอบสองเครื่องและ release |
 
 เส้นทางย่อ pulselink-* อยู่ใน components/pulselink/crates/ ไฟล์ Rust ที่ระบุเฉพาะชื่ออยู่ใน src ของ crate ก่อนหน้า และ ui อยู่ใน components/pulselink/ui
 

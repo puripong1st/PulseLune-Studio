@@ -34,6 +34,9 @@
 
 </div>
 
+> Hotfix 4.0.1 ผ่าน tests/build/preview ในเครื่องแล้ว ยังไม่เผยแพร่หรือผ่านการวัดเกมสองเครื่อง: PulseLune ย้าย HTTP เป็น **48380** ส่วน PulseLink คง **48280** ให้อัปเดต Sender และ OBS plugin คู่กัน แล้วเปิด Deck/bookmark ด้วยพอร์ตใหม่ ภาพและ benchmark เดิมด้านล่างเป็นผลรุ่นก่อน ดูหลักฐานปัจจุบันใน [เฟส 3.13](docs/phases/3.13-stream-smoothness-audit.md)
+
+
 ---
 
 > [!IMPORTANT]
@@ -179,7 +182,7 @@
 | **Clock-Drift ASRC (ไลฟ์ 8+ ชม.)** | **มี (PI-ASRC)** | ฮาร์ดแวร์ | จำกัด | ต้องจูนเอง | Adaptive | Jitter buffer |
 | **ส่งกล้อง + Mobile Deck ในตัว** | **มี (`/deck`, QR/PIN)** | ไม่มี | แยก NDI app | ไม่มี | ไม่มี | กล้องผ่าน PulseLink |
 | **GPU Privacy Shield &amp; Mask** | **มี (`ClearView` 0-Copy)** | ไม่มี | ไม่มี | ไม่มี | ไม่มี | ไม่มี |
-| **พอร์ตเฉพาะ (ไม่ชนโปรแกรมอื่น)** | `48280 / 48286 / 48300–48309` | N/A | Dynamic mDNS | `6980` UDP | Dynamic | `48200–48209` (ไม่ชน) |
+| **พอร์ตเฉพาะ (ไม่ชนโปรแกรมอื่น)** | `48380 / 48286 / 48300–48309` | N/A | Dynamic mDNS | `6980` UDP | Dynamic | `48200–48209` (ไม่ชน) |
 
 ---
 
@@ -252,7 +255,7 @@ flowchart LR
     DX["DXGI Capture + ClearView GPU Privacy Shield"] --> ENC["D3D11 VideoProcessor -> H.264/HEVC 0-Copy"]
     WA["WASAPI 4-Bus Router + Visual Gate + RNNoise"] --> FEC["5 ms PCM + XOR-FEC (UDP 48300-48304)"]
     CAM["Webcam MJPEG Relay (Auto-LED-Off)"]
-    UI["60:30:10 Console UI + /api/meters (0.49 ms) + Deck (:48280)"]
+    UI["60:30:10 Console UI + /api/meters (0.49 ms) + Deck (:48380)"]
   end
 
   subgraph S["Streaming PC — OBS Studio 30-33+ (pulselune-obs.dll)"]
@@ -264,10 +267,10 @@ flowchart LR
 
   M["Phone / Tablet — /deck (LAN QR + 6-digit PIN)"]
 
-  ENC -- "PLKV UDP + XOR-FEC + PLI (TCP :48280 fallback)" --> DEC
+  ENC -- "PLKV UDP + XOR-FEC + PLI (TCP :48380 fallback)" --> DEC
   FEC -- "48 kHz PCM + DTX" --> ARX
   RET -- "UDP :48303 (Zero-Echo)" --> WA
-  CAM -- "TCP :48280 /stream/cam" --> DEC
+  CAM -- "TCP :48380 /stream/cam" --> DEC
   UI <-- "PIN-paired JSON" --> BR
   M <-- "HTTP LAN / Bearer Token" --> UI
 ```
@@ -281,7 +284,7 @@ flowchart LR
 
 | เครื่อง / ทิศทาง | พอร์ต (`LocalSubnet`, `Private,Public`) | หน้าที่ |
 |---|---|---|
-| เครื่องเกม (ขาเข้า) | `TCP 48280` | ภาพ/กล้อง/หน้าตั้งค่า UI และ Mobile Deck (`/deck`) |
+| เครื่องเกม (ขาเข้า) | `TCP 48380` | ภาพ/กล้อง/หน้าตั้งค่า UI และ Mobile Deck (`/deck`) |
 | เครื่องเกม (ขาเข้า) | `UDP 48303` | OBS Audio Return (แจ้งเตือน/TTS กลับหูฟังเครื่องเกม) |
 | เครื่องเกม (ขาเข้า) | `UDP 48309` | ค้นหาอัตโนมัติบน LAN (`SO_REUSEADDR`) |
 | เครื่องเกม (ขาเข้า) | `UDP` (`PulseLune-Sender.exe`) | แพ็กเก็ต `PLKR` / `PLI` กู้คืนเฟรมภาพ |
@@ -300,7 +303,7 @@ flowchart LR
 ดูแถบแจ้งเตือนสีแดงหน้าแรกหรือหน้าเสียง หากเปิดโหมดกันแอปใหม่ (`Strict Privacy`) ให้กดปุ่ม **`ปลดล็อกให้เสียงเข้าทันที`** เลือกไมค์แล้วเปลี่ยนโหมดเป็น **`จับเสียงพูด`** และเช็ก Firewall พอร์ต UDP `48300–48304`
 
 ### ใช้ร่วมกับ Moonlight OBS หรือ PulseLink ได้ไหม?
-ได้ครับ PulseLune Studio แยกพอร์ตเฉพาะ (`48280 / 48286 / 48300–48309`) ไม่ชนกับ PulseLink (`48200–48209`) และไม่ลบปลั๊กอิน Moonlight
+ได้ครับ PulseLune Studio แยกพอร์ตเฉพาะ (`48380 / 48286 / 48300–48309`) ไม่ชนกับ PulseLink (`48280 / 48200–48209`) และไม่ลบปลั๊กอิน Moonlight
 
 ### ข้อจำกัดที่ควรรู้ก่อนใช้งานจริง
 - ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`), ไมค์จริง, กล้องจริง และมือถือจริงตาม [`docs/two-pc-checklist.md`](docs/two-pc-checklist.md)

@@ -1,6 +1,11 @@
 // Translate product copy only. User names, device names and editable values stay exact.
 window.PulseLocale=(()=>{
  const en={
+  "เครือข่ายฟื้นตัว กำลังคืนคุณภาพอย่างค่อยเป็นค่อยไป":"Network recovering; restoring quality gradually",
+  "เครือข่ายส่งไม่ทัน กำลังลดภาระชั่วคราว":"Network congestion; temporarily reducing load",
+  "ระดับบิตเรต":"Bitrate level",
+  "ลดบิตเรตก่อนความละเอียดเมื่อเครือข่ายส่งไม่ทัน คง FPS และค่าที่บันทึกไว้ · ปิดสวิตช์เพื่อใช้ค่าที่เลือก":"Reduce bitrate before resolution when the network cannot keep up. FPS and saved settings stay unchanged. Turn off to use your chosen settings.",
+  "เมื่อเปิดปรับอัตโนมัติ ค่านี้คือเพดานบิตเรต · เมื่อปิด ใช้ค่าที่กรอก":"With adaptation on, this is the bitrate ceiling. With adaptation off, use the entered bitrate.",
   "ข้ามไปเนื้อหาหลัก":"Skip to main content",
   "แชร์หน้าจอ":"Screen sharing","เสียง":"Audio","กล้อง":"Camera","การเชื่อมต่อ":"Connection","ตั้งค่า":"Settings","เมนูหลัก":"Main navigation",
   "กำลังตรวจสอบ":"Checking","กำลังตรวจสอบอุปกรณ์…":"Checking devices…","กำลังตรวจสถานะ…":"Checking status…",
@@ -58,7 +63,7 @@ window.PulseLocale=(()=>{
   "ดาวน์โหลดและรัน PulseLune-Studio-Setup.exe บนเครื่องสตรีม แล้วเลือก Streaming PC จากนั้นเปิด OBS Studio":"Run PulseLune-Studio-Setup.exe on your streaming PC, choose Streaming PC, then open OBS Studio",
   "หรือกรอก IPv4 เครื่องสตรีมด้วยตัวเอง":"Or enter your streaming PC IPv4 manually","หรือระบุ IP เครื่องสตรีม":"Or enter streaming PC IP","เช่น 192.168.1.50":"e.g. 192.168.1.50","ค้นหาใหม่":"Rescan","กำลังค้นหาเครื่องสตรีม…":"Searching for streaming PCs…","กำลังค้นหา OBS อัตโนมัติ…":"Auto-discovering OBS PCs…",
   "2. ตั้งค่าแชร์หน้าจอ & ทดสอบภาพจริง":"2. Configure Screen & Preview","เลือกจอที่จะส่งเข้า OBS และความลื่นไหล (แนะนำ 60 FPS GPU Zero-Copy)":"Choose the display to share and frame rate (60 FPS GPU Zero-Copy recommended)","60 FPS (แนะนำ)":"60 FPS (Recommended)",
-  "กด \"ดูภาพตัวอย่างตอนนี้\" เพื่อเช็กภาพก่อนเริ่ม":"Click \"Preview screen now\" to check before starting","ทดสอบส่งภาพ + เสียงไป OBS":"Test screen + audio to OBS",
+  "กด \"ดูภาพตัวอย่างตอนนี้\" เพื่อเช็กภาพก่อนเริ่ม":"Click \"Preview screen now\" to check before starting","กด \"ดูตัวอย่าง\" เพื่อเช็กภาพก่อนเริ่ม":"Click \"Preview\" to check before starting","กำลังจับภาพตัวอย่าง…":"Capturing preview…","กำลังเปิดกล้อง…":"Opening camera…","เปิดตัวอย่างกล้องไม่สำเร็จ":"Failed to open camera preview","ทดสอบส่งภาพ + เสียงไป OBS":"Test screen + audio to OBS",
   "3. ตั้งค่าไมโครโฟน & ทดสอบเสียง":"3. Configure Microphone & Test","เลือกไมค์หลักบนเครื่องเกมและลักษณะเสียง (ข้ามได้หากไม่มีไมค์)":"Pick your Gaming PC microphone and voice tone (skip if you have no mic)",
   "4. ตั้งค่ากล้อง (ข้ามได้)":"4. Configure Camera (Optional)","เปิดใช้เฉพาะเมื่อต้องการส่งเว็บแคมจากเครื่องเกมไปเข้า OBS":"Enable only if sending your Gaming PC webcam into OBS",
   "5. จับคู่ PulseLune Deck บนมือถือ (ไม่บังคับ)":"5. Pair PulseLune Deck on Mobile (Optional)","สแกน QR ด้วยกล้องมือถือ เพื่อคุมไมค์ ฉาก OBS และฟีดเดอร์ 4 ช่องได้ทันที":"Scan the QR with your phone camera to control mic, OBS scenes and 4-bus faders",

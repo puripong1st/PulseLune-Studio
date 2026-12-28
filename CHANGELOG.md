@@ -5,6 +5,46 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.0.5` — 2026-12-28 (local hotfix, unreleased)
+
+- **Port สถาปัตยกรรมความลื่นจาก `moonlight-obs-main` (เฟส 3.17):**
+  - `screen_zerocopy.rs`: เพิ่ม **`GpuJitterFifo`** (60-sample p95 inter-arrival jitter, slew `+0.5/-0.2 ms/tick`, adaptive delay `2–20 ms`, 6-slot GPU ring, reserve ทุก queued+latched slot), ข้าม redundant `VideoProcessorBlt` สำหรับ `>= 90 fps` ที่ห่าง `< 6.6 ms` และขยาย RX queue threshold `4 → 6`
+  - `d3d11_zerocopy.rs`: เพิ่ม `last_crop` cache, `pending_frames` harvest, `D3D11_QUERY_EVENT` prime (`flags=0`) + 64 spins + bounded `DONOTFLUSH` poll (`250..2000 us`) และคืน `Deferred` เมื่อ GPU ยังวาดไม่เสร็จ
+- **Async HW Pipeline & Wi-Fi Bitrate (รวมจาก `v4.0.4`, เฟส 3.16):**
+  - `h264_mf.rs` + `screen.rs`: เปิด `async_pipeline` (poll สั้น `1–3 ms` + pre-poll `enc.poll_output()` ก่อน `AcquireNextFrame`), ขยาย `vbv` เป็น 4 เฟรม (`256 KB..1 MB`), `GOP = fps * 2`, ขยาย Wi-Fi default bitrate เป็น `(px_fps / 8).clamp(6M, 28M) * 0.85 (HEVC)` (`1080p60 ≈ 13.2–15.6 Mbps`, `1080p120 ≈ 23.8–28.0 Mbps`) และเร่ง ABR recovery `+0.05 → +0.10`
+- **ผลตรวจในเครื่อง:** JS `node --check` `PASS`, `142` Rust tests (`0 failed / 0 warnings`, `--locked`), build/Inno `6.7.3` `0 warnings`, `libobs 33.0.3` `v4.0.5` 4/4 `PASS`, live E2E/preview/UI `PASS`, idle `0.1942% CPU / 21.52 MiB WS` · ดู [เฟส 3.17](docs/phases/3.17-moonlight-jitter-fifo-and-gpu-fence.md) และ [เฟส 3.16](docs/phases/3.16-async-pipeline-and-wifi-bitrate-tuning.md)
+
+---
+
+## `v4.0.3` — 2026-12-28 (local hotfix, unreleased)
+
+- **แก้ NVENC/RTX 3060 fallback ลง CPU JPEG และแสดงสาเหตุจริงบน UI:**
+  - `h264_mf.rs`: รองรับ `MFT_ENUM_FLAG_SYNCMFT` เพิ่มจาก async HW MFT, ลอง `d3d11=true` ข้ามทุก candidate ก่อนตก `d3d11=false`, activate MFT ใหม่ต่อรอบ `[(true,true),(false,true),(false,false)]`, เพิ่ม minimal media type + `GetInputAvailableType` NV12 fallback, เก็บ error 3 รายการแรกไว้ใน `Err(...)`, และให้ `probe_and_benchmark_h264()` ทดสอบ D3D11 zero-copy texture ก่อนเมื่อ `d3d_bound == true`
+  - `ui/index.html`: เพิ่ม `#hwFallbackNote` แสดง `sc.hw_fallback_reason`, แก้ `hwProbeSummary` แสดง `FAIL(<probe_error>)` / `DETECTED` แทน `OK` เทียมเมื่อ `benchmarked == false`, จัดรูปแบบ FPS `.toFixed(1)` และแก้ข้อความ `v4.0.1 → v4.0.3`
+  - `tools_ui.html`: แก้ `paceBadge` ให้แสดงสีแดง `ช้า (SW)` / `Slow (SW)` เมื่อเป็น `JPEG` หรือ `!is_hw_decoder` หรือ `fps < 28`
+- **ผลตรวจในเครื่อง:** JS `node --check` `PASS`, `140` Rust tests (`0 failed / 0 warnings`, `--locked`), `hw_h264_probe_runs_without_panic` `0.1 ms` D3D11 zero-copy, FEC `32/32`, Decode HW `4/4` (`errs=0, drain=0`), build/Inno `6.7.3` `0 warnings`, `libobs 33.0.3` `v4.0.3` 4/4 `PASS`, live E2E/preview/UI `PASS`, idle `0.3105% CPU / 21.48 MiB WS` · ยังรอทดสอบจริงบน `RTX 3060` สองเครื่อง · ดู [เฟส 3.15](docs/phases/3.15-nvenc-rtx3060-jpeg-fallback-fix.md)
+
+---
+
+## `v4.0.2` — 2026-12-28 (local hotfix, unreleased)
+
+- **แก้อาการ FPS ตัน ~30 FPS / หลุดลง CPU JPEG:**
+  - `h264_mf.rs`: ขยาย `MAX_INPUT_TOKENS = 8`, เพิ่ม `MAX_CONSECUTIVE_UNFED = 4` + `classify_submission` (เลิกฆ่า HW encoder ทันทีเมื่อ timeout เฟรมเดียว), cold-start `120 ms` 2 เฟรมแรก, `should_exit_submit_wait` (early-exit บน token เฉพาะช่วง priming ไม่ตัด steady-state ทิ้งกลางคัน), `wait_us(250)`
+  - `screen.rs`: เพิ่ม `HW_FALLBACK_REASON` ใน `screen::status()`, แยก `is_capture_device_error`, เพิ่ม `select_hw_codec` (HEVC fail → HW H.264), `update_encoder_bitrate` cooldown 4s กัน reopen storm, คง encoder `d3d_bound == false` ใน sysmem HW H.264 (`need_jpeg = hw_disabled || want_codec.is_none()`), deadline-based UDP pacing budget `<= frame_dur / 3`
+  - `video_decoder.rs`: ขยาย `MAX_DECODER_INPUT_TOKENS = 8` และ break ทันทีช่วง priming เมื่อ `fed && (skip_copy || need_input_tokens > 0)`
+- **ผลตรวจในเครื่อง:** `140` Rust tests (`0 failed / 0 warnings`, `--locked`), `1080p60` `PASS` (`54.8 fps / 86/90 / p50 4.45 ms`, Dec HW `149.3 fps`), `1080p90` `80.5 fps`, `1080p120` `89.0 fps` (Dec HW `142.9 fps`, ขณะ `obs64.exe` แชร์ Intel UHD), build/Inno `6.7.3` `0 warnings`, `libobs 33.0.3` 4/4 `PASS`, live E2E/preview/UI `PASS`, idle `0.0583% CPU / 21.27 MiB WS` · ดู [เฟส 3.14](docs/phases/3.14-fps-cap-and-hw-encoder-fix.md)
+
+---
+
+## `v4.0.1` — 2026-12-28 (local hotfix, unreleased)
+
+- แก้ PulseLink HTTP collision ด้วยพอร์ต PulseLune 48380, schema/OBS default-port migration และตรวจตัวตนก่อนเปิด UI
+- รวม preview hotfix 3.12 ในแผน build/package ใหม่; รักษาคิวเสียง/encoder ให้มีขอบเขต แก้ OBS CPU fallback และย้าย return discovery/QoS ออกจาก audio callback
+- Adaptive ใช้ bitrate ที่กรอกเป็นเพดาน ลด bitrate ก่อนความละเอียด คง FPS เป้าหมาย มีเหตุผลแสดงใน UI และไม่ทับค่าที่บันทึก
+- แก้ updater Sender/OBS เรื่องชื่อ asset ที่ใช้ API URL, HTTP response ขาดช่วง, checksum, role และ helper process; ไม่ข้ามการตรวจ hash
+- สถานะ: ผ่าน 135 Rust tests, build/package, OBS smoke และ live preview/UI ในเครื่องแล้ว ยังไม่ release; ผลสองเครื่อง/game p99/video latency/A-V ยังไม่ผ่านการวัดจริง ดู [เฟส 3.13](docs/phases/3.13-stream-smoothness-audit.md)
+
+---
 ## `v4.0.0` — 2026-12-25 (Audio Fix, Real-Time PulseLink-Style Meters, Visual Mic Gate & UX Overhaul)
 
 - **No-Sound Fixes (`config.rs`, `main.rs`, `audio.rs`, `server.rs`, `index.html`):**

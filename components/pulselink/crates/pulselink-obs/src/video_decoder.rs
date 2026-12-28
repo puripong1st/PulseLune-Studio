@@ -46,6 +46,18 @@ use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
 };
 
+const MAX_DECODER_INPUT_TOKENS: u32 = 8;
+
+#[inline]
+fn decoder_should_break_on_no_events(
+    got_buf: bool,
+    fed: bool,
+    skip_copy: bool,
+    need_input_tokens: u32,
+) -> bool {
+    got_buf || (fed && (skip_copy || need_input_tokens > 0))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoCodec {
     H264,
@@ -792,7 +804,7 @@ impl MfVideoDecoder {
                                 self.mft.ProcessInput(0, &sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
                                 fed = true;
                             } else {
-                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(2);
+                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(MAX_DECODER_INPUT_TOKENS);
                             }
                         } else if ev_type == METransformHaveOutput.0 as u32 {
                             // Always drain EVERY output surface even when skip_copy=true!
@@ -807,7 +819,12 @@ impl MfVideoDecoder {
                         }
                     }
                     Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
-                        if got_buf.is_some() || (fed && skip_copy) {
+                        if decoder_should_break_on_no_events(
+                            got_buf.is_some(),
+                            fed,
+                            skip_copy,
+                            self.need_input_tokens,
+                        ) {
                             break;
                         }
                         if spins < 16 {
@@ -1069,6 +1086,15 @@ mod tests {
     fn h264_decoder_opens_on_windows() {
         let dec = MfVideoDecoder::open(VideoCodec::H264, 640, 360).expect("H.264 decoder failed");
         println!("OPENED_DECODER: codec=H264 is_hardware={}", dec.is_hardware);
+    }
+
+    #[test]
+    fn decoder_breaks_on_no_events_when_mft_requests_next_input() {
+        assert!(!decoder_should_break_on_no_events(false, false, false, 0));
+        assert!(!decoder_should_break_on_no_events(false, true, false, 0));
+        assert!(decoder_should_break_on_no_events(false, true, false, 1));
+        assert!(decoder_should_break_on_no_events(false, true, true, 0));
+        assert!(decoder_should_break_on_no_events(true, false, false, 0));
     }
 
     fn pct(sorted: &[f64], p: f64) -> f64 {

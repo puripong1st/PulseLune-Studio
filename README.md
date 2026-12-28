@@ -34,6 +34,9 @@
 
 </div>
 
+> Local hotfix 4.0.1 passes local tests/build/preview checks; it has not been published or validated in a two-PC game test. PulseLune HTTP now uses **48380**, while PulseLink keeps **48280**. Update Sender and OBS plugin together, and reopen Deck/bookmark URLs with the new port. Existing screenshots and benchmark figures below describe earlier versions; see [phase 3.13](docs/phases/3.13-stream-smoothness-audit.md) for current evidence.
+
+
 ---
 
 > [!IMPORTANT]
@@ -179,7 +182,7 @@ See full history (`v3.5.0 → 0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
 | **Clock-Drift ASRC (8+ hr streams)** | **Yes (PI-ASRC)** | Hardware | Limited | Manual buffer | Adaptive | Jitter buffer |
 | **Webcam Relay + Built-in Mobile Deck** | **Yes (`/deck`, QR/PIN)** | No | Separate NDI app | No | No | Webcam via PulseLink |
 | **GPU Privacy Shield & Mask Canvas** | **Yes (`ClearView` 0-Copy)** | No | No | No | No | No |
-| **Coexistence Ports** | `48280 / 48286 / 48300–48309` | N/A | Dynamic mDNS | `6980` UDP | Dynamic | `48200–48209` (no collision) |
+| **Coexistence Ports** | `48380 / 48286 / 48300–48309` | N/A | Dynamic mDNS | `6980` UDP | Dynamic | `48200–48209` (no collision) |
 
 > **Credit:** PulseLune Studio studies **[Moonlight OBS (`Paragon-Tweaks/moonlight-obs`)](https://github.com/Paragon-Tweaks/moonlight-obs)** as a low-latency video reference and builds upon **[PulseLink](https://github.com/puripong1st/PulseLink)** with dedicated non-colliding ports (`48300–48309`).
 
@@ -256,7 +259,7 @@ flowchart LR
     DX["DXGI Capture + ClearView GPU Privacy Shield"] --> ENC["D3D11 VideoProcessor -> H.264/HEVC 0-Copy"]
     WA["WASAPI 4-Bus Router + Visual Gate + RNNoise"] --> FEC["5 ms PCM + XOR-FEC (UDP 48300-48304)"]
     CAM["Webcam MJPEG Relay (Auto-LED-Off)"]
-    UI["60:30:10 Console UI + /api/meters (0.49 ms) + Deck (:48280)"]
+    UI["60:30:10 Console UI + /api/meters (0.49 ms) + Deck (:48380)"]
   end
 
   subgraph S["Streaming PC — OBS Studio 30-33+ (pulselune-obs.dll)"]
@@ -268,10 +271,10 @@ flowchart LR
 
   M["Phone / Tablet — /deck (LAN QR + 6-digit PIN)"]
 
-  ENC -- "PLKV UDP + XOR-FEC + PLI (TCP :48280 fallback)" --> DEC
+  ENC -- "PLKV UDP + XOR-FEC + PLI (TCP :48380 fallback)" --> DEC
   FEC -- "48 kHz PCM + DTX" --> ARX
   RET -- "UDP :48303 (Zero-Echo)" --> WA
-  CAM -- "TCP :48280 /stream/cam" --> DEC
+  CAM -- "TCP :48380 /stream/cam" --> DEC
   UI <-- "PIN-paired JSON" --> BR
   M <-- "HTTP LAN / Bearer Token" --> UI
 ```
@@ -286,7 +289,7 @@ flowchart LR
 
 | PC / Direction | Protocol &amp; Port (`LocalSubnet`, `Private,Public`) | Purpose |
 |---|---|---|
-| Gaming PC (in) | `TCP 48280` | Video/Camera streams, Studio UI &amp; Mobile Deck (`/deck`) |
+| Gaming PC (in) | `TCP 48380` | Video/Camera streams, Studio UI &amp; Mobile Deck (`/deck`) |
 | Gaming PC (in) | `UDP 48303` | OBS Audio Return (alerts/TTS → Gaming PC headphones) |
 | Gaming PC (in) | `UDP 48309` | LAN auto-discovery (`SO_REUSEADDR`) |
 | Gaming PC (in) | `UDP` (`PulseLune-Sender.exe`) | Ephemeral `PLKR` / `PLI` video recovery control |
@@ -311,7 +314,7 @@ Check the red Diagnostics Banner on Home or Audio. If `Keep new apps private` (S
 PulseLune measures **pre-gate `mic_input_db` (`-60..0 dB`)** so fan and keyboard noise remain visible even when the gate is closed. Drag the orange handle directly on the meter, use the `-3 dB` hysteresis line to stop chatter, or click **`Auto-detect noise (2s)`**.
 
 ### Will PulseLune Studio conflict with Moonlight OBS or PulseLink?
-No. PulseLune Studio uses dedicated ports (`48280 / 48286 / 48300–48309`) that do not collide with PulseLink (`48200–48209`) and never modifies or removes Moonlight OBS.
+No. PulseLune Studio uses dedicated ports (`48380 / 48286 / 48300–48309`) that do not collide with PulseLink (`48280 / 48200–48209`) and never modifies or removes Moonlight OBS.
 
 ### Why does Windows SmartScreen warn when opening the installer?
 Release binaries are currently **unsigned** (no commercial code-signing certificate yet). Always verify downloads against `SHA256SUMS.txt` on the release page.

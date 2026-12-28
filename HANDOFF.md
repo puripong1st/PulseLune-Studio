@@ -1,6 +1,61 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## สถานะล่าสุด · 2026-12-25 · **`v4.0.0`** (แก้เสียงไม่เข้า + หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink + Noise Gate ลากสด + UX/UI ตั้งค่าง่าย)
+## สถานะล่าสุด · 2026-12-28 · เฟส 3.17 · `v4.0.5` ผ่านในเครื่อง / ยังไม่ release
+- รวมงานแก้กระตุกครบทั้งสองฝั่งจาก `v4.0.3` (แก้ RTX 3060 NVENC JPEG fallback — ผู้ใช้ยืนยันดีขึ้น/หลุดจาก CPU JPEG แล้ว), `v4.0.4` (Async HW Encode Pipeline + pre-poll + Wi-Fi bitrate `13.2–28 Mbps` + VBV 4 เฟรม + ABR recovery `+0.10`), และ `v4.0.5` (port จากโค้ดจริง `moonlight-obs-main`: **`GpuJitterFifo`** 60-sample p95 / slew `+0.5/-0.2 ms` / `2–20 ms` / reserve ทุก slot, **`D3D11_QUERY_EVENT` prime+poll fence + `Deferred` harvest + `last_crop` cache**, **redundant `VideoProcessorBlt` throttle** สำหรับ `>= 90 fps`, RX queue threshold `6`)
+- ตรวจจริง `v4.0.5`: JS `node --check` `PASS`, Rust **142 passed** (`DSP 8 / OBS 38 / proto 12 / Sender 84`, `0 failed`, `4 ignored`, `0 warnings`, `--locked`), build + Inno Setup `6.7.3` `BUILD_RC=0` (`0 warnings`, `13.297 s`), `libobs 33.0.3` `OBS_SMOKE_RC=0` (`v4.0.5`, 4/4, `Clean shutdown`), live E2E/preview/UI/update check `LIVE_E2E_RC=0` (`js_errors=[]`, inner 3s idle `0.0324% CPU / 32.56 MiB WS`), idle 5.03 s `0.1942% CPU / 21.52 MiB WS / 5.08 MiB private / 0 writes`
+- ตัวติดตั้ง local: `dist/PulseLune-Studio-4.0.5-Setup.exe` (`6e0850c05c03344c5ff56277df7c708435208ce0da1962b45e16597e832897ee`); manifest ล่าสุดที่ `dist/stage/SHA256SUMS.txt`; รายละเอียดใน [เฟส 3.17](docs/phases/3.17-moonlight-jitter-fifo-and-gpu-fence.md) และ [เฟส 3.16](docs/phases/3.16-async-pipeline-and-wifi-bitrate-tuning.md); rollback ที่ `dist/backups/phase-3.17-start/`
+- ขั้นต่อไป: ปิด OBS แล้วติดตั้ง `dist/PulseLune-Studio-4.0.5-Setup.exe` ทั้งเครื่องเกม (`192.168.1.39`, RTX 3060) และเครื่องสตรีม (`192.168.1.41`), ซ่อน `Moonlight Source` ที่เปิดซ้อนบน Wi-Fi และทดสอบเปรียบเทียบ FPS/Bitrate/ความลื่นจริง
+
+## ประวัติเดิม · 2026-12-28 · เฟส 3.15 · `v4.0.3` ผ่านในเครื่อง / ยังไม่ release
+- หลักฐานจากภาพผู้ใช้ `v4.0.2`: เครื่องเกม `192.168.1.39` (`NVIDIA GeForce RTX 3060`, `2 จอพร้อมใช้`) ตั้ง `ลื่นสุด (1080p·120fps)` แต่ส่งออกเป็น **`JPEG · 25.3–25.7 fps · 38.3–43.3 Mbps`** ขณะที่เครือข่ายปกติ (`95/100 · RTT 5.5 ms · Loss 0.0% · Bridge TCP 48286 OK`) และ `ตรวจ GPU` ขึ้น `H.264:OK · HEVC:OK` (จริง ๆ `detected_hw_mft=true` แต่ `benchmarked=false`) ส่วน OBS `192.168.1.41` รับ `JPEG SW CPU 20.7 fps / 17.74 ms / PLI=0 / Drop=0`
+- แก้ใน `v4.0.3`:
+  - `h264_mf.rs`: รองรับ `MFT_ENUM_FLAG_SYNCMFT` เพิ่มจาก async, ลอง `d3d11=true` ข้ามทุก candidate ก่อนตก `d3d11=false`, activate MFT ใหม่ต่อรอบ `[(true,true),(false,true),(false,false)]`, fallback ลบ level/profile/color attrs และดึง NV12 จาก `GetInputAvailableType(0, i)`, เก็บ error 3 รายการแรก และแก้ `probe_and_benchmark_h264()` ทดสอบ D3D11 zero-copy texture ก่อนเมื่อ `d3d_bound == true`
+  - `ui/index.html`: เพิ่ม `#hwFallbackNote` แสดง `sc.hw_fallback_reason`, แก้ `hwProbeSummary` แสดง `FAIL(<probe_error>)` / `DETECTED` แทน `OK` เทียม, จัดรูปแบบ FPS `.toFixed(1)`, อัปเดต string `v4.0.1 → v4.0.3`
+  - `tools_ui.html`: แก้ `paceBadge` ให้แสดงสีแดง `ช้า (SW)` / `Slow (SW)` เมื่อเป็น `JPEG` หรือ `!v.is_hw_decoder` หรือ `v.fps < 28`
+- ตรวจจริง `v4.0.3` (Intel UHD ขณะ `obs64.exe` PID `5000` ยังเปิดอยู่, `3D 53–60% / CPU 41%`): JS `node --check` `PASS`, Rust **140 passed** (`DSP 8 / OBS 36 / proto 12 / Sender 84`, `0 failed`, `4 ignored`, `0 warnings`, `--locked`), `hw_h264_probe_runs_without_panic` `openable=true, ms=Some(0.1), bytes=Some(202), err=None`, FEC `32/32 ok:true`, Decode HW `4/4 is_hw:true, errs=0, drain=0`, `1080p30` `31.0 fps PASS` / `1080p60` `39.1 fps` (Dec `103.9 fps`) / `1080p90` `38.2 fps` / `1080p120` `35.2 fps` (contention สูงกว่ารอบ `v4.0.2`), build + Inno Setup `6.7.3` `BUILD_RC=0` (`0 warnings`, `17.766 s`), `libobs 33.0.3` `OBS_SMOKE_RC=0` (`v4.0.3`, 4/4, `Clean shutdown`), live E2E/preview/UI/update check `LIVE_E2E_RC=0` (`js_errors=[]`), idle 5.03 s `0.3105% CPU / 21.48 MiB WS / 5.07 MiB private / 0 writes`
+- ตัวติดตั้ง local: `dist/PulseLune-Studio-4.0.3-Setup.exe` (`98e57ced38e45bd58d8f5fd15ae9c5851d935b6a102c186d77dba43ed406a2ce`); manifest ล่าสุดที่ `dist/stage/SHA256SUMS.txt`; รายละเอียดใน [เฟส 3.15](docs/phases/3.15-nvenc-rtx3060-jpeg-fallback-fix.md); rollback ที่ `dist/backups/phase-3.15-start/`
+- ขั้นต่อไป: ปิด OBS แล้วติดตั้ง `dist/PulseLune-Studio-4.0.3-Setup.exe` ทั้งเครื่องเกม (`192.168.1.39`, RTX 3060) และเครื่องสตรีม (`192.168.1.41`); หากยังตก `JPEG` ให้เก็บข้อความ **`HW Fallback:`** บนแท็บหน้าจอและ **`H.264:FAIL(...)`** ใต้ `ตั้งค่า → ตรวจ GPU → รายละเอียดเชิงเทคนิค`; แนะนำปิด `Moonlight Source` ซ้ำซ้อนบน Wi-Fi และตรวจ [สองเครื่อง](docs/two-pc-checklist.md) 15 นาที
+
+## ประวัติเดิม · 2026-12-28 · เฟส 3.14 · `v4.0.2` ผ่านในเครื่อง / ยังไม่ release
+- แก้อาการ FPS ตัน ~30 FPS ใน `v4.0.1` (`h264_mf.rs`, `screen.rs`, `video_decoder.rs`): ขยาย `MAX_INPUT_TOKENS = 8`, ทน transient unfed ได้ 3 ครั้ง (`classify_submission`), เพิ่ม cold-start `120 ms` + steady-state wait (`should_exit_submit_wait`), เพิ่ม `HW_FALLBACK_REASON` ใน `screen::status()`, แยก `is_capture_device_error`, `select_hw_codec` ให้ HEVC fail ตกไป HW H.264, `update_encoder_bitrate` cooldown 4s กัน reopen storm, `d3d_bound == false` ไป sysmem HW H.264 ไม่ตก CPU JPEG, deadline-based UDP pacing `<= frame_dur / 3` และแก้ OBS decoder priming tokens (`8`)
+- หลักฐานสดก่อนแก้ (`192.168.1.41` OBS `33.0.3` ↔ `192.168.1.39:48380` `v4.0.1` wifi): Wi-Fi RX `70–100.31 Mbps` (`7,194–10,164 UDP pkt/s`), `obs64` CPU `181.3%–193.7%`, GPU VideoDecode `15.3%` — พิสูจน์ว่าหลุดจาก HW H.264/HEVC ลง CPU JPEG (~30 FPS)
+- ตรวจจริง `v4.0.2`: Rust **140 passed** (`DSP 8 / OBS 36 / proto 12 / Sender 84`, `0 failed`, `4 ignored`, `0 warnings`, `--locked`), build + Inno Setup `6.7.3` (`5.828 s`, `0 warnings`), `libobs 33.0.3` โหลด `v4.0.2` ผ่าน 4/4 + `Clean shutdown`, live E2E/preview/UI/migration/identity/update check **`LIVE_E2E_RC=0`** (`js_errors=[]`), idle 5.03 s **`0.0583% CPU` / `21.27 MiB WS` / `4.87 MiB private` / `0 writes`**
+- Benchmark `1080p` บน Intel UHD ขณะ `obs64.exe` ยังรันอยู่: FEC `32/32 ok:true` · `1080p30` Enc `30.2 fps` (`90/90`) / Dec HW `73.8 fps` (`PASS`) · `1080p60` Enc `54.8 fps` (`86/90`, p50 `4.45 ms`) / Dec HW `149.3 fps` (`PASS`) · `1080p90` Enc `80.5 fps` (`115/120`, p50 `6.07 ms`) / Dec HW `126.6 fps` (`PASS`) · `1080p120` Enc `89.0 fps` (`113/120`, p50 `7.07 ms`) / Dec HW `142.9 fps` (`PASS`, `errs=0, drain=0`)
+- ตัวติดตั้ง local: `dist/PulseLune-Studio-4.0.2-Setup.exe` (SHA-256 `8cd3b97b6ed792fb392c2990ab45e5c010baabeb3827e3b6dbf6f82e626f916f`); manifest ล่าสุดที่ `dist/stage/SHA256SUMS.txt`; รายละเอียดใน [เฟส 3.14](docs/phases/3.14-fps-cap-and-hw-encoder-fix.md); rollback ที่ `dist/backups/phase-3.14-start/`
+- ขั้นต่อไป: ปิด OBS แล้วติดตั้ง `dist/PulseLune-Studio-4.0.2-Setup.exe` ทั้งเครื่องเกม (`192.168.1.39`) และเครื่องสตรีม (`192.168.1.41`) พร้อมปิด `Moonlight Source` ซ้ำซ้อนตอนทดสอบบน Wi-Fi แล้วตรวจ [สองเครื่อง](docs/two-pc-checklist.md) 15 นาที
+
+## ประวัติเดิม · 2026-12-28 · เฟส 3.13 · 4.0.1 ผ่านในเครื่อง / ยังไม่ release
+- แก้พอร์ตชน PulseLink (HTTP ใหม่ 48380), identity guard, preview 3.12 ที่ยังไม่อยู่ใน installer, คิวภาพ/เสียง, OBS fallback/Return callback และ adaptive bitrate ceiling พร้อมสวิตช์/เหตุผล
+- แก้ updater ทั้ง Sender/OBS รวม API asset filename, checksum/HTTP, helper environment, busy/ROLE/firewall และ atomic DLL replacement/verified rollback
+- ตรวจจริง: Rust 135 passed / 0 failed / ignored 4 / 0 warnings; release + Inno 6.7.3 ผ่าน; libobs 33.0.3 โหลด plugin v4.0.1 ผ่าน 4/4; live binary preview display/region/window + Wizard/Screen UI ผ่าน, JS errors [] และ persistence/migration ผ่าน
+- ตัวติดตั้ง local: `dist/PulseLune-Studio-4.0.1-Setup.exe`; source archive และ SHA256SUMS อยู่ใน dist/stage ตาม [ผลเฟส 3.13](docs/phases/3.13-stream-smoothness-audit.md) ตรวจ manifest ล่าสุดก่อนส่ง ไม่ใช้ hash v4.0.0
+- เครื่องเกมออนไลน์: อ่าน v4.0.0, audio frame 10 ms, UDP diagnostic 15/15 ตอบ แต่ยังไม่ได้ติดตั้ง 4.0.1 และ WinRM/SMB ปิด จึงยังไม่มีผล game p99/video latency/A-V 15 นาทีของแพตช์ใหม่
+- Live updater check ตอบ up_to_date จาก current v4.0.1 / latest v4.0.0 ถูกต้อง ยังไม่ publish จึงยังไม่มี 4.0.1 ผ่าน online updater; actual UAC/installed upgrade ยังไม่ทดสอบ
+- ฮาร์ดแวร์ทดสอบฝั่งสตรีม: i5-12500H / Intel UHD driver 30.0.101.1660 / RAM ~8 GB / Windows 26200 ไม่อ้างผลฮาร์ดแวร์เครื่องเกมหรือ CPU gains จาก idle 5 วินาที
+- รักษางาน 3.12 ที่ค้างอยู่ ไม่มี commit/push/tag ไม่แก้ original projects, installed OBS/scenes หรือ user settings; rollback snapshot รวม source และ binaries เดิมที่ `dist/backups/phase-3.13-start/`
+- ขั้นต่อไป: ติดตั้ง 4.0.1 ทั้ง Sender/OBS ด้วยบทบาทของแต่ละเครื่อง แล้วตรวจ [สองเครื่อง](docs/two-pc-checklist.md) บน LAN 1080p60 15 นาที ตามเป้า game p99 +ไม่เกิน5%, video p95 <=100ms, A/V <=40ms
+## ประวัติเดิม · 2026-12-25 · **เฟส `3.12`** (แก้ปุ่มดูตัวอย่างหน้าจอจอดำ / พิกัด Privacy Mask & Crop / ตัวอย่างกล้องค้าง)
+
+- **สาเหตุจริงที่ตรวจพบ:**
+  1. `Capture::frame()` ใน `screen.rs` ไม่ข้าม DXGI wake รอบแรก (`LastPresentTime == 0 && AccumulatedFrames == 0`) และไม่มี GDI fallback → `POST /api/screen/preview` คืนภาพ **ดำล้วน `(0, 0, 0)`** (`9,747 B`, `576,000` พิกเซลดำ) ทุกครั้ง
+  2. UI `#sourceDrawCanvas` บันทึกพิกัด `960 px` ลงพิกัดจอจริง `1920 px+` ตรง ๆ (ผิดสเกล 2×), ส่ง `source_kind: "region"` ตอนดูตัวอย่างทำให้ครอปซ้อน/400, ใช้ค่า `state.config.screen` เก่าแทนค่าในฟอร์ม (`window`/`display`), กลืน error JSON, และ `loadDisplays()` ไม่เรียก `renderStatus(state)` ทำให้ `#start` ค้าง disabled
+  3. `serve_mjpeg_preview()` ตอบ `HTTP 200` ค้างไม่รู้จบเมื่อปิดกล้องหรือไม่มีเว็บแคมในระบบ และ UI ไม่รอเฟรมแรก / ไม่กลับภาพตาม `mirror`
+- **สิ่งที่แก้ไข (ไม่ bump version / ไม่ rebuild installer):**
+  - `components/pulselink/crates/pulselink-studio/src/screen.rs`: ข้าม DXGI wake รอบแรก, เก็บ `last_source_size`, เพิ่ม `PreviewFrame` + `finalize_preview_bgra_to_jpeg()` + GDI fallback (`capture_preview_gdi_jpeg`) พร้อม RAII guards และ 2 unit tests
+  - `components/pulselink/crates/pulselink-studio/src/server.rs`: เพิ่ม `send_with_headers()` ส่ง `X-PulseLune-Source-Width/Height` & `X-PulseLune-Preview-Backend`, คืน `409 Conflict` ทันทีเมื่อปิดกล้อง/privacy blackout/panic, ปิด MJPEG stream เมื่อมี `last_error` หลัง `1800 ms` และเพิ่ม unit test `cam_preview_returns_409_when_disabled`
+  - `components/pulselink/ui/index.html` & `ui/l10n.js`: แก้ `#wizPreviewScreenBtn`, `#reqScreenPreviewBtn`, `loadDisplays()`, `loadWindowSources()`, 1:1 coordinate scaling บน `#sourceDrawCanvas`, `syncCamMirror()`, `togglePreview(on, reason)` และเพิ่มคำแปล EN 4 รายการ
+  - Build & stage: `components/pulselink/target/release/PulseLuneSender.exe` → `dist/stage/sender/PulseLune-Sender.exe`
+- **ผลตรวจจริง (`i5-12500H / Win11 Build 26200 / \\.\DISPLAY1 1920×1200`):**
+  - Static UI: `vm.Script` PASS, `ids=371/371`, `l10nKeys=557/557`, `dups=[]`, `hasBlur=false`, `hasEmoji=false`
+  - Unit tests: `cargo test --workspace --offline` **98/98 (`0` warnings)** (`8 DSP + 23 OBS + 12 proto + 55 Sender`)
+  - Release build: `cargo build --release --locked -p pulselink-studio` **`0` warnings**
+  - Live API & Pixel E2E: `1_DISPLAY` `200 image/jpeg` `53,382 B` (`960×600`, `hdr=1920×1200`, `dxgi`, `uniq64x40=511`, `160 ms`); `2_MASK` `px_masked_20_20=(8,11,18)`; `3_WINDOW(Antigravity.exe)` `200` `50,863 B` (`960×574`, `hdr=1920×1149`); `4_PANIC_BLOCK` `500`; `5_CAM_DISABLED` `409` (`12 ms`); `6_CAM_NO_HW` ปิดใน `1911 ms`; `CLEAN_QUIT_RC=0`
+  - Headless Edge CDP: Wizard Step 2 + Screen Tab (`startDisabled=false`, `sampleColors=183`, `maxVal=255`) + Region Mode + Window Mode ผ่านครบ, `JS_ERRORS: []`
+- **ข้อจำกัดที่โปร่งใส:** ไม่มีเว็บแคมจริงต่ออยู่ในเครื่องนี้ · ยังไม่ได้ rebuild `PulseLune-Studio-*-Setup.exe` / bump version / release · ดูรายละเอียดที่ [docs/phases/3.12-screen-camera-preview-fix.md](docs/phases/3.12-screen-camera-preview-fix.md)
+
+---
+
+## ประวัติเดิม · 2026-12-25 · **`v4.0.0`** (แก้เสียงไม่เข้า + หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink + Noise Gate ลากสด + UX/UI ตั้งค่าง่าย)
 
 - **สิ่งที่แก้ไขหลัก (4 ด้าน):**
   1. **แก้เสียงไม่เข้า (`config.rs`, `main.rs`, `audio.rs`, `server.rs`):** ปรับ `in_standby` ให้หลอดและเสียงทำงานเมื่อ UI เปิด (`&& !state.is_ui_active()`), เพิ่ม `src.ip().is_loopback()` ใน desktop standby wake, เพิ่ม non-RAW `IAudioClient` fallback สำหรับไมค์ USB/virtual ที่ปฏิเสธ RAW mode, เพิ่ม **`POST /api/audio/unlock_privacy`** (`unlock_audio_privacy_to`) ปลดล็อก Strict Privacy / `private_audio_apps` / `AppRoute::Private` ได้ใน 1 คลิก และแสดง **`#ovAudioDiagBanner` + `#audioDiagBanner`** (พร้อม `last_error`) ชัดเจน
@@ -523,3 +578,90 @@ Windows session volume เปลี่ยนเฉพาะแอปที่ผ
 - App Mute ของลูกมีข้อจำกัด process-tree เดียวกับรายการส่วนตัว จึงรวมไว้ในเงื่อนไขพัก native app capture แทนปล่อยเสียงออกผ่าน parent
 - ไม่บังคับ per-app workers เพียงเพราะเคยมี controls map หากไม่ต้องแยก OBS gain/mute เพื่อลดภาระเกม และไม่ fallback ไป desktop capture ที่รวมเสียง Sender เมื่อ process-exclusion ไม่รองรับ
 - เกณฑ์: Mic packet ถูกระงับเมื่อ mute แม้ cache เดิม, failed-save Mute ยังมีผลในเซสชันและไม่เขียนทับไฟล์เสีย, failed Unmute ไม่ปลดเอง, schema/โปรไฟล์/private/Panic ยังผ่าน ต้องทวน Rust/API ก่อนแพ็ก
+
+## 2026-12-28 · เฟส 3.13 · planned / read-only audit
+- คำขอใหม่: ภาพแชร์จอ/ไมค์ดีเลย์ เกมกระตุก Preview ใช้ไม่ได้และ PulseLune ทับ PulseLink; เริ่มเอเจนตรวจ 3 ด้านตามผู้ใช้ ระหว่างใช้ skill grilling ยังไม่แก้ runtime/build/release
+- ข้อตกลงที่ตอบแล้ว: เกมลื่นก่อน 1080p60; ลด bitrate ก่อนความละเอียดได้ มีปุ่มปิด adaptive และรักษาค่าผู้ใช้
+- อ่านเอกสาร/ซอร์สแล้ว พบจุดต้องทดสอบใน encoder pending output, audio ring batch cap และ OBS shared-texture fallback; ยังไม่ยืนยันผล runtime
+- ตรวจ hardware ผ่าน CIM ไม่ได้ (access unavailable); .NET รายงาน Windows 26200 / 16 logical processors ไม่ยืนยัน CPU/GPU ปัจจุบัน ไม่รัน benchmark/capture
+- เปลี่ยนเฉพาะเอกสาร [เฟส 3.13](docs/phases/3.13-stream-smoothness-audit.md), index, HANDOFF และ PROGRESS; รักษางาน 3.12 ที่ค้างอยู่ก่อนหน้า
+- ขั้นต่อไป: รวมรายงานเอเจน/เทียบ artifacts แล้วถามข้อตกลงก่อนแก้ ตรวจรายละเอียด เกณฑ์ และ rollback ในเฟส 3.13; ยังไม่มีผลสองเครื่องใหม่
+
+### 2026-12-28 · 3.13 · checkpoint ผลตรวจ 3 เอเจน
+- พบ HTTP 48280 ชน PulseLink และ main.rs เปิด UI แม้ bind ล้มเหลวจาก source; settings/mutex/UDP/source IDs แยกแล้ว ไม่ได้ reproduce runtime
+- Build/stage Sender hash ตรงกัน f1601ce862fb5ea810140c99e9096faa308cd66d02dbe3b769a4544541dc7391 แต่ SHA256SUMS.txt เก่าและ Setup ก่อน hotfix; ยังไม่แพ็กใหม่
+- พบจุดทดสอบ audio ring cap/return drain/RT callback/resample และ encoder queue/OBS fallback; ยังไม่แก้และไม่มีผล performance ใหม่
+- ตรวจ Get-Process ไม่พบ Pulse/OBS ขณะตรวจ ไม่ยืนยันสองเครื่อง; ดูหลักฐาน/ข้อจำกัดในเฟส 3.13 ขั้นต่อไปตกลง coexistence, bitrate semantics, เกณฑ์ตรวจรับ แล้วจึงแก้ runtime
+
+## 2026-12-28 · 3.13 · checkpoint test รอบแรกไม่ผ่านจาก environment
+- `cargo test --manifest-path components/pulselink/Cargo.toml --workspace --offline`: DSP 8 passed; OBS 20 passed/3 failed/1 ignored; Sender/proto ยังไม่รันเพราะหยุดที่ OBS
+- OBS failures: bridge_tcp_roundtrip_on_ephemeral_port / on_demand_panel_enforces_token_and_closes_cleanly ถูก socket permission denied 10013; test_udp_diagnostic_rtt_probe ไม่รับ PONG ยังไม่สรุปว่าโค้ดผิด
+- มี warning incremental cache hard-link ไม่ได้ จึง copy แทน ไม่อ้าง 0 warnings
+- ขั้นต่อไป: รัน workspace ด้วย isolated LOCALAPPDATA และขอ sandbox escalation เฉพาะการทดสอบ loopback หากจำเป็น; คง failures เดิมเป็นประวัติ ไม่ mark passed ก่อนมีผลทวน
+- Audio implementation แล้ว: audio.rs ring cap oversized batch/return packet-loss drain พร้อม 4 regressions ยังรอ cargo ทวน; ยังไม่วัด latency/game p99/two-PC
+
+## Scope เพิ่ม 2026-12-28 · ระบบอัปเกรดในตัวใช้งานไม่ได้
+- ผู้ใช้แจ้งเพิ่มระหว่าง implementation ให้แก้ self-update ทั้ง Sender และ OBS โดยคงเป้าหมาย smoothness เดิม
+- ตรวจ release check/asset naming/version/state/download/manifest verification/installer launch และ error UI ที่เกี่ยวข้อง ไม่ publish release หรือเรียก installer ลงเครื่องจริงโดยอัตโนมัติ
+- เพิ่ม dependency: updater.rs ทั้งสอง crate, installer role/closing behavior และ artifact manifest; ห้าม log token หรือใช้ไฟล์ executable ที่ตรวจไม่ผ่าน
+- Acceptance: mocked release fixtures เลือก asset/checksumถูก, ปฏิเสธ mismatch/truncated response/invalid URL, retry/state transitionsถูก, launch commandรักษาroleและไม่ค้างเพราะ app mutex; live check read-only ถ้าเข้าถึงได้ และระบุ install/UAC ที่ยังไม่ทดสอบจริง
+- Snapshot updater source ก่อนแก้; rollback คืนเฉพาะ updater-related diff จาก snapshotรักษางานอื่น
+
+## 2026-12-28 · 3.13 · checkpoint tests และ independent review
+- รัน workspace ด้วย require_escalated + isolated LOCALAPPDATA=dist/test-data/phase313-cargo และ CARGO_INCREMENTAL=0 ผ่าน 102 tests (DSP8/OBS23/proto12/Sender59), ignored4, 0 failures/0 warnings ในรอบนี้; รวม audio regressions4แล้ว แต่ยังไม่รวม OBS/video/updater/config editsล่าสุด
+- Implementation เพิ่ม OBS shared-import→CPU signal, uploadเฉพาะframeใหม่, return target/QoS worker และ stateful resampler; video pending-output/event/errors/queue8 + session adaptive bitrate→resolution คงFPS; ยังรอ compileใหม่
+- Independent review พบ bitrate apply threshold ขัดกับ manual ceiling/disable restore และ setter floor1.5Mbpsขัดcontroller1Mbps ส่งกลับให้แก้ก่อนแพ็ก ไม่ถือtestsเดิมรับรองdiffใหม่
+- HTTP defaultเปลี่ยน48380, schema5 migrateเฉพาะ48280รักษาcustom/privacyและbackup, UI identity endpoint/probe+bindfailปฏิเสธเปิดผิดแอป กำลังเพิ่ม regression
+- Updater sourceพบ API asset-idเทียบchecksumผิดชื่อ, installerเลือก.exeกว้าง, HTTP readerrorกลืนEOF และ helpertimeout/race กำลังแก้ทั้งSender/OBS; ไม่เรียกinstallerจริงหรือpublishrelease
+
+## 2026-12-28 · 3.13 · checkpoint compile regression fixture ไม่ผ่าน / แก้แล้วรอทวน
+- `cargo test --workspace --offline --locked` (isolated LOCALAPPDATA, CARGO_INCREMENTAL=0, jobs2) หยุด E0308 config.rs regression ใหม่ใช้ Vec แทน BTreeSet ของ private_audio_apps; แก้ fixture เป็น insert แล้ว ยังไม่ markผ่านจนรันใหม่
+- Independent reviewส่งแก้ OBS updater backup overwrite/partial-copy และ busyก่อนWM_CLOSE; รอแพตช์ atomic transactionแล้วทวนรวม
+- Hardware read-only elevated CIMสำเร็จ: i5-12500H16logical, IntelUHD driver30.0.101.1660, Windows11HomeSL26200, RAM8269017088B (~7.7GiB)
+- Baseline Sender snapshot idle5.05s CPU0.0774%ofmachine, WS24.30MiB/private4.88MiB, process_write_bytes0; ไม่ใช่game/GPU/two-PC measurement ดูdist/validation/phase-3.13-idle-before.json
+- เพิ่ม scripts/test-stream-smoothness.py และ test-studio-ui.mjs สำหรับ isolated integration/preview/port migration/persistence ยังไม่รันบนbinaryใหม่
+
+## 2026-12-28 · 3.13 · checkpoint test conflict fixture Windows
+- Workspaceรอบถัดมา DSP8/OBS34/proto12ผ่าน; Sender78ผ่าน/1ล้ม/ignored2: studio_identity_probe_accepts_only_our_local_server ส่วนassert port-conflict
+- สาเหตุfixture: Windowsยอม bind loopback127.0.0.1 และ wildcard0.0.0.0พอร์ตเดียวกันได้ในกรณีนี้ จึงเปลี่ยนconflictfixtureเป็น0.0.0.0ให้ตรงทั้งPulseLune/PulseLinkจริง; identityprobeส่วนแรกผ่านแล้ว ไม่ลด/ข้ามassert
+- Update testsรวมmetadata/API filename/hash/body/URLs/rolesผ่านในรอบนี้ แต่ OBS atomic helper/busy followupยังรอpatchสุดท้าย จึงยังไม่ markupdaterครบ
+- StaticJSผ่าน1inline+l10n, HTML372IDsไม่ซ้ำ, locale198keysตามregexไม่ซ้ำ; gitdiffcheckผ่าน มีคำเตือนLF→CRLFของGitแยกจากcompilerwarnings
+
+## 2026-12-28 · 3.13 · เครื่องเกมออนไลน์ / ตรวจข้ามเครื่องแบบไม่เปลี่ยนค่า
+- ผู้ใช้แจ้งเครื่องเกมออนไลน์แล้ว; เครื่องปัจจุบันเป็นฝั่งสตรีมผ่าน Wi-Fi อ่านremoteGET/api/stateได้HTTP200: Sender4.0.0, streaming=true, frame_ms10, network_modeauto
+- Reachability: TCPเดิม48280เปิด, ใหม่48380ยังไม่เปิด; WinRM5985/SMB445ไม่เปิด; ICMPไม่ตอบ ไม่สรุปว่าเครื่องoffline
+- Diagnostic PLKH bus0xFE packet16bytesตามproto ส่ง3ครั้ง/พอร์ต48300..48304 ตอบ15/15: game5.650/9.094/9.827ms, chat9.482/10.078/10.068ms, mic11.635/9.670/10.081ms, return2.667/2.433/1.749ms, music8.004/10.026/9.836ms
+- รอบprobeแรกใช้fixture14bytesผิดขนาดจึงไม่นับผลtimeoutเป็นpacketloss; แก้รูปแบบตามencode_hello_with_flagsและทวนสำเร็จ ไม่เปลี่ยนruntimeแก้ปัญหาfixture
+- ไม่อ่านremoteprivate settings, ไม่หยุดstream, ไม่ส่งcapture/start/mute/configหรือdeployคำสั่ง; ยังไม่มีกลไกremoteexecuteที่ยืนยันได้ และยังไม่ติดตั้ง4.0.1บนเครื่องเกม
+- ผลนี้เป็นnetworkroundtripบน4.0.0เท่านั้น ไม่ใช่video/micend-to-endหรือAV/gamep99ตามเกณฑ์15นาที; ขั้นต่อไปแพ็กใหม่/ทดสอบlocalแล้วให้ติดตั้งทั้งสองฝั่งก่อนตรวจรับจริง
+
+## 2026-12-28 · 3.13 · checkpoint migration dependencies
+- ทวนเฉพาะ studio_identity_probe_accepts_only_our_local_server หลังแก้wildcardfixtureผ่าน1/1 (0warnings)
+- พบinstaller taskfirewallเดิมcheckedonceอาจไม่เพิ่มTCP48380ตอนupgrade จึงให้defaultcheckedทุกครั้งแต่ผู้ใช้ยังuncheckได้; Senderhelperต้องส่งTASKS=firewallอย่างชัดเจนสำหรับsilentupgrade ไม่เลือกdesktop/autostartใหม่
+- เพิ่มADR0007เรื่องHTTPidentity/coexistence/schema5และROLE, Glossaryเพดานbitrate, READMEคำเตือนportmigration/สถานะlocalhotfix และCHANGELOG4.0.1(unreleased); ไม่แก้historicalphaseclaims
+- rootยังรักษา3.12snapshot ไม่แตะupstream originals; source/staged/setupต้องเป็น4.0.1ตรงกันก่อนส่งต่อ ยังไม่markpackageผ่าน
+
+## 2026-12-28 · 3.13 · checkpoint updater transaction ทดสอบจริงยังไม่ผ่าน
+- Workspaceรอบรวมหลังfollowupcompileผ่าน แต่ OBS syntheticatomichelper successcaseล้มที่assert run(script); DSP8ผ่าน/OBS34ผ่าน1ล้ม1ignored จึงหยุดก่อนproto/Senderและก่อนbuild/package
+- ส่งกลับให้updateragentเก็บstderrแบบredactfixturepathและแก้จากPowerShellที่executeจริง ไม่ลดassert ไม่ markผ่านจากparserอย่างเดียว ไม่มีinstalledDLLถูกแตะ
+- H2641080p60syntheticreleasebenchก่อนหน้า: Enc90/90,58.5fps,p50=4.15/p95=6.53/p99=8.05/max=8.47ms; DecHW89/90 (startupbuffer1),errs0,drain0,86fps,p50=10.83/p95=17.23/p99=20.37/max=51.16ms; FECrowsให้ตรวจไฟล์jsonl ไม่เทียบhistoricalผลเป็นbefore/afterเพราะเงื่อนไขต่างกัน
+- BenchstatusPASSตามเกณฑ์script ไม่ใช่guarantee60fps15นาที/gamep99/AVend-to-end; ยังต้องแก้ข้อทดสอบupdaterก่อนแพ็ก4.0.1
+- หลักฐาน: dist/validation/phase-3.13-cargo-tests.txt, phase-3.13-1080p60.jsonl และphase-3.13-1080p60.txt
+
+## 2026-12-28 · 3.13 · checkpoint updater actual transaction ผ่านหลังแก้ environment/interop
+- Rootcauseของhelpertest: inherited PSModulePathจากPowerShellคนละeditionทำให้WindowsPowerShellchildหาGet-FileHashไม่พบ; เปลี่ยนhashhelperเป็น.NETSHA256และenv_remove(PSModulePath)เฉพาะchild ไม่เปลี่ยนenvironmentถาวร
+- ต่อมาทดสอบfaultrollbackพบ.NETFile.Replace backup$nullถูกPowerShellแปลงemptystring; ใช้[NullString]::Valueให้ตรงinterop แล้วactualsynthetictransactionผ่าน1/1(6.37s),0warnings
+- Testไม่ลดassert: badSHAไม่แก้old, successnew+originalbackup, faultหลังreplaceคืนold+รักษาpriorbackup; ใช้เฉพาะTEMPfixtureและตรวจcanonicalparentก่อนrecursivecleanup ไม่มีinstalledDLLถูกแตะ
+- ทั้ง3PowerShelltemplatesparseผ่าน; delayedbusyrecheck Sender/OBSและTASKSfirewallลงครบ กำลังรันworkspaceใหม่+releasepackageจริง
+- Linkcheckเอกสารที่เกี่ยวข้อง99localtargetsไม่พบmissing; testscript syntaxNode/Pythonผ่าน ยังรอbinaryE2E/OBSsmokeและhashartifactใหม่
+
+## 2026-12-28 · 3.13 · checkpoint workspace135ผ่าน / buildติดcompilerpath
+- `cargo test --workspace --offline --locked` isolatedLOCALAPPDATA, incremental0/jobs2: DSP8/OBS35/proto12/Sender80 =135passed,0failed,ignored4,0warnings รวมactualatomicupdatertransactionแล้ว
+- Buildถูกหยุดก่อนcompileRelease: scripts/build.ps1 หาInnoSetupไม่พบ เพราะcommandยังใช้LOCALAPPDATAที่แยกไว้สำหรับtests ทำให้ค้นcompilerในtestdataแทนตำแหน่งติดตั้งจริง
+- ขั้นต่อไปยืนยันISCCจริงแยกจากtestenvแล้วส่ง-Isccแบบabsoluteให้build ไม่ติดตั้งcompilerใหม่หรือเปลี่ยนsettingsผู้ใช้ ไม่เรียกinstallerจริง
+
+## 2026-12-28 · 3.13 · checkpoint build/package และ OBS smoke ผ่าน / แก้สมมติฐาน fixture
+- Release build 4.0.1 ผ่านใน87วินาที (0 compiler warnings); Inno Setup6.7.3 compile5.094วินาทีผ่าน มีSetup/source.zip/notices/manifestครบ ยังไม่ติดตั้งหรือpublish
+- `python scripts/test-obs.py` บนlibobs33.0.3โหลดpluginv4.0.1 ผ่านชื่อ/properties4แหล่งและClean shutdown; แยกLOCALAPPDATAสำหรับsmoke
+- Live integrationหยุดเพราะfixtureassert private_new_apps=true แต่ซอร์สเดิมv4.0.0/ปัจจุบันDefault=false ไม่ใช่migrationเปลี่ยนprivacy; แก้testไม่สมมติค่าdefaultและตั้งstrictprivacy=trueอย่างชัดเจนในmigrationfixtureเพื่อตรวจการรักษาค่า ห้ามเปลี่ยนprivacydefault/ค่าผู้ใช้เพื่อให้testผ่าน
+- รอรันทวนlivebinarypreview/UI/migration/idle/updatecheckและตรวจhashก่อนส่งต่อ ไม่อ้างend-to-endผ่านจากOBSsmoke

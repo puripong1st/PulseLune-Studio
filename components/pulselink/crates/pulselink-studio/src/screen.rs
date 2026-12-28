@@ -30,7 +30,10 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+    GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFOEXW,
+    MONITOR_DEFAULTTONEAREST, ROP_CODE, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::Win32::System::Threading::{
@@ -123,6 +126,7 @@ static TRANSITION_SEQ: AtomicU64 = AtomicU64::new(1);
 static SLOT_GEN: AtomicU64 = AtomicU64::new(1);
 
 static ERROR: OnceLock<Mutex<String>> = OnceLock::new();
+static HW_FALLBACK_REASON: OnceLock<Mutex<String>> = OnceLock::new();
 static SLOTS: OnceLock<Mutex<HashMap<String, SlotMetrics>>> = OnceLock::new();
 static STAGED: OnceLock<Mutex<Option<StagedTransition>>> = OnceLock::new();
 
@@ -136,6 +140,9 @@ pub struct SlotMetrics {
     pub width: u32,
     pub height: u32,
     pub error: String,
+    pub bitrate_percent: u32,
+    pub resolution_step: u8,
+    pub reason: &'static str,
     #[serde(skip)]
     pub peer_ip: Option<std::net::IpAddr>,
     #[serde(skip)]
@@ -153,6 +160,9 @@ impl SlotMetrics {
             width: 0,
             height: 0,
             error: String::new(),
+            bitrate_percent: 100,
+            resolution_step: 0,
+            reason: "configured",
             peer_ip: None,
             gen: 0,
         }
@@ -218,6 +228,18 @@ fn error_slot() -> &'static Mutex<String> {
     ERROR.get_or_init(|| Mutex::new(String::new()))
 }
 
+fn hw_fallback_slot() -> &'static Mutex<String> {
+    HW_FALLBACK_REASON.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn set_hw_fallback_reason(msg: impl Into<String>) {
+    *hw_fallback_slot().lock().unwrap_or_else(|e| e.into_inner()) = msg.into();
+}
+
+fn hw_fallback_reason() -> String {
+    hw_fallback_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 fn slots_map() -> &'static Mutex<HashMap<String, SlotMetrics>> {
     SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -235,6 +257,7 @@ pub fn set_active(active: bool) {
     SESSION.fetch_add(1, Ordering::AcqRel);
     QUALITY.store(0, Ordering::Relaxed);
     *error_slot().lock().unwrap() = String::new();
+    set_hw_fallback_reason("");
     FRAMES.store(0, Ordering::Relaxed);
     FPS_X10.store(0, Ordering::Relaxed);
     KBPS.store(0, Ordering::Relaxed);
@@ -259,6 +282,7 @@ pub fn status() -> serde_json::Value {
         "slots": slot_list,
         "effective_quality": QUALITY.load(Ordering::Relaxed),
         "error": *error_slot().lock().unwrap(),
+        "hw_fallback_reason": hw_fallback_reason(),
         "frames": FRAMES.load(Ordering::Relaxed),
         "fps": FPS_X10.load(Ordering::Relaxed) as f32 / 10.0,
         "kbps": KBPS.load(Ordering::Relaxed),
@@ -842,6 +866,7 @@ struct Capture {
     pid_cache: HashMap<u32, (String, Instant)>,
     title_buf: Vec<u16>,
     last_shield_count: u64,
+    last_source_size: (u32, u32),
 }
 
 enum FrameResult {
@@ -920,6 +945,7 @@ impl Capture {
                 pid_cache: HashMap::new(),
                 title_buf: Vec::with_capacity(256),
                 last_shield_count: 0,
+                last_source_size: (0, 0),
             })
         }
     }
@@ -1097,6 +1123,11 @@ impl Capture {
                 Err(e) if e.code().0 as u32 == 0x887A0027 => return Ok(None),
                 Err(e) => return Err(format!("Acquire frame: {e}")),
             }
+            // Skip cursor-only / uninitialized first-frame DXGI wakes (all-zero black surface).
+            if info.LastPresentTime == 0 && info.AccumulatedFrames == 0 {
+                let _ = self.duplication.ReleaseFrame();
+                return Ok(None);
+            }
             let result = (|| -> Result<Option<(u16, u16, usize, usize, usize, usize)>, String> {
                 let texture: ID3D11Texture2D = resource
                     .ok_or("Empty desktop texture")?
@@ -1218,6 +1249,7 @@ impl Capture {
                 } else {
                     self.jpeg.clear();
                 }
+                self.last_source_size = (cw as u32, ch as u32);
                 return Ok(Some((w, h)));
             }
             Ok(None)
@@ -1225,9 +1257,287 @@ impl Capture {
     }
 }
 
+/// Captured single-frame preview JPEG along with original unscaled source dimensions
+/// so UI privacy-mask / crop coordinates map 1:1 back to real monitor pixels.
+pub struct PreviewFrame {
+    pub jpeg: Vec<u8>,
+    pub source_width: u32,
+    pub source_height: u32,
+    pub backend: &'static str,
+}
+
+fn finalize_preview_bgra_to_jpeg(
+    raw_bgra: &[u8],
+    sw: usize,
+    sh: usize,
+    display_bounds: (i32, i32, i32, i32),
+    cfg: &ScreenConfig,
+    crop_region: Option<&ScreenRegion>,
+    private_rects: &[(i32, i32, i32, i32)],
+    backend: &'static str,
+) -> Result<PreviewFrame, String> {
+    if sw == 0 || sh == 0 || raw_bgra.len() < sw.saturating_mul(sh).saturating_mul(4) {
+        return Err("Invalid desktop bitmap dimensions".into());
+    }
+    let (cx, cy, cw, ch) = match crop_region {
+        Some(reg) => compute_crop_region(sw, sh, reg)?,
+        None => (0, 0, sw, sh),
+    };
+    let (w, h) = scaled_size(cw, ch, cfg.max_width as usize);
+    if w > 3840 || h > 2160 {
+        return Err("Unsupported preview dimensions".into());
+    }
+    let mut pixels = vec![0u8; w * h * 4];
+    let cols: Vec<usize> = if w != cw {
+        (0..w).map(|x| (cx + (x * cw / w)) * 4).collect()
+    } else {
+        Vec::new()
+    };
+    let row_bytes = sw * 4;
+    for (y, dst) in pixels.chunks_exact_mut(w * 4).enumerate() {
+        let sy = cy + (y * ch / h);
+        let row = &raw_bgra[sy * row_bytes..(sy + 1) * row_bytes];
+        if w == cw {
+            let start = cx * 4;
+            dst.copy_from_slice(&row[start..start + cw * 4]);
+        } else {
+            for (pixel, &xoff) in dst.chunks_exact_mut(4).zip(&cols) {
+                pixel.copy_from_slice(&row[xoff..xoff + 4]);
+            }
+        }
+    }
+    let fw = w;
+    let fh = h;
+    for mask in &cfg.privacy_masks {
+        let rx = (mask.x as usize * fw) / cw.max(1);
+        let ry = (mask.y as usize * fh) / ch.max(1);
+        let rw = ((mask.w as usize * fw) / cw.max(1)).max(1);
+        let rh = ((mask.h as usize * fh) / ch.max(1)).max(1);
+        apply_rect_mask_bgra(&mut pixels, fw, fh, rx, ry, rw, rh);
+    }
+    let cap_desktop = (
+        display_bounds.0 + cx as i32,
+        display_bounds.1 + cy as i32,
+        display_bounds.0 + (cx + cw) as i32,
+        display_bounds.1 + (cy + ch) as i32,
+    );
+    for pr in private_rects {
+        if let Some((ol, ot, or_, ob)) = compute_overlap_rect(cap_desktop, *pr) {
+            let rx = ((ol - cap_desktop.0) as usize * fw) / cw.max(1);
+            let ry = ((ot - cap_desktop.1) as usize * fh) / ch.max(1);
+            let rw = (((or_ - ol) as usize * fw) / cw.max(1)).max(1);
+            let rh = (((ob - ot) as usize * fh) / ch.max(1)).max(1);
+            apply_rect_mask_bgra(&mut pixels, fw, fh, rx, ry, rw, rh);
+        }
+    }
+    let mut jpeg = Vec::new();
+    Encoder::new(&mut jpeg, cfg.quality)
+        .encode(&pixels, w as u16, h as u16, ColorType::Bgra)
+        .map_err(|e| e.to_string())?;
+    Ok(PreviewFrame {
+        jpeg,
+        source_width: cw as u32,
+        source_height: ch as u32,
+        backend,
+    })
+}
+
+fn is_logical_preview_error(err: &str) -> bool {
+    err.contains("Panic Mode")
+        || err.contains("Region capture")
+        || err.contains("Capture region")
+        || err.contains("No locked window")
+        || err.contains("Locked window")
+        || err.contains("Window handle")
+        || err.contains("Window executable")
+        || err.contains("Display DPI changed")
+        || err.contains("global private")
+}
+
+struct ScreenDcGuard(HDC);
+impl Drop for ScreenDcGuard {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = ReleaseDC(HWND::default(), self.0);
+            }
+        }
+    }
+}
+
+struct MemDcGuard(HDC);
+impl Drop for MemDcGuard {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = DeleteDC(self.0);
+            }
+        }
+    }
+}
+
+struct BitmapGuard(HBITMAP);
+impl Drop for BitmapGuard {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.0.0));
+            }
+        }
+    }
+}
+
+struct SelectedObjGuard {
+    dc: HDC,
+    old: HGDIOBJ,
+    active: bool,
+}
+impl SelectedObjGuard {
+    fn restore_now(&mut self) {
+        if self.active && !self.dc.0.is_null() && !self.old.0.is_null() {
+            unsafe {
+                let _ = SelectObject(self.dc, self.old);
+            }
+            self.active = false;
+        }
+    }
+}
+impl Drop for SelectedObjGuard {
+    fn drop(&mut self) {
+        self.restore_now();
+    }
+}
+
+fn capture_preview_gdi_jpeg(
+    studio_cfg: &StudioConfig,
+    cfg: &ScreenConfig,
+) -> Result<PreviewFrame, String> {
+    let list = displays()?;
+    let display = if cfg.display.is_empty() {
+        list.first()
+    } else {
+        list.iter().find(|d| d.id == cfg.display)
+    }
+    .ok_or("Selected display is unavailable")?
+    .clone();
+
+    let crop_region = match cfg.source_kind {
+        CaptureSourceKind::Display => None,
+        CaptureSourceKind::Region => Some(
+            cfg.region
+                .clone()
+                .ok_or_else(|| "Region capture requires a region".to_string())?,
+        ),
+        CaptureSourceKind::Window => Some(validate_locked_window(studio_cfg, cfg, &display)?),
+    };
+
+    let display_bounds = (
+        display.left,
+        display.top,
+        display.left + display.width as i32,
+        display.top + display.height as i32,
+    );
+    let mut pid_cache = HashMap::new();
+    let mut title_buf = Vec::with_capacity(256);
+    let (private_rects, _hits) =
+        enumerate_privacy_rects(studio_cfg, display_bounds, &mut pid_cache, &mut title_buf);
+
+    let dw = display.width;
+    let dh = display.height;
+    if dw == 0 || dh == 0 || dw > 8192 || dh > 4320 {
+        return Err("Unsupported desktop bitmap dimensions".into());
+    }
+
+    let mut raw_bgra = vec![0u8; (dw as usize) * (dh as usize) * 4];
+    unsafe {
+        let screen_dc = GetDC(HWND::default());
+        if screen_dc.0.is_null() {
+            return Err("GDI GetDC failed for desktop preview".into());
+        }
+        let _screen_dc_guard = ScreenDcGuard(screen_dc);
+
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.0.is_null() {
+            return Err("GDI CreateCompatibleDC failed".into());
+        }
+        let _mem_dc_guard = MemDcGuard(mem_dc);
+
+        let hbmp = CreateCompatibleBitmap(screen_dc, dw as i32, dh as i32);
+        if hbmp.0.is_null() {
+            return Err("GDI CreateCompatibleBitmap failed".into());
+        }
+        let _hbmp_guard = BitmapGuard(hbmp);
+
+        let old = SelectObject(mem_dc, HGDIOBJ(hbmp.0));
+        if old.0.is_null() {
+            return Err("GDI SelectObject failed".into());
+        }
+        let mut sel_guard = SelectedObjGuard {
+            dc: mem_dc,
+            old,
+            active: true,
+        };
+
+        BitBlt(
+            mem_dc,
+            0,
+            0,
+            dw as i32,
+            dh as i32,
+            screen_dc,
+            display.left,
+            display.top,
+            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
+        )
+        .map_err(|e| format!("GDI BitBlt failed: {e}"))?;
+
+        // Microsoft GetDIBits contract: bitmap must not be selected into a DC during GetDIBits.
+        sel_guard.restore_now();
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: dw as i32,
+                biHeight: -(dh as i32), // top-down scanlines
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let lines = GetDIBits(
+            mem_dc,
+            hbmp,
+            0,
+            dh,
+            Some(raw_bgra.as_mut_ptr() as *mut std::ffi::c_void),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        if lines == 0 {
+            return Err("GDI GetDIBits returned 0 scanlines".into());
+        }
+    }
+
+    finalize_preview_bgra_to_jpeg(
+        &raw_bgra,
+        dw as usize,
+        dh as usize,
+        display_bounds,
+        cfg,
+        crop_region.as_ref(),
+        &private_rects,
+        "gdi",
+    )
+}
+
 /// On-demand single-frame JPEG preview for source selection.
 /// Never leaks pixels from Panic Mode or globally private video apps.
-pub fn capture_preview_jpeg(studio_cfg: &StudioConfig, proposed: &ScreenConfig) -> Result<Vec<u8>, String> {
+pub fn capture_preview_jpeg(
+    studio_cfg: &StudioConfig,
+    proposed: &ScreenConfig,
+) -> Result<PreviewFrame, String> {
     if studio_cfg.panic_active {
         return Err("Panic Mode active; preview disabled".into());
     }
@@ -1236,16 +1546,51 @@ pub fn capture_preview_jpeg(studio_cfg: &StudioConfig, proposed: &ScreenConfig) 
     {
         return Err("Source is in the global private video list; preview blocked".into());
     }
-    let mut cap = Capture::open(&proposed.display)?;
     let mut preview_cfg = proposed.clone();
     preview_cfg.max_width = 960;
-    preview_cfg.quality = 68;
-    for _ in 0..3 {
-        if let Some((_w, _h)) = cap.frame(studio_cfg, &preview_cfg, 120, true)? {
-            return Ok(cap.jpeg);
+    preview_cfg.quality = 72;
+
+    if matches!(
+        preview_cfg.source_kind,
+        CaptureSourceKind::Window | CaptureSourceKind::Region
+    ) {
+        let list = displays()?;
+        let display = if preview_cfg.display.is_empty() {
+            list.first()
+        } else {
+            list.iter().find(|d| d.id == preview_cfg.display)
+        }
+        .ok_or("Selected display is unavailable")?;
+        if preview_cfg.source_kind == CaptureSourceKind::Region {
+            let reg = preview_cfg
+                .region
+                .as_ref()
+                .ok_or_else(|| "Region capture requires a region".to_string())?;
+            compute_crop_region(display.width as usize, display.height as usize, reg)?;
+        } else {
+            validate_locked_window(studio_cfg, &preview_cfg, display)?;
         }
     }
-    Err("No new desktop frame available for preview right now".into())
+
+    if let Ok(mut cap) = Capture::open(&preview_cfg.display) {
+        for _ in 0..3 {
+            match cap.frame(studio_cfg, &preview_cfg, 50, true) {
+                Ok(Some(_)) if !cap.jpeg.is_empty() => {
+                    return Ok(PreviewFrame {
+                        jpeg: cap.jpeg,
+                        source_width: cap.last_source_size.0,
+                        source_height: cap.last_source_size.1,
+                        backend: "dxgi",
+                    });
+                }
+                Ok(Some(_)) | Ok(None) => continue,
+                Err(e) if is_logical_preview_error(&e) => return Err(e),
+                Err(_) => break,
+            }
+        }
+    }
+
+    capture_preview_gdi_jpeg(studio_cfg, &preview_cfg)
 }
 
 fn scaled_size(w: usize, h: usize, max_width: usize) -> (usize, usize) {
@@ -1262,6 +1607,152 @@ struct Pacing {
     penalty: u8,
     late: u32,
     early: u32,
+}
+
+// Session-only adaptation: saved width/FPS/bitrate remain the user's ceilings.
+struct StreamAdaptation {
+    bitrate_scale: f32,
+    resolution_step: u8,
+    congested_windows: u8,
+    clean_windows: u8,
+}
+impl Default for StreamAdaptation {
+    fn default() -> Self {
+        Self { bitrate_scale: 1.0, resolution_step: 0, congested_windows: 0, clean_windows: 0 }
+    }
+}
+impl StreamAdaptation {
+    fn observe(&mut self, enabled: bool, drops: u64, plis: u64) {
+        if !enabled {
+            *self = Self::default();
+        } else if drops >= 2 || plis >= 3 {
+            self.clean_windows = 0;
+            if self.bitrate_scale > 0.5 {
+                self.bitrate_scale = (self.bitrate_scale * 0.85).max(0.5);
+                self.congested_windows = 0;
+            } else {
+                self.congested_windows += 1;
+                if self.congested_windows >= 4 {
+                    self.resolution_step = (self.resolution_step + 1).min(2);
+                    self.congested_windows = 0;
+                }
+            }
+        } else {
+            self.congested_windows = 0;
+            if drops == 0 && plis == 0 {
+                self.clean_windows = self.clean_windows.saturating_add(1);
+                if self.resolution_step > 0 && self.clean_windows >= 10 {
+                    self.resolution_step -= 1;
+                    self.clean_windows = 0;
+                } else if self.resolution_step == 0 && self.clean_windows >= 2 {
+                    self.bitrate_scale = (self.bitrate_scale + 0.10).min(1.0);
+                    self.clean_windows = 0;
+                }
+            } else {
+                self.clean_windows = 0;
+            }
+        }
+    }
+
+    fn max_width(&self, cfg: &ScreenConfig) -> u32 {
+        if !cfg.adaptive || self.resolution_step == 0 {
+            return cfg.max_width;
+        }
+        let percent = if self.resolution_step == 1 { 75 } else { 50 };
+        (cfg.max_width.saturating_mul(percent) / 100)
+            .max(cfg.max_width.min(960)) & !1
+    }
+
+    fn bitrate(&self, cfg: &ScreenConfig, w: u32, h: u32, any_wifi: bool, is_hevc: bool) -> u32 {
+        let base = if cfg.bitrate_kbps > 0 {
+            cfg.bitrate_kbps.saturating_mul(1000)
+        } else {
+            let px_fps = w as u64 * h as u64 * cfg.fps.max(1) as u64;
+            let raw = if any_wifi {
+                (px_fps / 8).clamp(6_000_000, 28_000_000)
+            } else {
+                (px_fps / 5).clamp(8_000_000, 55_000_000)
+            };
+            (raw as f32 * if is_hevc { 0.85 } else { 1.0 }) as u32
+        };
+        let scale = if cfg.adaptive { self.bitrate_scale } else { 1.0 };
+        ((base as f32 * scale) as u32)
+            .max(base.min(crate::h264_mf::MIN_HW_BITRATE_BPS)).min(base)
+    }
+
+    fn telemetry(&self, enabled: bool) -> (u32, u8, &'static str) {
+        if !enabled {
+            (100, 0, "adaptive_disabled")
+        } else if self.bitrate_scale < 1.0 || self.resolution_step > 0 {
+            let reason = if self.clean_windows > 0 { "network_recovery" } else { "network_congestion" };
+            ((self.bitrate_scale * 100.0).round() as u32, self.resolution_step, reason)
+        } else {
+            (100, 0, "configured")
+        }
+    }
+}
+
+fn is_capture_device_error(err: &str) -> bool {
+    err.contains("Acquire frame:")
+        || err.contains("Desktop Duplication:")
+        || err.contains("Empty desktop texture")
+}
+
+fn select_hw_codec(
+    cfg_codec: &str,
+    max_width: u32,
+    fps: u32,
+    prefer_h264: bool,
+    prefer_hevc: bool,
+    hevc_enc_failed: bool,
+) -> Option<crate::h264_mf::HwCodec> {
+    let allow_hevc = prefer_hevc && !hevc_enc_failed;
+    match cfg_codec {
+        "jpeg" => None,
+        "hevc" if allow_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+        // Graceful fallback: if Streaming PC or GPU lacks HEVC HW encode/decode, stay on HW H.264 instead of CPU JPEG!
+        "hevc" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+        "h264" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+        "auto" if allow_hevc && (max_width >= 2560 || (max_width >= 1920 && fps >= 90)) => {
+            Some(crate::h264_mf::HwCodec::Hevc)
+        }
+        "auto" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
+        "auto" if allow_hevc => Some(crate::h264_mf::HwCodec::Hevc),
+        _ => None,
+    }
+}
+
+fn update_encoder_bitrate<T>(
+    encoder: &mut Option<T>,
+    current_bps: &mut u32,
+    target_bps: u32,
+    force: bool,
+    can_reopen: bool,
+    setter: impl FnOnce(&mut T, u32) -> bool,
+) -> bool {
+    if *current_bps == target_bps {
+        return false;
+    }
+    // Downward changes enforce the current ceiling even below the normal hysteresis.
+    let needs_update = force || *current_bps > target_bps
+        || current_bps.abs_diff(target_bps) > (*current_bps / 12).max(250_000);
+    if needs_update {
+        if let Some(enc) = encoder.as_mut() {
+            if setter(enc, target_bps) {
+                *current_bps = target_bps;
+            } else {
+                // Only reopen when forced or when a large step clears the reopen cooldown;
+                // avoids killing a healthy HW encoder every 1.5 s on drivers that reject live bitrate changes.
+                let delta = current_bps.abs_diff(target_bps);
+                let big_step = delta >= (*current_bps / 5).max(1_500_000);
+                if force || (can_reopen && big_step) {
+                    *encoder = None;
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 impl Pacing {
     fn quality(&self, cfg: &ScreenConfig) -> u8 {
@@ -1335,6 +1826,7 @@ impl Drop for SlotGuard {
                 ACTIVE_CODEC.store(0, Ordering::Relaxed);
                 UDP_ACTIVE.store(false, Ordering::Relaxed);
                 UDP_HELLO_SEEN.store(false, Ordering::Relaxed);
+                set_hw_fallback_reason("");
             }
         }
     }
@@ -1357,7 +1849,7 @@ fn slot_config_for(studio_cfg: &StudioConfig, source_id: &str) -> Option<ScreenC
         fps: extra.fps,
         max_width: extra.max_width,
         quality: extra.quality,
-        adaptive: true,
+        adaptive: studio_cfg.screen.adaptive,
         codec: studio_cfg.screen.codec.clone(),
         video_transport: studio_cfg.screen.video_transport.clone(),
         bitrate_kbps: studio_cfg.screen.bitrate_kbps,
@@ -1545,7 +2037,7 @@ pub fn serve_slot_ex(
     let mut obs_on_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
     let mut obs_interleaved = false;
     let mut obs_mtu_1392 = false;
-    let mut abr_scale: f32 = 1.0;
+    let mut adaptation = StreamAdaptation::default();
     let mut last_abr_eval = Instant::now();
     let mut last_drops_seen = UDP_SEND_DROPS.load(Ordering::Relaxed);
     let mut last_pli_seen = PLI_REQUESTS.load(Ordering::Relaxed);
@@ -1577,13 +2069,21 @@ pub fn serve_slot_ex(
         let vflags = cam_flags_to_vshard(cam_flags, is_kf);
         let n = encode_video_fec_shards_ex(fid, vflags, w, h, fps, fec_k, max_pl, interleaved, payload, shards);
         let mut sent = 0u64;
-        // Smooth link-rate pacing every 12 shards (~15-17 KB): eliminates 3.2 Gbps microbursts!
+        // Smooth deadline-based pacing every 12 shards, capped to 1/3 of a frame duration
+        // so Windows timer overshoot never stacks up into 15-25 ms stalls on high-FPS streams!
         let pace_every = 12usize;
         let pace_us = if any_wifi { 320u64 } else { 130u64 };
         let should_pace = (any_wifi && n > 24) || (!any_wifi && n > 48);
+        let max_pace_budget = Duration::from_micros((1_000_000 / (fps.max(1) as u64)) / 3);
+        let pace_start = Instant::now();
+        let mut next_pace = pace_start;
         for (idx, pkt) in shards[..n].iter().enumerate() {
             if should_pace && idx > 0 && (idx % pace_every) == 0 {
-                pacer.wait_us(pace_us);
+                next_pace += Duration::from_micros(pace_us);
+                let now = Instant::now();
+                if now.duration_since(pace_start) < max_pace_budget && next_pace > now {
+                    pacer.wait_until(next_pace);
+                }
             }
             let mut retries = 0u8;
             let mut timer_waits = 0u8;
@@ -1644,6 +2144,10 @@ pub fn serve_slot_ex(
     let mut hw_disabled = !prefer_h264 && !prefer_hevc;
     let mut hw_retry_at: Option<Instant> = None;
     let mut zc_disabled_until: Option<Instant> = None;
+    let mut hevc_enc_failed = false;
+    let mut zc_d3d_unsupported = false;
+    let mut zc_consec_fails: u32 = 0;
+    let mut last_bitrate_reopen = Instant::now() - Duration::from_secs(10);
     let mut nal_buf: Vec<u8> = Vec::new();
     let mut last_pli_exec = Instant::now() - Duration::from_secs(1);
     let _com_guard = unsafe {
@@ -1656,6 +2160,7 @@ pub fn serve_slot_ex(
     let mut cfg_ver_seen = u64::MAX;
     let mut studio_snapshot = state.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut cfg = slot_config_for(&studio_snapshot, &source_id).unwrap_or_else(|| studio_snapshot.screen.clone());
+    let mut requested_cfg = cfg.clone();
     let mut sender_on_wifi = state.companion.lock().map(|c| c.detected_link_type == "wifi").unwrap_or(false);
     let mut last_meta_check = Instant::now();
     let hi_timer = ScreenHiResTimer::new();
@@ -1690,16 +2195,24 @@ pub fn serve_slot_ex(
             let _ = send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool);
             break;
         };
-        if cfg != next_cfg {
-            cfg = next_cfg;
+        let settings_changed = requested_cfg != next_cfg;
+        if settings_changed {
+            requested_cfg = next_cfg.clone();
             pacing = Pacing::default();
+            adaptation = StreamAdaptation::default();
+            hevc_enc_failed = false;
         }
+        cfg = next_cfg;
         let current = SESSION.load(Ordering::Acquire);
         if generation != current {
             generation = current;
             capture = None;
             hw_enc = None;
             pacing = Pacing::default();
+            adaptation = StreamAdaptation::default();
+            hevc_enc_failed = false;
+            zc_d3d_unsupported = false;
+            zc_consec_fails = 0;
             if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
                 break;
             }
@@ -1738,6 +2251,8 @@ pub fn serve_slot_ex(
         if capture.is_none() || display_id != cfg.display {
             capture = None;
             hw_enc = None;
+            zc_d3d_unsupported = false;
+            zc_consec_fails = 0;
             match Capture::open(&cfg.display) {
                 Ok(c) => {
                     capture = Some(c);
@@ -1829,37 +2344,18 @@ pub fn serve_slot_ex(
             let plis = p_now.saturating_sub(last_pli_seen);
             last_drops_seen = d_now;
             last_pli_seen = p_now;
-            if drops >= 2 || plis >= 3 {
-                abr_scale = (abr_scale * 0.85).max(0.50);
-            } else if drops == 0 && plis == 0 && abr_scale < 1.0 {
-                abr_scale = (abr_scale + 0.05).min(1.0);
-            }
+            adaptation.observe(cfg.adaptive, drops, plis);
             last_abr_eval = Instant::now();
         }
-        let auto_bitrate = |w: u32, h: u32, fps: u32, is_hevc: bool| -> u32 {
-            let px_fps = (w as u64) * (h as u64) * (fps.max(1) as u64);
-            let raw = if any_wifi {
-                // Keep Wi-Fi payload ~10-12 Mbps @ 1080p60 (~14 Mbps L2 w/ FEC) to avoid AP WMM bufferbloat!
-                (px_fps / 11).clamp(4_500_000, 16_000_000) as f32
-            } else {
-                (px_fps / 5).clamp(8_000_000, 55_000_000) as f32
-            };
-            let codec_mul = if is_hevc { 0.78 } else { 1.0 };
-            (raw * codec_mul * abr_scale).clamp(2_500_000.0, 55_000_000.0) as u32
-        };
-        let want_codec: Option<crate::h264_mf::HwCodec> = match cfg.codec.as_str() {
-            "jpeg" => None,
-            "hevc" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
-            // Graceful fallback: if Streaming PC lacks HEVC Video Extensions, stay on HW H.264 instead of CPU JPEG!
-            "hevc" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
-            "h264" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
-            "auto" if prefer_hevc && (cfg.max_width >= 2560 || (cfg.max_width >= 1920 && cfg.fps >= 90)) => {
-                Some(crate::h264_mf::HwCodec::Hevc)
-            }
-            "auto" if prefer_h264 => Some(crate::h264_mf::HwCodec::H264),
-            "auto" if prefer_hevc => Some(crate::h264_mf::HwCodec::Hevc),
-            _ => None,
-        };
+        cfg.max_width = adaptation.max_width(&cfg);
+        let want_codec = select_hw_codec(
+            cfg.codec.as_str(),
+            cfg.max_width,
+            cfg.fps,
+            prefer_h264,
+            prefer_hevc,
+            hevc_enc_failed,
+        );
         if hw_disabled && (prefer_h264 || prefer_hevc) && hw_retry_at.is_some_and(|t| Instant::now() >= t) {
             hw_disabled = false;
             hw_retry_at = None;
@@ -1875,6 +2371,7 @@ pub fn serve_slot_ex(
             CaptureSourceKind::Region | CaptureSourceKind::Window => zc_crop.is_some(),
         };
         let can_zero_copy = !hw_disabled
+            && !zc_d3d_unsupported
             && zc_disabled_until.is_none_or(|t| Instant::now() >= t)
             && want_codec.is_some()
             && crop_ok;
@@ -1882,9 +2379,9 @@ pub fn serve_slot_ex(
         let mut zc_no_update = false;
         let mut zc_failed_this_tick = false;
         if can_zero_copy {
-            let codec = want_codec.unwrap();
-            let is_hevc = codec == crate::h264_mf::HwCodec::Hevc;
-            let codec_id = if is_hevc { 1u8 } else { 0u8 };
+            let mut codec = want_codec.unwrap();
+            let mut is_hevc = codec == crate::h264_mf::HwCodec::Hevc;
+            let mut codec_id = if is_hevc { 1u8 } else { 0u8 };
             let (in_w, in_h) = match zc_crop {
                 Some(ref r) => {
                     let max_w = c.display.width.max(16);
@@ -1898,14 +2395,23 @@ pub fn serve_slot_ex(
                 None => (c.display.width as usize, c.display.height as usize),
             };
             let (dw, dh) = scaled_size(in_w, in_h, cfg.max_width as usize);
-            let bitrate = if cfg.bitrate_kbps > 0 {
-                cfg.bitrate_kbps.saturating_mul(1000)
-            } else {
-                auto_bitrate(dw as u32, dh as u32, cfg.fps, is_hevc)
-            };
-            let target_key = (dw as u32, dh as u32, cfg.fps, codec_id);
+            let mut bitrate = adaptation.bitrate(&cfg, dw as u32, dh as u32, any_wifi, is_hevc);
+            let mut target_key = (dw as u32, dh as u32, cfg.fps, codec_id);
+            if hw_enc_size == target_key {
+                let can_reopen = last_bitrate_reopen.elapsed() >= Duration::from_secs(4);
+                if update_encoder_bitrate(
+                    &mut hw_enc,
+                    &mut hw_enc_bps,
+                    bitrate,
+                    settings_changed || !cfg.adaptive || adaptation.bitrate_scale == 1.0,
+                    can_reopen,
+                    |enc, bps| enc.set_bitrate(bps),
+                ) {
+                    last_bitrate_reopen = Instant::now();
+                }
+            }
             if hw_enc.is_none() || hw_enc_size != target_key {
-                match crate::h264_mf::HwH264Encoder::open_with_device(
+                let mut open_res = crate::h264_mf::HwH264Encoder::open_with_device(
                     codec,
                     Some(c.device.clone()),
                     Some(c.context.clone()),
@@ -1913,34 +2419,113 @@ pub fn serve_slot_ex(
                     dh as u32,
                     cfg.fps,
                     bitrate,
-                ) {
+                );
+                if open_res.is_err() && codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 {
+                    hevc_enc_failed = true;
+                    set_hw_fallback_reason("HEVC HW encoder unavailable; switched to HW H.264");
+                    codec = crate::h264_mf::HwCodec::H264;
+                    is_hevc = false;
+                    codec_id = 0;
+                    bitrate = adaptation.bitrate(&cfg, dw as u32, dh as u32, any_wifi, false);
+                    target_key = (dw as u32, dh as u32, cfg.fps, codec_id);
+                    open_res = crate::h264_mf::HwH264Encoder::open_with_device(
+                        codec,
+                        Some(c.device.clone()),
+                        Some(c.context.clone()),
+                        dw as u32,
+                        dh as u32,
+                        cfg.fps,
+                        bitrate,
+                    );
+                }
+                match open_res {
                     Ok(mut enc) => {
                         enc.request_keyframe();
+                        let bound = enc.d3d_bound;
+                        if bound {
+                            // Overlap GPU encode of frame N with DXGI capture of frame N+1.
+                            enc.set_async_pipeline(true);
+                        }
                         hw_enc = Some(enc);
                         hw_enc_size = target_key;
                         hw_enc_bps = bitrate;
+                        if bound {
+                            zc_consec_fails = 0;
+                        } else {
+                            // Keep encoder alive for sysmem HW encode path instead of throwing it away for CPU JPEG.
+                            zc_d3d_unsupported = true;
+                            set_hw_fallback_reason("HW encoder not D3D11-bound; using sysmem HW encode");
+                        }
                     }
-                    Err(_) => {
+                    Err(e) => {
                         hw_enc = None;
+                        set_hw_fallback_reason(format!("HW encoder open failed: {e}"));
                         zc_disabled_until = Some(Instant::now() + Duration::from_secs(3));
                         zc_failed_this_tick = true;
                     }
                 }
-            } else if hw_enc_bps.abs_diff(bitrate) > (hw_enc_bps / 12).max(250_000) {
-                // Dynamic ICodecAPI bitrate change — zero 50-250 ms encoder reopen!
-                if let Some(enc) = hw_enc.as_mut() {
-                    if enc.set_bitrate(bitrate) {
-                        hw_enc_bps = bitrate;
+            }
+            if !zc_d3d_unsupported {
+            if let Some(enc) = hw_enc.as_mut() {
+                // Drain pipelined outputs BEFORE blocking in AcquireNextFrame so frame N-1 ships immediately.
+                let mut pre_send_failed = false;
+                for _ in 0..4 {
+                    match enc.poll_output(&mut nal_buf) {
+                        Ok(true) if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) => {
+                            let is_kf = enc.last_frame_is_keyframe()
+                                || is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf[..nal_buf.len().min(256)]);
+                            let flags = enc.codec.flag_bit()
+                                | if is_kf { pulselink_proto::CAM_FLAG_KEYFRAME } else { 0 };
+                            let width = enc.dimensions().0 as u16;
+                            let height = enc.dimensions().1 as u16;
+                            let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
+                            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
+                                if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                                    pre_send_failed = true;
+                                    break;
+                                }
+                                if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
+                                    let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                                    if stream.write_all(&ka.encode()).is_err() {
+                                        pre_send_failed = true;
+                                        break;
+                                    }
+                                    last_tcp_ka = Instant::now();
+                                }
+                            } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
+                                pre_send_failed = true;
+                                break;
+                            }
+                            ACTIVE_CODEC.store(if is_hevc { 3 } else { 2 }, Ordering::Relaxed);
+                            if is_primary {
+                                FRAMES.fetch_add(1, Ordering::Relaxed);
+                                WIDTH.store(width as u32, Ordering::Relaxed);
+                                HEIGHT.store(height as u32, Ordering::Relaxed);
+                            }
+                            sample_frames += 1;
+                            sample_bytes += nal_buf.len() as u64;
+                            heartbeat = Instant::now();
+                        }
+                        Ok(_) => break,
+                        Err(e) => {
+                            set_hw_fallback_reason(format!("Zero-copy pre-poll error: {e}"));
+                            zc_failed_this_tick = true;
+                            break;
+                        }
                     }
                 }
-            }
-            if let Some(enc) = hw_enc.as_mut() {
-                let frame_dur_ms = (1000 / cfg.fps.max(1)).clamp(4, 33);
-                let rem_ms = next_frame_at.saturating_duration_since(Instant::now()).as_millis() as u32;
-                let acq_to = if rem_ms > 0 { rem_ms.min(frame_dur_ms) } else { frame_dur_ms };
+                if pre_send_failed {
+                    break;
+                }
+                if !zc_failed_this_tick {
+                let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
                 match c.frame_zero_copy(&studio_snapshot, &cfg, acq_to, zc_crop.as_ref(), enc, &mut nal_buf) {
                     Ok(FrameResult::Frame(width, height)) => {
                         emitted_zc = true;
+                        zc_consec_fails = 0;
+                        if !hw_fallback_reason().is_empty() {
+                            set_hw_fallback_reason("");
+                        }
                         cfg.quality = requested;
                         if is_active() && generation == SESSION.load(Ordering::Acquire) {
                             let sent_len = nal_buf.len();
@@ -1992,7 +2577,16 @@ pub fn serve_slot_ex(
                         // Drain ALL ready encoded outputs on idle/pending ticks so zero frames strand in MFT FIFO!
                         let mut drained_any = false;
                         for _ in 0..4 {
-                            if let Ok(true) = enc.poll_output(&mut nal_buf) {
+                            let got_output = match enc.poll_output(&mut nal_buf) {
+                                Ok(got) => got,
+                                Err(e) => {
+                                    set_hw_fallback_reason(format!("Zero-copy poll_output error: {e}"));
+                                    zc_failed_this_tick = true;
+                                    zc_no_update = false;
+                                    break;
+                                }
+                            };
+                            if got_output {
                                 if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) {
                                     let is_kf = enc.last_frame_is_keyframe()
                                         || is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf[..nal_buf.len().min(256)]);
@@ -2036,17 +2630,39 @@ pub fn serve_slot_ex(
                             heartbeat = Instant::now();
                         }
                     }
-                    Err(_) => {
-                        // Drop D3D-bound encoder cleanly before falling back to sysmem CPU path!
+                    Err(e) => {
+                        if is_capture_device_error(&e) {
+                            capture = None;
+                            hw_enc = None;
+                            set_hw_fallback_reason(format!("DXGI capture reset: {e}"));
+                            std::thread::sleep(Duration::from_millis(40));
+                            continue;
+                        }
+                        // Drop D3D-bound encoder cleanly; retry zero-copy or drop HEVC->H.264 before sysmem HW fallback.
                         hw_enc = None;
-                        zc_failed_this_tick = true;
-                        zc_disabled_until = Some(Instant::now() + Duration::from_secs(2));
+                        zc_consec_fails = zc_consec_fails.saturating_add(1);
+                        set_hw_fallback_reason(format!("Zero-copy encode reset ({zc_consec_fails}): {e}"));
+                        if codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 && zc_consec_fails >= 2 {
+                            hevc_enc_failed = true;
+                            zc_consec_fails = 0;
+                            continue;
+                        }
+                        if zc_consec_fails < 3 {
+                            continue;
+                        }
+                        zc_disabled_until = Some(Instant::now() + Duration::from_secs(5));
                     }
                 }
+                }
+            }
             }
         }
+        if zc_failed_this_tick {
+            hw_enc = None;
+            zc_disabled_until = Some(Instant::now() + Duration::from_secs(2));
+        }
         if !emitted_zc && !zc_no_update {
-        let need_jpeg = hw_disabled || zc_failed_this_tick || want_codec.is_none();
+        let need_jpeg = hw_disabled || want_codec.is_none();
         let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
         let result = c.frame(&studio_snapshot, &cfg, acq_to, need_jpeg);
         cfg.quality = requested;
@@ -2059,15 +2675,24 @@ pub fn serve_slot_ex(
                 let mut sent_is_kf = true;
                 let mut sent_len = c.jpeg.len();
                 let mut used_hw = false;
-                if !hw_disabled && !zc_failed_this_tick && want_codec.is_some() {
+                if !hw_disabled && want_codec.is_some() {
                     let codec = want_codec.unwrap();
                     let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
-                    let bitrate = if cfg.bitrate_kbps > 0 {
-                        cfg.bitrate_kbps.saturating_mul(1000)
-                    } else {
-                        auto_bitrate(width as u32, height as u32, cfg.fps, codec == crate::h264_mf::HwCodec::Hevc)
-                    };
+                    let bitrate = adaptation.bitrate(&cfg, width as u32, height as u32, any_wifi, codec == crate::h264_mf::HwCodec::Hevc);
                     let target_key = (width as u32, height as u32, cfg.fps, codec_id);
+                    if hw_enc_size == target_key {
+                        let can_reopen = last_bitrate_reopen.elapsed() >= Duration::from_secs(4);
+                        if update_encoder_bitrate(
+                            &mut hw_enc,
+                            &mut hw_enc_bps,
+                            bitrate,
+                            settings_changed || !cfg.adaptive || adaptation.bitrate_scale == 1.0,
+                            can_reopen,
+                            |enc, bps| enc.set_bitrate(bps),
+                        ) {
+                            last_bitrate_reopen = Instant::now();
+                        }
+                    }
                     if hw_enc.is_none() || hw_enc_size != target_key {
                         match crate::h264_mf::HwH264Encoder::open_with_device(
                             codec,
@@ -2085,17 +2710,17 @@ pub fn serve_slot_ex(
                                 hw_enc_size = target_key;
                                 hw_enc_bps = bitrate;
                             }
-                            Err(_) => {
+                            Err(e) => {
                                 hw_enc = None;
-                                hw_disabled = true;
-                                hw_retry_at = Some(Instant::now() + Duration::from_secs(5));
-                                ACTIVE_CODEC.store(0, Ordering::Relaxed);
-                            }
-                        }
-                    } else if hw_enc_bps.abs_diff(bitrate) > (hw_enc_bps / 12).max(250_000) {
-                        if let Some(enc) = hw_enc.as_mut() {
-                            if enc.set_bitrate(bitrate) {
-                                hw_enc_bps = bitrate;
+                                if codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 {
+                                    hevc_enc_failed = true;
+                                    set_hw_fallback_reason("HEVC sysmem HW open failed; switched to H.264");
+                                } else {
+                                    hw_disabled = true;
+                                    hw_retry_at = Some(Instant::now() + Duration::from_secs(5));
+                                    set_hw_fallback_reason(format!("HW encoder unavailable (JPEG fallback): {e}"));
+                                    ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                                }
                             }
                         }
                     }
@@ -2111,11 +2736,16 @@ pub fn serve_slot_ex(
                                 ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
                             }
                             Ok(_) => {}
-                            Err(_) => {
+                            Err(e) => {
                                 hw_enc = None;
-                                hw_disabled = true;
-                                hw_retry_at = Some(Instant::now() + Duration::from_secs(3));
-                                ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                                set_hw_fallback_reason(format!("HW encode_bgra error: {e}"));
+                                if codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 {
+                                    hevc_enc_failed = true;
+                                } else {
+                                    hw_disabled = true;
+                                    hw_retry_at = Some(Instant::now() + Duration::from_secs(3));
+                                    ACTIVE_CODEC.store(0, Ordering::Relaxed);
+                                }
                             }
                         }
                     }
@@ -2212,6 +2842,10 @@ pub fn serve_slot_ex(
             if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
                 m.fps = fps_x10 as f32 / 10.0;
                 m.kbps = kbps;
+                let (bitrate_percent, resolution_step, reason) = adaptation.telemetry(cfg.adaptive);
+                m.bitrate_percent = bitrate_percent;
+                m.resolution_step = resolution_step;
+                m.reason = reason;
             }
             sample_start = Instant::now();
             sample_frames = 0;
@@ -2220,14 +2854,15 @@ pub fn serve_slot_ex(
         let frame_dur = Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64);
         let now = Instant::now();
         if zc_no_update {
-            // Re-arm AcquireNextFrame immediately (zero dead 2 ms sleep after DXGI timeout!).
+            // Re-arm AcquireNextFrame immediately (zero dead sleep after DXGI timeout!).
+            next_frame_at = now;
+        } else if next_frame_at + frame_dur < now {
             next_frame_at = now;
         } else {
             next_frame_at += frame_dur;
-            if next_frame_at < now {
-                next_frame_at = now;
+            if next_frame_at > now {
+                hi_timer.wait_until(next_frame_at);
             }
-            hi_timer.wait_until(next_frame_at);
         }
     }
 }
@@ -2236,6 +2871,136 @@ pub fn serve_slot_ex(
 mod tests {
     use super::*;
     use crate::config::PrivacyMask;
+    #[test]
+    fn bitrate_apply_restores_small_changes_enforces_ceiling_and_invalidates_failed_encoder() {
+        let mut encoder = Some(11_400_000u32);
+        let mut cached = 11_400_000;
+        let mut calls = 0;
+        // Disabling adaptation must restore 12 Mbps even within the old 8% deadband.
+        assert!(!update_encoder_bitrate(&mut encoder, &mut cached, 12_000_000, true, true, |enc, bps| {
+            calls += 1; *enc = bps; true
+        }));
+        assert_eq!(encoder, Some(12_000_000));
+        assert_eq!(cached, 12_000_000);
+        // A smaller configured ceiling is always applied, even without the force flag.
+        assert!(!update_encoder_bitrate(&mut encoder, &mut cached, 11_500_000, false, true, |enc, bps| {
+            calls += 1; *enc = bps; true
+        }));
+        assert_eq!(encoder, Some(11_500_000));
+        assert_eq!(cached, 11_500_000);
+        assert_eq!(calls, 2);
+        // Forced failure removes the old encoder, triggering the actual callers' device-bound open+IDR.
+        assert!(update_encoder_bitrate(&mut encoder, &mut cached, 11_000_000, true, true, |_, _| false));
+        assert!(encoder.is_none());
+        assert_eq!(cached, 11_500_000);
+    }
+
+    #[test]
+    fn bitrate_setter_failure_does_not_reopen_storm_on_small_adaptive_steps() {
+        let mut encoder = Some(12_000_000u32);
+        let mut cached = 12_000_000;
+        // Small rejected step keeps the live HW encoder alive (no reopen storm!).
+        assert!(!update_encoder_bitrate(&mut encoder, &mut cached, 11_000_000, false, true, |_, _| false));
+        assert_eq!(encoder, Some(12_000_000));
+        // Large rejected step inside cooldown also keeps the live encoder alive.
+        assert!(!update_encoder_bitrate(&mut encoder, &mut cached, 8_000_000, false, false, |_, _| false));
+        assert_eq!(encoder, Some(12_000_000));
+        // Large rejected step once cooldown expires triggers clean reopen.
+        assert!(update_encoder_bitrate(&mut encoder, &mut cached, 8_000_000, false, true, |_, _| false));
+        assert!(encoder.is_none());
+    }
+
+    #[test]
+    fn hevc_failure_falls_back_to_h264_instead_of_jpeg() {
+        use crate::h264_mf::HwCodec;
+        assert_eq!(select_hw_codec("auto", 1920, 90, true, true, false), Some(HwCodec::Hevc));
+        assert_eq!(select_hw_codec("auto", 1920, 90, true, true, true), Some(HwCodec::H264));
+        assert_eq!(select_hw_codec("hevc", 1920, 60, true, true, true), Some(HwCodec::H264));
+        assert_eq!(select_hw_codec("jpeg", 1920, 60, true, true, false), None);
+        assert_eq!(select_hw_codec("auto", 1920, 60, false, true, true), None);
+    }
+
+    #[test]
+    fn capture_device_errors_classified_separately_from_encoder_errors() {
+        assert!(is_capture_device_error("Acquire frame: DXGI_ERROR_ACCESS_LOST"));
+        assert!(is_capture_device_error("Desktop Duplication: denied"));
+        assert!(is_capture_device_error("Empty desktop texture"));
+        assert!(!is_capture_device_error("Hardware encoder stalled accepting input; restart required"));
+        assert!(!is_capture_device_error("ProcessInput: E_FAIL"));
+    }
+
+    #[test]
+    fn adaptive_low_manual_ceiling_reaches_supported_floor_and_reports_reason() {
+        let cfg = ScreenConfig { max_width: 1920, bitrate_kbps: 2_000, adaptive: true, ..ScreenConfig::default() };
+        let mut a = StreamAdaptation::default();
+        for _ in 0..5 { a.observe(true, 2, 0); }
+        let target = a.bitrate(&cfg, 1920, 1080, true, false);
+        assert_eq!(target, crate::h264_mf::MIN_HW_BITRATE_BPS);
+        let mut encoder = Some(2_000_000u32);
+        let mut cached = 2_000_000;
+        assert!(!update_encoder_bitrate(&mut encoder, &mut cached, target, false, true, |enc, bps| {
+            *enc = bps; true
+        }));
+        assert_eq!(encoder, Some(target));
+        assert_eq!(cached, target);
+        assert_eq!(a.telemetry(true), (50, 0, "network_congestion"));
+        a.observe(true, 0, 0);
+        assert_eq!(a.telemetry(true), (50, 0, "network_recovery"));
+        assert_eq!(a.telemetry(false), (100, 0, "adaptive_disabled"));
+    }
+
+    #[test]
+    fn adaptive_reduces_bitrate_before_resolution_and_preserves_saved_settings() {
+        let cfg = ScreenConfig { max_width: 1920, fps: 60, bitrate_kbps: 12_000, adaptive: true, ..ScreenConfig::default() };
+        let saved = serde_json::to_value(&cfg).unwrap();
+        let mut a = StreamAdaptation::default();
+        for _ in 0..5 {
+            a.observe(true, 2, 0);
+            assert_eq!(a.max_width(&cfg), 1920);
+        }
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 6_000_000);
+        for _ in 0..4 { a.observe(true, 2, 0); }
+        assert_eq!(a.max_width(&cfg), 1440);
+        for _ in 0..9 { a.observe(true, 0, 0); }
+        assert_eq!(a.max_width(&cfg), 1440);
+        a.observe(true, 0, 0);
+        assert_eq!(a.max_width(&cfg), 1920);
+        assert_eq!(cfg.fps, 60);
+        assert_eq!(serde_json::to_value(&cfg).unwrap(), saved);
+    }
+
+    #[test]
+    fn disabling_adaptive_restores_manual_bitrate_and_width_immediately() {
+        let mut cfg = ScreenConfig { max_width: 1920, bitrate_kbps: 2_000, adaptive: true, ..ScreenConfig::default() };
+        let mut a = StreamAdaptation::default();
+        for _ in 0..20 { a.observe(true, 2, 3); }
+        assert!(a.max_width(&cfg) < cfg.max_width);
+        assert!(a.bitrate(&cfg, 1920, 1080, false, false) <= 2_000_000);
+        cfg.adaptive = false;
+        assert_eq!(a.max_width(&cfg), 1920);
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, false, false), 2_000_000);
+        a.observe(false, 2, 3);
+        cfg.adaptive = true;
+        assert_eq!(a.max_width(&cfg), 1920);
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, false, false), 2_000_000);
+    }
+
+    #[test]
+    fn secondary_source_respects_shared_adaptive_switch() {
+        let mut cfg = StudioConfig::default();
+        cfg.advanced_mode = true;
+        cfg.screen.multi_source_enabled = true;
+        cfg.screen.secondary_sources.push(crate::config::ScreenSlotConfig {
+            source_id: "secondary".into(), source_kind: CaptureSourceKind::Display,
+            display: String::new(), target_hwnd: 0, target_exe: String::new(),
+            target_title: String::new(), region: None, fps: 60, max_width: 1920, quality: 85,
+        });
+        cfg.screen.adaptive = false;
+        assert!(!slot_config_for(&cfg, "secondary").unwrap().adaptive);
+        cfg.screen.adaptive = true;
+        assert!(slot_config_for(&cfg, "secondary").unwrap().adaptive);
+    }
+
     #[test]
     fn adaptive_quality_respects_limits_and_recovers() {
         let mut cfg = ScreenConfig::default();
@@ -2301,5 +3066,75 @@ mod tests {
         let tid = diff["transition_id"].as_u64().unwrap();
         assert!(cancel_transition(Some(tid)));
         assert!(take_staged_transition(tid).is_err());
+    }
+    #[test]
+    fn preview_blocks_panic_and_private_windows() {
+        let mut cfg = StudioConfig::default();
+        cfg.panic_active = true;
+        let sc = cfg.screen.clone();
+        assert!(capture_preview_jpeg(&cfg, &sc)
+            .err()
+            .is_some_and(|e| e.contains("Panic Mode")));
+
+        cfg.panic_active = false;
+        cfg.private_video_apps.insert("keepass.exe".into());
+        let mut priv_sc = cfg.screen.clone();
+        priv_sc.source_kind = CaptureSourceKind::Window;
+        priv_sc.target_hwnd = 12345;
+        priv_sc.target_exe = "KeePass.exe".into();
+        assert!(capture_preview_jpeg(&cfg, &priv_sc)
+            .err()
+            .is_some_and(|e| e.contains("private")));
+    }
+    #[test]
+    fn finalize_preview_applies_mask_crop_and_reports_source_size() {
+        let sw = 1920usize;
+        let sh = 1200usize;
+        // Solid bright white-cyan BGRA frame so Obsidian privacy mask (#070B12) is unmistakable.
+        let mut raw = vec![0xF0u8; sw * sh * 4];
+        for px in raw.chunks_exact_mut(4) {
+            px[3] = 0xFF;
+        }
+        let mut cfg = ScreenConfig::default();
+        cfg.max_width = 960;
+        cfg.quality = 90;
+        cfg.privacy_masks.push(PrivacyMask {
+            x: 0,
+            y: 0,
+            w: 400,
+            h: 400,
+            label: "secret".into(),
+        });
+        let pf = finalize_preview_bgra_to_jpeg(
+            &raw,
+            sw,
+            sh,
+            (0, 0, sw as i32, sh as i32),
+            &cfg,
+            None,
+            &[],
+            "gdi",
+        )
+        .unwrap();
+        assert_eq!(pf.source_width, 1920);
+        assert_eq!(pf.source_height, 1200);
+        assert_eq!(pf.backend, "gdi");
+        assert!(pf.jpeg.starts_with(&[0xFF, 0xD8]));
+        assert!(pf.jpeg.len() > 100);
+
+        let crop = ScreenRegion { x: 100, y: 100, w: 640, h: 480 };
+        let pf_crop = finalize_preview_bgra_to_jpeg(
+            &raw,
+            sw,
+            sh,
+            (0, 0, sw as i32, sh as i32),
+            &cfg,
+            Some(&crop),
+            &[],
+            "gdi",
+        )
+        .unwrap();
+        assert_eq!(pf_crop.source_width, 640);
+        assert_eq!(pf_crop.source_height, 480);
     }
 }

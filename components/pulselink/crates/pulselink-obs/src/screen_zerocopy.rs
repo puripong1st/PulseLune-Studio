@@ -51,16 +51,135 @@ struct DecodeQueue {
     closed: bool,
 }
 
+const GPU_FIFO_CAP: usize = 6;
+const JITTER_WINDOW: usize = 60;
+const MIN_SMOOTH_DELAY_NS: u64 = 2_000_000;
+const MAX_SMOOTH_DELAY_NS: u64 = 20_000_000;
+const SLEW_UP_NS: u64 = 500_000;
+const SLEW_DOWN_NS: u64 = 200_000;
+
+#[derive(Debug, Clone, Copy)]
+struct GpuSlotFrame {
+    slot: usize,
+    shared_handle: u32,
+    generation: u64,
+    width: u32,
+    height: u32,
+    mirrored: bool,
+    arrival_ns: u64,
+}
+
+/// Adaptive p95 inter-arrival jitter GPU FIFO ported from `moonlight-obs-main/src/obs/moonlight-source.cpp`.
+/// Eliminates Wi-Fi bunching/micro-judder while reserving every queued & latched D3D11 slot.
+struct GpuJitterFifo {
+    fifo: VecDeque<GpuSlotFrame>,
+    latched: Option<GpuSlotFrame>,
+    jitter_ns: [u64; JITTER_WINDOW],
+    jitter_count: usize,
+    jitter_idx: usize,
+    last_arrival_ns: Option<u64>,
+    current_delay_ns: u64,
+}
+
+impl GpuJitterFifo {
+    fn new() -> Self {
+        Self {
+            fifo: VecDeque::with_capacity(GPU_FIFO_CAP),
+            latched: None,
+            jitter_ns: [0; JITTER_WINDOW],
+            jitter_count: 0,
+            jitter_idx: 0,
+            last_arrival_ns: None,
+            current_delay_ns: MIN_SMOOTH_DELAY_NS,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.fifo.clear();
+        self.latched = None;
+        self.last_arrival_ns = None;
+    }
+
+    fn reserved_mask(&self) -> u32 {
+        let mut mask = 0u32;
+        if let Some(l) = self.latched {
+            if l.slot < SHARED_SLOT_COUNT {
+                mask |= 1u32 << l.slot;
+            }
+        }
+        for f in &self.fifo {
+            if f.slot < SHARED_SLOT_COUNT {
+                mask |= 1u32 << f.slot;
+            }
+        }
+        mask
+    }
+
+    fn push(&mut self, frame: GpuSlotFrame) -> u32 {
+        if let Some(prev) = self.last_arrival_ns {
+            let delta = frame.arrival_ns.saturating_sub(prev);
+            if delta > 0 && delta <= 50_000_000 {
+                self.jitter_ns[self.jitter_idx] = delta;
+                self.jitter_idx = (self.jitter_idx + 1) % JITTER_WINDOW;
+                if self.jitter_count < JITTER_WINDOW {
+                    self.jitter_count += 1;
+                }
+            }
+        }
+        self.last_arrival_ns = Some(frame.arrival_ns);
+        if self.fifo.len() >= GPU_FIFO_CAP {
+            self.fifo.pop_front();
+        }
+        self.fifo.push_back(frame);
+        self.reserved_mask()
+    }
+
+    fn tick(&mut self, tick_ns: u64) -> (Option<GpuSlotFrame>, u32) {
+        let mut target_delay = MIN_SMOOTH_DELAY_NS;
+        if self.jitter_count > 0 {
+            let mut tmp = [0u64; JITTER_WINDOW];
+            tmp[..self.jitter_count].copy_from_slice(&self.jitter_ns[..self.jitter_count]);
+            let p95_idx = ((self.jitter_count * 95) / 100).min(self.jitter_count - 1);
+            let slice = &mut tmp[..self.jitter_count];
+            slice.select_nth_unstable(p95_idx);
+            target_delay = slice[p95_idx].clamp(MIN_SMOOTH_DELAY_NS, MAX_SMOOTH_DELAY_NS);
+        }
+        if target_delay > self.current_delay_ns {
+            self.current_delay_ns += (target_delay - self.current_delay_ns).min(SLEW_UP_NS);
+        } else if target_delay < self.current_delay_ns {
+            self.current_delay_ns -= (self.current_delay_ns - target_delay).min(SLEW_DOWN_NS);
+        }
+        let cutoff = tick_ns.saturating_sub(self.current_delay_ns);
+        let mut best: Option<usize> = None;
+        for (i, entry) in self.fifo.iter().enumerate() {
+            if entry.arrival_ns <= cutoff {
+                best = Some(i);
+            }
+        }
+        if let Some(idx) = best {
+            for i in 0..=idx {
+                if let Some(f) = self.fifo.pop_front() {
+                    if i == idx {
+                        self.latched = Some(f);
+                    }
+                }
+            }
+        } else if self.latched.is_none() && !self.fifo.is_empty() {
+            while let Some(f) = self.fifo.pop_front() {
+                self.latched = Some(f);
+            }
+        } else if self.fifo.len() >= GPU_FIFO_CAP {
+            if let Some(f) = self.fifo.pop_front() {
+                self.latched = Some(f);
+            }
+        }
+        (self.latched, self.reserved_mask())
+    }
+}
+
 enum RenderPayload {
     None,
-    Gpu {
-        slot: usize,
-        shared_handle: u32,
-        generation: u64,
-        width: u32,
-        height: u32,
-        mirrored: bool,
-    },
+    Gpu,
     CpuBgra {
         width: u32,
         height: u32,
@@ -72,7 +191,26 @@ enum RenderPayload {
 
 struct RenderMailbox {
     latest: RenderPayload,
+    gpu_fifo: GpuJitterFifo,
+    origin: Instant,
     cpu_seq: u64,
+}
+
+fn record_shared_open_failure(failures: &mut u32, force_cpu: &AtomicBool) -> bool {
+    *failures = failures.saturating_add(1);
+    if *failures >= 3 {
+        force_cpu.store(true, Ordering::Release);
+        true
+    } else {
+        false
+    }
+}
+
+fn upload_cpu_frame_if_needed(uploaded: &mut Option<u64>, seq: u64, upload: impl FnOnce()) {
+    if *uploaded != Some(seq) {
+        upload();
+        *uploaded = Some(seq);
+    }
 }
 
 pub struct ScreenZcSource {
@@ -90,6 +228,7 @@ pub struct ScreenZcSource {
     obs_dyn_tex: *mut c_void,
     obs_dyn_dims: (u32, u32),
     obs_dyn_seq: u64,
+    uploaded_cpu_seq: Option<u64>,
     active_slot: Option<usize>,
     active_gpu_gen: u64,
     active_gpu_handle: u32,
@@ -97,7 +236,7 @@ pub struct ScreenZcSource {
     active_is_cpu: bool,
     cpu_upload_buf: Vec<u8>,
     open_shared_fails: u32,
-    force_cpu_upload: bool,
+    force_cpu_upload: Arc<AtomicBool>,
     // Pre-resolved OBS graphics C-string literals stored inline as byte slices.
     _keep_alive: bool,
 }
@@ -119,8 +258,8 @@ fn push_decode_packet(
             }
             q.clear_signal = true;
         }
-        if q.items.len() >= 3 {
-            // Bounded 3-slot queue prevents decode backlog!
+        if q.items.len() >= 6 {
+            // Bounded 6-slot queue prevents decode backlog while tolerating Wi-Fi bursts without IDR freezes!
             while let Some(old) = q.items.pop_front() {
                 if q.free_bufs.len() < 8 {
                     let mut b = old.payload;
@@ -192,6 +331,7 @@ fn run_rx_thread(
     let clear_mailbox = |mailbox: &Mutex<RenderMailbox>| {
         if let Ok(mut mb) = mailbox.lock() {
             mb.latest = RenderPayload::None;
+            mb.gpu_fifo.clear();
         }
     };
 
@@ -602,6 +742,7 @@ fn run_decode_thread(
     reserved_mask: Arc<AtomicU32>,
     pli_req: Arc<AtomicBool>,
     obs_adapter_wrap: AdapterSend,
+    force_cpu_upload: Arc<AtomicBool>,
 ) {
     set_thread_above_normal();
     let obs_adapter = obs_adapter_wrap.0;
@@ -612,6 +753,10 @@ fn run_decode_thread(
     let mut zc_gen: u64 = 1;
     let mut dec_retry_at: Option<Instant> = None;
     let mut await_keyframe = false;
+    let mut blt_origin = Instant::now();
+    let _ = &mut blt_origin;
+    let mut last_blt_inst: Option<Instant> = None;
+    let mut last_blt_dims: (u32, u32) = (0, 0);
     let mut nv12_y = Vec::<u8>::new();
     let mut nv12_uv = Vec::<u8>::new();
     let mut rgba_scratch = Vec::<u8>::new();
@@ -733,7 +878,11 @@ fn run_decode_thread(
                     shared.metrics.decode_us.store(decode_t0.elapsed().as_micros() as u32, Ordering::Relaxed);
                     shared.metrics.drain_dropped.store(dec.drain_dropped, Ordering::Relaxed);
                     let mut published_gpu = false;
-                    if zc_retry_at.is_none_or(|t| Instant::now() >= t) {
+                    if force_cpu_upload.load(Ordering::Acquire) {
+                        // The graphics thread could not import our shared handles. Keep hardware
+                        // decoding, but release the unused VP ring and publish CPU BGRA instead.
+                        zc = None;
+                    } else if zc_retry_at.is_none_or(|t| Instant::now() >= t) {
                         if let Some((dev, ctx)) = dec.d3d_pair() {
                             let mut desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();
                             unsafe { gpu_f.tex.GetDesc(&mut desc); }
@@ -760,33 +909,60 @@ fn run_decode_thread(
                                     }
                                 }
                             }
-                            if let Some(ref mut z) = zc {
-                                if let Ok(ZeroCopySubmit::Ready {
-                                    slot,
-                                    shared_handle,
-                                    generation,
-                                    width,
-                                    height,
-                                }) = z.process_nv12_texture(
+                            let skip_redundant_blt = hdr_cam.fps >= 90
+                                && reserved_mask.load(Ordering::Acquire) != 0
+                                && last_blt_dims == (gpu_f.width, gpu_f.height)
+                                && last_blt_inst.is_some_and(|t| t.elapsed() < Duration::from_micros(6600));
+                            if skip_redundant_blt {
+                                // Keep DPB reference decoding intact while avoiding redundant GPU VP blits for >OBS-rate streams.
+                                published_gpu = true;
+                            } else if let Some(ref mut z) = zc {
+                                match z.process_nv12_texture(
                                     &gpu_f.tex,
                                     gpu_f.subresource_idx,
                                     gpu_f.width,
                                     gpu_f.height,
                                     false,
                                 ) {
-                                    if let Ok(mut mb) = mailbox.lock() {
-                                        mb.latest = RenderPayload::Gpu {
-                                            slot,
-                                            shared_handle,
-                                            generation,
-                                            width,
-                                            height,
-                                            mirrored,
-                                        };
+                                    Ok(ZeroCopySubmit::Ready { frame, completed_pending }) => {
+                                        last_blt_inst = Some(Instant::now());
+                                        last_blt_dims = (frame.width, frame.height);
+                                        if let Ok(mut mb) = mailbox.lock() {
+                                            let now_ns = mb.origin.elapsed().as_nanos() as u64;
+                                            mb.latest = RenderPayload::Gpu;
+                                            let mut mask = 0u32;
+                                            if let Some(pf) = completed_pending {
+                                                mask = mb.gpu_fifo.push(GpuSlotFrame {
+                                                    slot: pf.slot,
+                                                    shared_handle: pf.shared_handle,
+                                                    generation: pf.generation,
+                                                    width: pf.width,
+                                                    height: pf.height,
+                                                    mirrored,
+                                                    arrival_ns: now_ns,
+                                                });
+                                            }
+                                            mask |= mb.gpu_fifo.push(GpuSlotFrame {
+                                                slot: frame.slot,
+                                                shared_handle: frame.shared_handle,
+                                                generation: frame.generation,
+                                                width: frame.width,
+                                                height: frame.height,
+                                                mirrored,
+                                                arrival_ns: now_ns,
+                                            });
+                                            reserved_mask.store(mask, Ordering::Release);
+                                        }
+                                        shared.metrics.width.store(frame.width, Ordering::Relaxed);
+                                        shared.metrics.height.store(frame.height, Ordering::Relaxed);
+                                        published_gpu = true;
                                     }
-                                    shared.metrics.width.store(width, Ordering::Relaxed);
-                                    shared.metrics.height.store(height, Ordering::Relaxed);
-                                    published_gpu = true;
+                                    Ok(ZeroCopySubmit::Deferred) => {
+                                        last_blt_inst = Some(Instant::now());
+                                        last_blt_dims = (gpu_f.width, gpu_f.height);
+                                        published_gpu = true;
+                                    }
+                                    Err(_) => {}
                                 }
                             }
                         }
@@ -940,8 +1116,7 @@ pub unsafe extern "C" fn screen_zc_create(settings: *mut c_void, _source: *mut c
         settings,
         b"sender_ip\0".as_ptr() as *const c_char,
     ));
-    let web_port = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
-        .clamp(1024, 65535) as u16;
+    let web_port = crate::read_video_web_port(settings);
     let source_id = pulselink_proto::normalize_source_id(&read_c_string((api.obs_data_get_string)(
         settings,
         b"source_id\0".as_ptr() as *const c_char,
@@ -986,6 +1161,8 @@ pub unsafe extern "C" fn screen_zc_create(settings: *mut c_void, _source: *mut c
     let reserved_mask = Arc::new(AtomicU32::new(0));
     let mailbox = Arc::new(Mutex::new(RenderMailbox {
         latest: RenderPayload::None,
+        gpu_fifo: GpuJitterFifo::new(),
+        origin: Instant::now(),
         cpu_seq: 0,
     }));
     let q_pair = Arc::new((
@@ -1017,8 +1194,10 @@ pub unsafe extern "C" fn screen_zc_create(settings: *mut c_void, _source: *mut c
     let dec_mask = reserved_mask.clone();
     let dec_pli = pli_req;
     let dec_dev = AdapterSend(obs_adapter);
+    let force_cpu_upload = Arc::new(AtomicBool::new(!has_obs_d3d11));
+    let dec_force_cpu = force_cpu_upload.clone();
     let dec_worker = thread::spawn(move || {
-        run_decode_thread(dec_shared, dec_q, dec_mb, dec_mask, dec_pli, dec_dev);
+        run_decode_thread(dec_shared, dec_q, dec_mb, dec_mask, dec_pli, dec_dev, dec_force_cpu);
     });
 
     Box::into_raw(Box::new(ScreenZcSource {
@@ -1035,6 +1214,7 @@ pub unsafe extern "C" fn screen_zc_create(settings: *mut c_void, _source: *mut c
         obs_dyn_tex: ptr::null_mut(),
         obs_dyn_dims: (0, 0),
         obs_dyn_seq: 0,
+        uploaded_cpu_seq: None,
         active_slot: None,
         active_gpu_gen: 0,
         active_gpu_handle: 0,
@@ -1042,7 +1222,7 @@ pub unsafe extern "C" fn screen_zc_create(settings: *mut c_void, _source: *mut c
         active_is_cpu: false,
         cpu_upload_buf: Vec::new(),
         open_shared_fails: 0,
-        force_cpu_upload: !has_obs_d3d11,
+        force_cpu_upload,
         _keep_alive: true,
     })) as *mut c_void
 }
@@ -1057,8 +1237,7 @@ pub unsafe extern "C" fn screen_zc_update(data: *mut c_void, settings: *mut c_vo
         settings,
         b"sender_ip\0".as_ptr() as *const c_char,
     ));
-    let web_port = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
-        .clamp(1024, 65535) as u16;
+    let web_port = crate::read_video_web_port(settings);
     let sid = pulselink_proto::normalize_source_id(&read_c_string((api.obs_data_get_string)(
         settings,
         b"source_id\0".as_ptr() as *const c_char,
@@ -1098,6 +1277,7 @@ pub unsafe extern "C" fn screen_zc_hide(data: *mut c_void) {
         src.frame_h.store(0, Ordering::Relaxed);
         if let Ok(mut mb) = src.mailbox.lock() {
             mb.latest = RenderPayload::None;
+            mb.gpu_fifo.clear();
         }
         if let Ok(_g) = src.shared.wake_lock.lock() {
             src.shared.visible.store(false, Ordering::Relaxed);
@@ -1125,52 +1305,50 @@ pub unsafe extern "C" fn screen_zc_video_tick(data: *mut c_void, _seconds: f32) 
         return;
     }
     let src = &mut *(data as *mut ScreenZcSource);
-    let Ok(mb) = src.mailbox.try_lock() else {
+    let Ok(mut mb) = src.mailbox.try_lock() else {
         return;
     };
-    match &mb.latest {
+    match mb.latest {
         RenderPayload::None => {
+            mb.gpu_fifo.clear();
             src.active_slot = None;
             src.active_is_cpu = false;
             src.reserved_mask.store(0, Ordering::Release);
             src.frame_w.store(0, Ordering::Relaxed);
             src.frame_h.store(0, Ordering::Relaxed);
         }
-        RenderPayload::Gpu {
-            slot,
-            shared_handle,
-            generation,
-            width,
-            height,
-            mirrored,
-        } => {
-            src.active_slot = Some(*slot);
-            src.active_gpu_gen = *generation;
-            src.active_gpu_handle = *shared_handle;
-            src.active_mirrored = *mirrored;
-            src.active_is_cpu = false;
-            src.reserved_mask.store(1u32 << *slot, Ordering::Release);
-            src.frame_w.store(*width, Ordering::Relaxed);
-            src.frame_h.store(*height, Ordering::Relaxed);
+        RenderPayload::Gpu => {
+            let now_ns = mb.origin.elapsed().as_nanos() as u64;
+            let (latched, mask) = mb.gpu_fifo.tick(now_ns);
+            src.reserved_mask.store(mask, Ordering::Release);
+            if let Some(f) = latched {
+                src.active_slot = Some(f.slot);
+                src.active_gpu_gen = f.generation;
+                src.active_gpu_handle = f.shared_handle;
+                src.active_mirrored = f.mirrored;
+                src.active_is_cpu = false;
+                src.frame_w.store(f.width, Ordering::Relaxed);
+                src.frame_h.store(f.height, Ordering::Relaxed);
+            }
         }
         RenderPayload::CpuBgra {
             width,
             height,
             mirrored,
-            pixels,
+            ref pixels,
             seq,
         } => {
             src.active_slot = None;
             src.reserved_mask.store(0, Ordering::Release);
             src.active_is_cpu = true;
-            src.active_mirrored = *mirrored;
-            src.frame_w.store(*width, Ordering::Relaxed);
-            src.frame_h.store(*height, Ordering::Relaxed);
-            if *seq != src.obs_dyn_seq {
+            src.active_mirrored = mirrored;
+            src.frame_w.store(width, Ordering::Relaxed);
+            src.frame_h.store(height, Ordering::Relaxed);
+            if seq != src.obs_dyn_seq {
                 src.cpu_upload_buf.clear();
                 src.cpu_upload_buf.extend_from_slice(pixels);
-                src.obs_dyn_seq = *seq;
-                src.obs_dyn_dims = (*width, *height);
+                src.obs_dyn_seq = seq;
+                src.obs_dyn_dims = (width, height);
             }
         }
     }
@@ -1192,12 +1370,12 @@ pub unsafe extern "C" fn screen_zc_video_render(data: *mut c_void, _effect: *mut
         return;
     };
 
-    let tex: *mut c_void = if !src.active_is_cpu && !src.force_cpu_upload {
+    let tex: *mut c_void = if !src.active_is_cpu && !src.force_cpu_upload.load(Ordering::Acquire) {
         let Some(slot) = src.active_slot else { return };
         let (Some(open_shared), Some(destroy_tex)) =
             (api.gs_texture_open_shared, api.gs_texture_destroy)
         else {
-            src.force_cpu_upload = true;
+            src.force_cpu_upload.store(true, Ordering::Release);
             return;
         };
         if src.obs_shared_tex[slot].is_null()
@@ -1210,9 +1388,7 @@ pub unsafe extern "C" fn screen_zc_video_render(data: *mut c_void, _effect: *mut
             }
             let opened = open_shared(src.active_gpu_handle);
             if opened.is_null() {
-                src.open_shared_fails = src.open_shared_fails.saturating_add(1);
-                if src.open_shared_fails >= 3 {
-                    src.force_cpu_upload = true;
+                if record_shared_open_failure(&mut src.open_shared_fails, &src.force_cpu_upload) {
                     let msg = b"[PulseLune] gs_texture_open_shared failed 3x; using dynamic BGRA upload\0";
                     (api.blog)(LOG_WARNING, msg.as_ptr() as *const c_char);
                 }
@@ -1236,16 +1412,20 @@ pub unsafe extern "C" fn screen_zc_video_render(data: *mut c_void, _effect: *mut
         };
         if src.obs_dyn_tex.is_null() {
             src.obs_dyn_tex = create_tex(w, h, GS_BGRA_UNORM, 1, ptr::null(), GS_DYNAMIC);
+            src.uploaded_cpu_seq = None;
         } else if let (Some(tw), Some(th)) = (api.gs_texture_get_width, api.gs_texture_get_height) {
             if tw(src.obs_dyn_tex) != w || th(src.obs_dyn_tex) != h {
                 destroy_tex(src.obs_dyn_tex);
                 src.obs_dyn_tex = create_tex(w, h, GS_BGRA_UNORM, 1, ptr::null(), GS_DYNAMIC);
+                src.uploaded_cpu_seq = None;
             }
         }
         if src.obs_dyn_tex.is_null() {
             return;
         }
-        set_img(src.obs_dyn_tex, src.cpu_upload_buf.as_ptr(), w * 4, false);
+        upload_cpu_frame_if_needed(&mut src.uploaded_cpu_seq, src.obs_dyn_seq, || {
+            set_img(src.obs_dyn_tex, src.cpu_upload_buf.as_ptr(), w * 4, false);
+        });
         src.obs_dyn_tex
     } else {
         return;
@@ -1331,5 +1511,89 @@ pub unsafe extern "C" fn screen_zc_destroy(data: *mut c_void) {
             }
             leave();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_import_failure_reaches_decode_thread_after_three_attempts() {
+        let render_force_cpu = Arc::new(AtomicBool::new(false));
+        let decode_force_cpu = render_force_cpu.clone();
+        let mut failures = 0;
+        for _ in 0..2 {
+            assert!(!record_shared_open_failure(&mut failures, &render_force_cpu));
+            assert!(!decode_force_cpu.load(Ordering::Acquire));
+        }
+        assert!(record_shared_open_failure(&mut failures, &render_force_cpu));
+        assert!(decode_force_cpu.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn repeated_renders_upload_cpu_frame_only_once_until_new_frame_or_texture() {
+        let mut uploaded = None;
+        let mut uploads = 0;
+        for _ in 0..120 {
+            upload_cpu_frame_if_needed(&mut uploaded, 1, || uploads += 1);
+        }
+        assert_eq!(uploads, 1);
+        upload_cpu_frame_if_needed(&mut uploaded, 2, || uploads += 1);
+        assert_eq!(uploads, 2);
+        uploaded = None; // Texture recreated after resolution/device change.
+        upload_cpu_frame_if_needed(&mut uploaded, 2, || uploads += 1);
+        assert_eq!(uploads, 3);
+    }
+
+    #[test]
+    fn jitter_fifo_smooths_bursty_arrivals_and_reserves_all_slots() {
+        let mut fifo = GpuJitterFifo::new();
+        let mk = |slot: usize, arrival_ms: u64| GpuSlotFrame {
+            slot,
+            shared_handle: (slot + 1) as u32,
+            generation: 1,
+            width: 1920,
+            height: 1080,
+            mirrored: false,
+            arrival_ns: arrival_ms * 1_000_000,
+        };
+        let m1 = fifo.push(mk(0, 10));
+        let m2 = fifo.push(mk(1, 26));
+        assert_eq!(m1, 1 << 0);
+        assert_eq!(m2, (1 << 0) | (1 << 1));
+        // Startup latches immediately so video never blanks.
+        let (f, mask) = fifo.tick(11_000_000);
+        assert_eq!(f.unwrap().slot, 1);
+        assert_eq!(mask, 1 << 1);
+        // Burst arrives ahead of adaptive cutoff — remains queued & reserved.
+        let m3 = fifo.push(mk(2, 42));
+        assert_eq!(m3, (1 << 1) | (1 << 2));
+        let (f2, mask2) = fifo.tick(42_500_000);
+        assert_eq!(f2.unwrap().slot, 1);
+        assert_eq!(mask2, (1 << 1) | (1 << 2));
+        // Once past adaptive cutoff, advances cleanly to slot 2.
+        let (f3, mask3) = fifo.tick(60_000_000);
+        assert_eq!(f3.unwrap().slot, 2);
+        assert_eq!(mask3, 1 << 2);
+    }
+
+    #[test]
+    fn jitter_fifo_advances_without_blanking_on_overflow() {
+        let mut fifo = GpuJitterFifo::new();
+        for i in 0..8 {
+            fifo.push(GpuSlotFrame {
+                slot: i,
+                shared_handle: (i + 1) as u32,
+                generation: 1,
+                width: 1920,
+                height: 1080,
+                mirrored: false,
+                arrival_ns: (100 + i as u64) * 1_000_000,
+            });
+        }
+        let (f, mask) = fifo.tick(100_500_000);
+        assert!(f.is_some());
+        assert_ne!(mask, 0);
     }
 }

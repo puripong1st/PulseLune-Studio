@@ -88,7 +88,9 @@ pub const DEFAULT_MIC_PORT: u16 = 48302;
 pub const DEFAULT_RETURN_PORT: u16 = 48303;
 pub const DEFAULT_MUSIC_PORT: u16 = 48304;
 pub const DEFAULT_DISCOVERY_PORT: u16 = 48309;
-pub const DEFAULT_WEB_PORT: u16 = 48280;
+/// Reserved by the original PulseLink UI. PulseLune uses its own HTTP port.
+pub const LEGACY_WEB_PORT: u16 = 48280;
+pub const DEFAULT_WEB_PORT: u16 = 48380;
 pub const DEFAULT_OBS_BRIDGE_PORT: u16 = 48286;
 pub const PANIC_BRB_SCENE_NAME: &str = "PulseLune BRB";
 

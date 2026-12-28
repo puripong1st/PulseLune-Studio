@@ -339,7 +339,7 @@ pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(
       <div class="page-head">
         <div>
           <h1 data-t="diag_title">ตรวจระบบ, Self-Heal &amp; อัปเดต</h1>
-          <p data-t="diag_sub">ทดสอบ TCP 48280, Bridge 48286 และ UDP 48300–48304 พร้อมวิธีแก้ในคลิกเดียว</p>
+          <p data-t="diag_sub">ทดสอบ TCP 48380, Bridge 48286 และ UDP 48300–48304 พร้อมวิธีแก้ในคลิกเดียว</p>
         </div>
         <div class="row">
           <button type="button" class="btn primary" id="runDiagBtn" data-t="btn_run_diag">Run Full Diagnostics</button>
@@ -432,7 +432,7 @@ const I18N = {
     br_status:"สถานะการจับคู่", br_port:"พอร์ต Bridge", br_paired:"เครื่องที่จับคู่แล้ว", btn_revoke:"ยกเลิกการจับคู่",
     br_pin_title:"PIN สำหรับจับคู่", btn_gen_pin:"สร้าง PIN ใหม่", btn_copy_pin:"คัดลอก PIN",
     br_hint:"กรอก PIN นี้ในหน้า Control Center บนเครื่องเกม (ไม่คัดลอกทับคลิปบอร์ดจนกว่าจะกดปุ่มคัดลอก)",
-    diag_title:"ตรวจระบบ, Self-Heal & อัปเดต", diag_sub:"ทดสอบ TCP 48280, Bridge 48286 และ UDP 48300–48304 พร้อมวิธีแก้ในคลิกเดียว",
+    diag_title:"ตรวจระบบ, Self-Heal & อัปเดต", diag_sub:"ทดสอบ TCP 48380, Bridge 48286 และ UDP 48300–48304 พร้อมวิธีแก้ในคลิกเดียว",
     btn_run_diag:"Run Full Diagnostics", btn_view_report:"ดู/คัดลอกรายงาน", diag_ports:"ผลตรวจพอร์ตและเครือข่าย",
     th_name:"รายการ", th_port:"พอร์ต", th_status:"สถานะ", diag_empty:"กด Run Full Diagnostics เพื่อเริ่มตรวจ",
     btn_copy_fw:"คัดลอกคำสั่งเปิด Firewall (PowerShell)", btn_timeline:"ดู Event Timeline",
@@ -461,7 +461,7 @@ const I18N = {
     br_status:"Pairing Status", br_port:"Bridge Port", br_paired:"Paired Sender", btn_revoke:"Revoke Pairing",
     br_pin_title:"Pairing PIN", btn_gen_pin:"Generate New PIN", btn_copy_pin:"Copy PIN",
     br_hint:"Enter this PIN on your Gaming PC Control Center (never overwrites clipboard automatically)",
-    diag_title:"Diagnostics, Self-Heal & Updates", diag_sub:"Probe TCP 48280, Bridge 48286, and UDP 48300–48304 with 1-click fixes",
+    diag_title:"Diagnostics, Self-Heal & Updates", diag_sub:"Probe TCP 48380, Bridge 48286, and UDP 48300–48304 with 1-click fixes",
     btn_run_diag:"Run Full Diagnostics", btn_view_report:"View / Copy Report", diag_ports:"Port & Network Probes",
     th_name:"Item", th_port:"Port", th_status:"Status", diag_empty:"Click Run Full Diagnostics to start",
     btn_copy_fw:"Copy Firewall Command (PowerShell)", btn_timeline:"View Event Timeline",
@@ -700,7 +700,8 @@ function render(s) {
       const maxMs = maxNum.toFixed(1);
       const decMs = ((v.decode_us || 0) / 1000).toFixed(2);
       const targetMs = v.fps > 1 ? 1000 / v.fps : 16.7;
-      const paceBadge = !v.connected ? "" : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
+      const isJpeg = String(v.codec || "").toUpperCase() === "JPEG";
+      const paceBadge = !v.connected ? "" : (isJpeg || !v.is_hw_decoder || (v.fps || 0) < 28) ? `<span class="badge err">${lang === "th" ? "ช้า (SW)" : "Slow (SW)"}</span>` : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
       const errLine = v.last_error ? `<p class="hint" style="color:var(--warn-text)">${esc(v.last_error)}</p>` : "";
       card.innerHTML = `<div class="panel-head"><h2>${esc(name)}</h2><div class="row">${paceBadge}<span class="badge sky">${esc(v.transport)}</span><span class="badge">${esc(v.codec)}</span>${decBadge}<span class="badge ${stCls}">${esc(stTxt)}</span></div></div>
       ${errLine}
@@ -882,7 +883,7 @@ $("runDiagBtn").onclick = () => run(async () => {
   box.className = "alert " + (dc === "ok" && !d.firewall_risk ? "ok" : dc === "sender_offline" || dc === "firewall_udp" || d.any_public_profile ? "err" : "warn");
   box.textContent = (lang === "th" ? (d.recommendation_th || "") : (d.recommendation_en || ""))
     + (d.any_public_profile ? (lang === "th" ? " | พบเครือข่าย Public (อาจบล็อก TCP 48286 / UDP 48300–48304)" : " | Public network profile detected (may block TCP 48286 / UDP 48300–48304)") : "")
-    + (d.tcp_http_status === 403 ? (lang === "th" ? " | TCP 48280 ตอบ 403 Forbidden (ตั้ง IP เครื่องสตรีมใน Studio ให้ตรงกัน)" : " | TCP 48280 returned 403 Forbidden (set Streaming PC IP in Studio)") : "");
+    + (d.tcp_http_status === 403 ? (lang === "th" ? " | TCP 48380 ตอบ 403 Forbidden (ตั้ง IP เครื่องสตรีมใน Studio ให้ตรงกัน)" : " | TCP 48380 returned 403 Forbidden (set Streaming PC IP in Studio)") : "");
   const tb = $("diagTableBody");
   tb.replaceChildren();
   const addRow = (name, port, cls, label, rtt, loss) => {
@@ -890,7 +891,7 @@ $("runDiagBtn").onclick = () => run(async () => {
     trEl.innerHTML = `<td>${esc(name)}</td><td class="num">${esc(port)}</td><td><span class="badge ${cls}">${esc(label)}</span></td><td class="num">${esc(rtt)}</td><td class="num">${esc(loss)}</td>`;
     tb.append(trEl);
   };
-  addRow("Studio TCP", d.tcp_port || 48280, d.tcp_studio_ok ? "ok" : d.tcp_http_status === 403 ? "warn" : "err", d.tcp_studio_ok ? "OK" : d.tcp_http_status === 403 ? "HTTP 403" : "FAIL", d.tcp_rtt_ms != null ? d.tcp_rtt_ms.toFixed(1) + " ms" : "—", "—");
+  addRow("Studio TCP", d.tcp_port || 48380, d.tcp_studio_ok ? "ok" : d.tcp_http_status === 403 ? "warn" : "err", d.tcp_studio_ok ? "OK" : d.tcp_http_status === 403 ? "HTTP 403" : "FAIL", d.tcp_rtt_ms != null ? d.tcp_rtt_ms.toFixed(1) + " ms" : "—", "—");
   addRow("Control Bridge TCP", d.bridge_port || 48286, d.bridge_listening ? "ok" : "err", d.bridge_listening ? "LISTENING" : "OFFLINE", "—", d.bridge_error || "—");
   addRow("Discovery UDP", d.discovery_port || 48309, !d.discovery_error ? "ok" : "err", !d.discovery_error ? "OK" : "ERR", "—", d.discovery_error || "—");
   addRow("Windows Firewall", "LAN", d.firewall_risk ? "err" : "ok", d.any_public_profile && !d.has_public_fw_rule ? "PUBLIC BLOCKED" : !d.has_obs_udp_rule ? "NO OBS UDP" : "OK", "—", "—");

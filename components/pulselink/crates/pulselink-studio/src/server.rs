@@ -294,6 +294,26 @@ mod authority_tests {
     use super::*;
 
     #[test]
+    fn studio_identity_probe_accepts_only_our_local_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = SharedState::new(crate::config::StudioConfig::default());
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle_client(stream, state);
+        });
+        assert!(crate::is_studio_server(port));
+        worker.join().unwrap();
+
+        // Match the wildcard bind used by both products; Windows can allow a
+        // loopback-only listener alongside a wildcard listener on the same port.
+        let occupied = TcpListener::bind("0.0.0.0:0").unwrap();
+        let mut cfg = crate::config::StudioConfig::default();
+        cfg.web_port = occupied.local_addr().unwrap().port();
+        assert!(start_server(SharedState::new(cfg)).is_err());
+    }
+
+    #[test]
     fn receiver_must_be_one_explicit_host() {
         assert!(valid_target("192.168.1.20"));
         for ip in ["auto","0.0.0.0","192.168.1.300","224.0.0.1","255.255.255.255",""] {
@@ -397,6 +417,32 @@ mod authority_tests {
         let c = state.config.lock().unwrap();
         assert!(!c.private_new_apps);
         assert_eq!(c.route_for("game.exe"), AppRoute::Game);
+    }
+
+    #[test]
+    fn cam_preview_returns_409_when_disabled() {
+        let mut cfg = crate::config::StudioConfig::default();
+        cfg.camera.enabled = false;
+        let state = SharedState::new(cfg);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let st_srv = state.clone();
+        let srv = thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                handle_client(stream, st_srv);
+            }
+        });
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let req = format!(
+            "GET /api/cam/preview HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            addr.port()
+        );
+        c.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        assert!(out.starts_with("HTTP/1.1 409 Conflict"), "unexpected resp: {out}");
+        let _ = srv.join();
     }
 
     #[test]
@@ -691,6 +737,17 @@ fn is_tcp_peer_closed(stream: &TcpStream) -> bool {
 }
 
 fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
+    let blocked_now = state
+        .config
+        .lock()
+        .map(|c| c.panic_active || !c.camera.enabled || c.camera.privacy_muted)
+        .unwrap_or(true);
+    if blocked_now {
+        let body = br#"{"ok":false,"error":"Camera is disabled or privacy blackout is active"}"#;
+        send(&mut stream, "409 Conflict", "application/json", body, false, false);
+        return;
+    }
+
     let _ = stream.set_nodelay(true);
     pulselink_proto::tune_tcp_buffers(&stream, 128 * 1024, 0);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
@@ -706,10 +763,22 @@ fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
     let mut last_seq = 0u64;
     let mut last_sent = Instant::now() - Duration::from_millis(100);
     let mut tx_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
+    let mut sent_any = false;
+    let started = Instant::now();
 
     loop {
         if is_tcp_peer_closed(&stream) {
             break;
+        }
+        if !sent_any && started.elapsed() >= Duration::from_millis(1800) {
+            let has_err = state
+                .camera_status
+                .try_lock()
+                .map(|cs| !cs.last_error.is_empty())
+                .unwrap_or(false);
+            if has_err {
+                break;
+            }
         }
         if let Some(frame) = hub.wait_next_frame(last_seq, Duration::from_millis(250)) {
             let blocked = state
@@ -738,6 +807,7 @@ fn serve_mjpeg_preview(mut stream: TcpStream, state: &SharedState) {
             if stream.write_all(&tx_buf).is_err() {
                 break;
             }
+            sent_any = true;
         }
     }
 }
@@ -835,6 +905,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
         }
 
         let ok = match (method.as_str(), path) {
+            ("GET", "/api/identity") => send(
+                &mut stream, "200 OK", "application/json",
+                br#"{"product":"pulselune-studio","api":1}"#, false, keep_alive,
+            ),
             ("GET", "/stream/cam") => {
                 serve_obs_cam_stream(stream, state);
                 return;
@@ -964,7 +1038,21 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     }
                 };
                 match screen::capture_preview_jpeg(&cfg, &proposed) {
-                    Ok(jpeg) => send(&mut stream, "200 OK", "image/jpeg", &jpeg, false, keep_alive),
+                    Ok(pf) => {
+                        let extra = format!(
+                            "X-PulseLune-Source-Width: {}\r\nX-PulseLune-Source-Height: {}\r\nX-PulseLune-Preview-Backend: {}\r\n",
+                            pf.source_width, pf.source_height, pf.backend
+                        );
+                        send_with_headers(
+                            &mut stream,
+                            "200 OK",
+                            "image/jpeg",
+                            &pf.jpeg,
+                            false,
+                            keep_alive,
+                            &extra,
+                        )
+                    }
                     Err(error) => send_save_result(&mut stream, Err(error), keep_alive),
                 }
             }
@@ -2153,13 +2241,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
     }
 }
 
-fn send(
+fn send_with_headers(
     stream: &mut TcpStream,
     status: &str,
     ct: &str,
     body: &[u8],
     cache: bool,
     keep_alive: bool,
+    extra_headers: &str,
 ) -> bool {
     let cc = if cache {
         "public, max-age=86400"
@@ -2172,10 +2261,21 @@ fn send(
         "close"
     };
     let hdr = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: {cc}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; img-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\nConnection: {conn}\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: {cc}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; img-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\n{extra_headers}Connection: {conn}\r\n\r\n",
         body.len()
     );
     stream.write_all(hdr.as_bytes()).is_ok() && stream.write_all(body).is_ok()
+}
+
+fn send(
+    stream: &mut TcpStream,
+    status: &str,
+    ct: &str,
+    body: &[u8],
+    cache: bool,
+    keep_alive: bool,
+) -> bool {
+    send_with_headers(stream, status, ct, body, cache, keep_alive, "")
 }
 
 fn serve_font_bytes(path: &str) -> Option<&'static [u8]> {

@@ -9,6 +9,71 @@
 //!   content never leaves the Gaming PC unmasked.
 
 use std::time::Instant;
+
+const MAX_PENDING_OUTPUTS: usize = 8;
+const MAX_INPUT_TOKENS: u32 = 8;
+const MAX_CONSECUTIVE_UNFED: u32 = 4;
+pub(crate) const MIN_HW_BITRATE_BPS: u32 = 1_000_000;
+
+fn dynamic_bitrate_value(bitrate_bps: u32) -> Option<u32> {
+    (MIN_HW_BITRATE_BPS..=100_000_000).contains(&bitrate_bps).then_some(bitrate_bps)
+}
+
+fn queue_encoded_output(
+    pending: &mut std::collections::VecDeque<(Vec<u8>, bool)>,
+    output: Vec<u8>,
+    keyframe: bool,
+) -> Result<(), String> {
+    if pending.len() >= MAX_PENDING_OUTPUTS {
+        // Encoded P frames are references. Restart the encoder at the caller instead of
+        // silently discarding one and corrupting every dependent frame until the next IDR.
+        return Err("Hardware encoder output backlog; restart required".into());
+    }
+    pending.push_back((output, keyframe));
+    Ok(())
+}
+
+fn classify_submission(fed: bool, produced: bool, consecutive_unfed: &mut u32) -> Result<bool, String> {
+    if fed {
+        *consecutive_unfed = 0;
+        Ok(produced)
+    } else {
+        *consecutive_unfed = consecutive_unfed.saturating_add(1);
+        if *consecutive_unfed >= MAX_CONSECUTIVE_UNFED {
+            Err("Hardware encoder stalled accepting input; restart required".into())
+        } else {
+            Ok(produced)
+        }
+    }
+}
+
+fn should_exit_submit_wait(
+    fed: bool,
+    produced: bool,
+    frame_idx: u64,
+    need_input_tokens: u32,
+    async_pipeline: bool,
+    waited_full_frame: bool,
+) -> bool {
+    if !fed {
+        return false;
+    }
+    produced || ((async_pipeline || frame_idx <= 2) && need_input_tokens > 0) || waited_full_frame
+}
+
+fn on_encoder_input_ready(
+    fed: &mut bool,
+    tokens: &mut u32,
+    submit: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !*fed {
+        submit()?;
+        *fed = true;
+    } else {
+        *tokens = tokens.saturating_add(1).min(MAX_INPUT_TOKENS);
+    }
+    Ok(())
+}
 use windows::core::Interface;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
@@ -49,7 +114,8 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxNumRefFrame,
     CODECAPI_AVLowLatencyMode, MEError, METransformHaveOutput,
     METransformNeedInput, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+    MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
@@ -510,6 +576,7 @@ pub struct HwH264Encoder {
     gpu_conv: Option<GpuColorConverter>,
     pub codec: HwCodec,
     pub d3d_bound: bool,
+    async_pipeline: bool,
     width: usize,
     height: usize,
     fps: u32,
@@ -522,6 +589,7 @@ pub struct HwH264Encoder {
     out_buf: Option<IMFMediaBuffer>,
     out_buf_cap: u32,
     need_input_tokens: u32,
+    consecutive_unfed: u32,
     pending_out: std::collections::VecDeque<(Vec<u8>, bool)>,
     nal_pool: Vec<Vec<u8>>,
     last_clean_point: bool,
@@ -565,6 +633,173 @@ impl HwH264Encoder {
         Self::open_with_device(codec, dev, ctx, width, height, fps, bitrate_bps)
     }
 
+    unsafe fn configure_mft_types(
+        mft: &IMFTransform,
+        codec: HwCodec,
+        subtype: &windows::core::GUID,
+        w: u32,
+        h: u32,
+        fps: u32,
+        bitrate_bps: u32,
+        full_color: bool,
+        pre_codec_api: bool,
+    ) -> Result<(u32, bool), String> {
+        let apply_low_latency = |mft: &IMFTransform| {
+            if let Ok(api) = mft.cast::<ICodecAPI>() {
+                let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &windows_core::VARIANT::from(true));
+                let _ = api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &windows_core::VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
+                let _ = api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &windows_core::VARIANT::from(bitrate_bps));
+                let _ = api.SetValue(&CODECAPI_AVEncCommonLowLatency, &windows_core::VARIANT::from(true));
+                let _ = api.SetValue(&CODECAPI_AVEncCommonRealTime, &windows_core::VARIANT::from(true));
+                let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &windows_core::VARIANT::from(0u32));
+                let _ = api.SetValue(&CODECAPI_AVEncVideoMaxNumRefFrame, &windows_core::VARIANT::from(1u32));
+                let gop = (fps.saturating_mul(2)).clamp(60, 240);
+                let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &windows_core::VARIANT::from(gop));
+                let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(0u32));
+                let vbv = (bitrate_bps / 8 / fps.max(1)).saturating_mul(4).clamp(256 * 1024, 1024 * 1024);
+                let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
+                if codec == HwCodec::H264 {
+                    let _ = api.SetValue(&CODECAPI_AVEncH264CABACEnable, &windows_core::VARIANT::from(true));
+                }
+            }
+        };
+        if pre_codec_api {
+            apply_low_latency(mft);
+        }
+
+        let out_type: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
+        out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
+        out_type.SetGUID(&MF_MT_SUBTYPE, subtype).map_err(|e| e.to_string())?;
+        out_type.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).map_err(|e| e.to_string())?;
+        out_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
+        out_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| e.to_string())?;
+        out_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
+        out_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
+        if full_color {
+            let _ = out_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
+            let _ = out_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
+            let _ = out_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
+            let _ = out_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
+            if codec == HwCodec::H264 {
+                let lvl = if w >= 3840 && fps > 60 { 60u32 } else { 52u32 };
+                let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
+                let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, lvl);
+            } else {
+                let lvl = if w >= 3840 && fps > 60 { 180u32 } else if w >= 3840 { 156u32 } else { 153u32 };
+                let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, 1u32);
+                let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, lvl);
+            }
+        }
+        if let Err(first_err) = mft.SetOutputType(0, &out_type, 0) {
+            let _ = out_type.DeleteItem(&MF_MT_MPEG2_LEVEL);
+            if mft.SetOutputType(0, &out_type, 0).is_err() {
+                if codec == HwCodec::H264 && full_color {
+                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
+                } else {
+                    let _ = out_type.DeleteItem(&MF_MT_MPEG2_PROFILE);
+                }
+                if mft.SetOutputType(0, &out_type, 0).is_err() {
+                    let _ = out_type.DeleteItem(&MF_MT_MPEG2_PROFILE);
+                    let _ = out_type.DeleteItem(&MF_MT_YUV_MATRIX);
+                    let _ = out_type.DeleteItem(&MF_MT_VIDEO_NOMINAL_RANGE);
+                    let _ = out_type.DeleteItem(&MF_MT_VIDEO_PRIMARIES);
+                    let _ = out_type.DeleteItem(&MF_MT_TRANSFER_FUNCTION);
+                    mft.SetOutputType(0, &out_type, 0)
+                        .map_err(|e| format!("SetOutputType ({}): {first_err} / {e}", codec.as_str(false)))?;
+                }
+            }
+        }
+
+        let build_in_type = |with_color: bool| -> Result<IMFMediaType, String> {
+            let t: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
+            t.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
+            t.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| e.to_string())?;
+            t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
+            t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
+            if with_color {
+                let _ = t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
+                let _ = t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
+                let _ = t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
+                let _ = t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
+            }
+            Ok(t)
+        };
+
+        let mut in_ok = false;
+        let mut last_in_err = String::new();
+        for with_color in [full_color, false] {
+            if let Ok(t) = build_in_type(with_color) {
+                match mft.SetInputType(0, &t, 0) {
+                    Ok(()) => { in_ok = true; break; }
+                    Err(e) => last_in_err = format!("SetInputType(color={with_color}): {e}"),
+                }
+            }
+        }
+        if !in_ok {
+            // NVIDIA NVENC MFTs sometimes require deriving NV12 from GetInputAvailableType().
+            for i in 0..16u32 {
+                let Ok(avail) = mft.GetInputAvailableType(0, i) else { break };
+                if avail.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFVideoFormat_NV12) {
+                    let _ = avail.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h));
+                    let _ = avail.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1));
+                    let _ = avail.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1));
+                    let _ = avail.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32);
+                    match mft.SetInputType(0, &avail, 0) {
+                        Ok(()) => { in_ok = true; break; }
+                        Err(e) => last_in_err = format!("SetInputType(avail#{i}): {e}"),
+                    }
+                }
+            }
+        }
+        if !in_ok {
+            return Err(last_in_err);
+        }
+
+        // Re-apply after SetInputType for drivers that require active media types first.
+        apply_low_latency(mft);
+
+        let stream_info: MFT_OUTPUT_STREAM_INFO = mft.GetOutputStreamInfo(0).unwrap_or_default();
+        let out_provides = (stream_info.dwFlags & 0x100) != 0;
+        let out_size = stream_info.cbSize.max(1024 * 1024);
+
+        let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+        let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+        let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+        Ok((out_size, out_provides))
+    }
+
+    unsafe fn enum_hw_mfts(
+        subtype: &windows::core::GUID,
+        flags: windows::Win32::Media::MediaFoundation::MFT_ENUM_FLAG,
+    ) -> Vec<IMFActivate> {
+        let out_info = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Video,
+            guidSubtype: *subtype,
+        };
+        let mut activates: *mut Option<IMFActivate> = std::ptr::null_mut();
+        let mut count: u32 = 0;
+        let hr = MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            flags,
+            None,
+            Some(&out_info),
+            &mut activates,
+            &mut count,
+        );
+        if hr.is_err() || activates.is_null() || count == 0 {
+            if !activates.is_null() {
+                CoTaskMemFree(Some(activates as *const _));
+            }
+            return Vec::new();
+        }
+        let slice = std::slice::from_raw_parts_mut(activates, count as usize);
+        let out: Vec<IMFActivate> = slice.iter_mut().filter_map(|a| a.take()).collect();
+        CoTaskMemFree(Some(activates as *const _));
+        out
+    }
+
     /// Opens the hardware encoder sharing the caller's DXGI capture `ID3D11Device` for true zero-copy!
     pub fn open_with_device(
         codec: HwCodec,
@@ -584,189 +819,124 @@ impl HwH264Encoder {
         };
         unsafe {
             MFStartup(MF_VERSION, 0).map_err(|e| format!("MFStartup: {e}"))?;
-            let out_info = MFT_REGISTER_TYPE_INFO {
-                guidMajorType: MFMediaType_Video,
-                guidSubtype: subtype,
-            };
-            let mut activates: *mut Option<IMFActivate> = std::ptr::null_mut();
-            let mut count: u32 = 0;
-            let hr = MFTEnumEx(
-                MFT_CATEGORY_VIDEO_ENCODER,
-                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
-                None,
-                Some(&out_info),
-                &mut activates,
-                &mut count,
+            let async_flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER;
+            let sync_flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER;
+            let mut candidates: Vec<(IMFActivate, bool)> = Self::enum_hw_mfts(&subtype, async_flags)
+                .into_iter()
+                .map(|a| (a, true))
+                .collect();
+            candidates.extend(
+                Self::enum_hw_mfts(&subtype, sync_flags)
+                    .into_iter()
+                    .map(|a| (a, false)),
             );
-            if hr.is_err() || activates.is_null() || count == 0 {
+            if candidates.is_empty() {
+                drop(d3d_context);
+                drop(d3d_device);
                 let _ = MFShutdown();
                 return Err(format!("No hardware {} encoder MFT found", codec.as_str(false)));
             }
+
             let dxgi_mgr = d3d_device.as_ref().and_then(|d| bind_dxgi_manager(d));
-            let slice = std::slice::from_raw_parts_mut(activates, count as usize);
-            let mut chosen: Option<IMFTransform> = None;
-            let mut d3d_bound_chosen = false;
-            let mut fallback: Option<IMFTransform> = None;
-            for act_opt in slice.iter_mut() {
-                if let Some(act) = act_opt.take() {
-                    if let Ok(mft) = act.ActivateObject::<IMFTransform>() {
-                        if let Ok(attrs) = mft.GetAttributes() {
-                            let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
-                            let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
-                        }
-                        if let Some(ref mgr) = dxgi_mgr {
-                            if mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize).is_ok() {
-                                chosen = Some(mft);
-                                d3d_bound_chosen = true;
+            let mut errors: Vec<String> = Vec::new();
+            let mut chosen: Option<(IMFTransform, u32, bool, bool)> = None;
+
+            // Pass 1: try D3D11 zero-copy binding across ALL candidate MFTs (never stop at first D3D bind failure!).
+            // Pass 2: if all D3D-bound configs fail, try unbound HW MFT (still ~10x faster than CPU JPEG).
+            for try_d3d in [true, false] {
+                if try_d3d && dxgi_mgr.is_none() {
+                    continue;
+                }
+                for (idx, (act, is_async)) in candidates.iter().enumerate() {
+                    for (full_color, pre_api) in [(true, true), (false, true), (false, false)] {
+                        let mft = match act.ActivateObject::<IMFTransform>() {
+                            Ok(m) => m,
+                            Err(e) => {
+                                errors.push(format!("MFT#{idx}(async={is_async}) activate: {e}"));
                                 break;
                             }
+                        };
+                        if let Ok(attrs) = mft.GetAttributes() {
+                            if *is_async {
+                                let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
+                            }
+                            let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
                         }
-                        if fallback.is_none() {
-                            fallback = Some(mft);
+                        let mut d3d_bound = false;
+                        if try_d3d {
+                            if let Some(ref mgr) = dxgi_mgr {
+                                if let Err(e) = mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize) {
+                                    errors.push(format!("MFT#{idx} SetD3DManager: {e}"));
+                                    break;
+                                }
+                                d3d_bound = true;
+                            }
+                        }
+                        match Self::configure_mft_types(&mft, codec, &subtype, w, h, fps, bitrate_bps, full_color, pre_api) {
+                            Ok((out_size, out_provides)) => {
+                                chosen = Some((mft, out_size, out_provides, d3d_bound));
+                                break;
+                            }
+                            Err(e) => {
+                                errors.push(format!("MFT#{idx}(d3d={d3d_bound},c={full_color},pre={pre_api}): {e}"));
+                            }
                         }
                     }
+                    if chosen.is_some() {
+                        break;
+                    }
+                }
+                if chosen.is_some() {
+                    break;
                 }
             }
-            CoTaskMemFree(Some(activates as *const _));
 
-            let Some(mft) = chosen.or(fallback) else {
+            if let Some((mft, out_buf_size, out_provides_samples, d3d_bound)) = chosen {
+                let codec_api = mft.cast::<ICodecAPI>().ok();
+                let event_gen = mft.cast::<IMFMediaEventGenerator>().ok();
+                Ok(Self {
+                    mft,
+                    codec_api,
+                    event_gen,
+                    d3d_device,
+                    d3d_context,
+                    _dxgi_mgr: if d3d_bound { dxgi_mgr } else { None },
+                    gpu_conv: None,
+                    codec,
+                    d3d_bound,
+                    async_pipeline: false,
+                    width: w as usize,
+                    height: h as usize,
+                    fps,
+                    frame_idx: 0,
+                    nv12: Vec::new(),
+                    bgra_in_sample: None,
+                    bgra_in_buf: None,
+                    bgra_in_cap: 0,
+                    out_sample: None,
+                    out_buf: None,
+                    out_buf_cap: 0,
+                    need_input_tokens: 0,
+                    consecutive_unfed: 0,
+                    pending_out: std::collections::VecDeque::with_capacity(8),
+                    nal_pool: Vec::with_capacity(8),
+                    last_clean_point: false,
+                    out_buf_size,
+                    out_provides_samples,
+                    wait_timer: MfHiResTimer::new(),
+                    _mf_guard: MfGuard(true),
+                })
+            } else {
                 drop(dxgi_mgr);
                 drop(d3d_context);
                 drop(d3d_device);
                 let _ = MFShutdown();
-                return Err(format!("Failed to activate hardware {} encoder MFT", codec.as_str(false)));
-            };
-
-            let init_res: Result<(u32, bool, bool), String> = (|| {
-                let d3d_bound = d3d_bound_chosen;
-
-                // Apply low-latency ICodecAPI BEFORE SetOutputType/SetInputType so QSV/NVENC/AMF don't lock
-                // B-frame/lookahead/DPB buffers to driver defaults (133ms-1.3s lag!).
-                let apply_low_latency = |mft: &IMFTransform| {
-                    if let Ok(api) = mft.cast::<ICodecAPI>() {
-                        let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &windows_core::VARIANT::from(true));
-                        let _ = api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &windows_core::VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
-                        let _ = api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &windows_core::VARIANT::from(bitrate_bps));
-                        let _ = api.SetValue(&CODECAPI_AVEncCommonLowLatency, &windows_core::VARIANT::from(true));
-                        let _ = api.SetValue(&CODECAPI_AVEncCommonRealTime, &windows_core::VARIANT::from(true));
-                        let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &windows_core::VARIANT::from(0u32));
-                        let _ = api.SetValue(&CODECAPI_AVEncVideoMaxNumRefFrame, &windows_core::VARIANT::from(1u32));
-                        let gop = (fps.saturating_mul(3)).clamp(90, 240);
-                        let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &windows_core::VARIANT::from(gop));
-                        let _ = api.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &windows_core::VARIANT::from(0u32));
-                        let vbv = (bitrate_bps / 8 / fps.max(1)).saturating_mul(2).clamp(128 * 1024, 512 * 1024);
-                        let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
-                        if codec == HwCodec::H264 {
-                            let _ = api.SetValue(&CODECAPI_AVEncH264CABACEnable, &windows_core::VARIANT::from(true));
-                        }
-                    }
-                };
-                apply_low_latency(&mft);
-
-                let out_type: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-                out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-                out_type.SetGUID(&MF_MT_SUBTYPE, &subtype).map_err(|e| e.to_string())?;
-                out_type.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).map_err(|e| e.to_string())?;
-                out_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
-                out_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| e.to_string())?;
-                out_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
-                out_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
-                let _ = out_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
-                let _ = out_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
-                let _ = out_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
-                let _ = out_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
-                if codec == HwCodec::H264 {
-                    let lvl = if w >= 3840 && fps > 60 { 60u32 } else { 52u32 };
-                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32);
-                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, lvl);
+                let detail = if errors.is_empty() {
+                    format!("Failed to configure hardware {} encoder MFT", codec.as_str(false))
                 } else {
-                    let lvl = if w >= 3840 && fps > 60 { 180u32 } else if w >= 3840 { 156u32 } else { 153u32 };
-                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, 1u32);
-                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, lvl);
-                }
-                if let Err(first_err) = mft.SetOutputType(0, &out_type, 0) {
-                    let _ = out_type.DeleteItem(&MF_MT_MPEG2_LEVEL);
-                    if mft.SetOutputType(0, &out_type, 0).is_err() {
-                        if codec == HwCodec::H264 {
-                            let _ = out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
-                            mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType: {e}"))?;
-                        } else {
-                            let _ = out_type.DeleteItem(&MF_MT_MPEG2_PROFILE);
-                            mft.SetOutputType(0, &out_type, 0).map_err(|e| format!("SetOutputType ({}): {first_err} / {e}", codec.as_str(false)))?;
-                        }
-                    }
-                }
-
-                let in_type: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-                in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-                in_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
-                in_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
-                in_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| e.to_string())?;
-                in_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
-                in_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
-                let _ = in_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
-                let _ = in_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
-                let _ = in_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
-                let _ = in_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
-                mft.SetInputType(0, &in_type, 0).map_err(|e| format!("SetInputType: {e}"))?;
-
-                // Re-apply after SetInputType for drivers that require active media types first.
-                apply_low_latency(&mft);
-
-                let stream_info: MFT_OUTPUT_STREAM_INFO = mft.GetOutputStreamInfo(0).unwrap_or_default();
-                let out_provides = (stream_info.dwFlags & 0x100) != 0;
-                let out_size = stream_info.cbSize.max(1024 * 1024);
-
-                let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-                let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
-                let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-                Ok((out_size, out_provides, d3d_bound))
-            })();
-
-            match init_res {
-                Ok((out_buf_size, out_provides_samples, d3d_bound)) => {
-                    let codec_api = mft.cast::<ICodecAPI>().ok();
-                    let event_gen = mft.cast::<IMFMediaEventGenerator>().ok();
-                    Ok(Self {
-                        mft,
-                        codec_api,
-                        event_gen,
-                        d3d_device,
-                        d3d_context,
-                        _dxgi_mgr: dxgi_mgr,
-                        gpu_conv: None,
-                        codec,
-                        d3d_bound,
-                        width: w as usize,
-                        height: h as usize,
-                        fps,
-                        frame_idx: 0,
-                        nv12: Vec::new(),
-                        bgra_in_sample: None,
-                        bgra_in_buf: None,
-                        bgra_in_cap: 0,
-                        out_sample: None,
-                        out_buf: None,
-                        out_buf_cap: 0,
-                        need_input_tokens: 0,
-                        pending_out: std::collections::VecDeque::with_capacity(8),
-                        nal_pool: Vec::with_capacity(8),
-                        last_clean_point: false,
-                        out_buf_size,
-                        out_provides_samples,
-                        wait_timer: MfHiResTimer::new(),
-                        _mf_guard: MfGuard(true),
-                    })
-                }
-                Err(e) => {
-                    // Release all COM/MF/D3D interfaces BEFORE tearing down Media Foundation!
-                    drop(mft);
-                    drop(dxgi_mgr);
-                    drop(d3d_context);
-                    drop(d3d_device);
-                    let _ = MFShutdown();
-                    Err(e)
-                }
+                    errors.into_iter().take(3).collect::<Vec<_>>().join(" | ")
+                };
+                Err(detail)
             }
         }
     }
@@ -787,18 +957,23 @@ impl HwH264Encoder {
     }
 
     pub fn set_bitrate(&mut self, bitrate_bps: u32) -> bool {
-        let bps = bitrate_bps.clamp(1_500_000, 100_000_000);
+        let Some(bps) = dynamic_bitrate_value(bitrate_bps) else { return false };
         unsafe {
             if let Some(ref api) = self.codec_api {
                 let ok = api
                     .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &windows_core::VARIANT::from(bps))
                     .is_ok();
-                let vbv = (bps / 8 / self.fps.max(1)).saturating_mul(2).clamp(128 * 1024, 512 * 1024);
+                let vbv = (bps / 8 / self.fps.max(1)).saturating_mul(4).clamp(256 * 1024, 1024 * 1024);
                 let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &windows_core::VARIANT::from(vbv));
                 return ok;
             }
         }
         false
+    }
+
+    #[inline]
+    pub fn set_async_pipeline(&mut self, enabled: bool) {
+        self.async_pipeline = enabled;
     }
 
     #[inline]
@@ -938,7 +1113,7 @@ impl HwH264Encoder {
                 while let Ok(ev) = ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
                     let Ok(ev_type) = ev.GetType() else { continue };
                     if ev_type == METransformNeedInput.0 as u32 {
-                        self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(1);
+                        self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(MAX_INPUT_TOKENS);
                     } else if ev_type == METransformHaveOutput.0 as u32 {
                         let mut tmp = self.nal_pool.pop().unwrap_or_default();
                         let mut kp = false;
@@ -946,11 +1121,8 @@ impl HwH264Encoder {
                             if out_nal.is_empty() {
                                 *out_nal = tmp;
                                 self.last_clean_point = kp;
-                            } else if self.pending_out.len() < 8 {
-                                self.pending_out.push_back((tmp, kp));
-                            } else if self.nal_pool.len() < 8 {
-                                tmp.clear();
-                                self.nal_pool.push(tmp);
+                            } else {
+                                queue_encoded_output(&mut self.pending_out, tmp, kp)?;
                             }
                         } else if self.nal_pool.len() < 8 {
                             tmp.clear();
@@ -972,6 +1144,7 @@ impl HwH264Encoder {
     }
 
     unsafe fn submit_sample(&mut self, sample: &IMFSample, out_nal: &mut Vec<u8>) -> Result<bool, String> {
+        let mut produced = false;
         if let Some((queued, kp)) = self.pending_out.pop_front() {
             out_nal.clear();
             out_nal.extend_from_slice(&queued);
@@ -981,46 +1154,34 @@ impl HwH264Encoder {
                 recycle.clear();
                 self.nal_pool.push(recycle);
             }
-            if let Some(ev_gen) = self.event_gen.clone() {
-                if self.need_input_tokens > 0 {
-                    self.need_input_tokens -= 1;
-                    let _ = self.mft.ProcessInput(0, sample, 0);
-                }
-                while let Ok(ev) = ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
-                    let Ok(ev_type) = ev.GetType() else { continue };
-                    if ev_type == METransformNeedInput.0 as u32 {
-                        self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(1);
-                    } else if ev_type == METransformHaveOutput.0 as u32 {
-                        let mut extra = self.nal_pool.pop().unwrap_or_default();
-                        let mut ekp = false;
-                        if self.pull_output_ex(&mut extra, &mut ekp)? {
-                            if self.pending_out.len() < 8 {
-                                self.pending_out.push_back((extra, ekp));
-                            } else if self.nal_pool.len() < 8 {
-                                extra.clear();
-                                self.nal_pool.push(extra);
-                            }
-                        } else if self.nal_pool.len() < 8 {
-                            extra.clear();
-                            self.nal_pool.push(extra);
-                        }
-                    } else if ev_type == MEError.0 as u32 {
-                        return Err("Hardware encoder reported MEError".into());
-                    }
-                }
-            }
-            return Ok(true);
+            produced = true;
         }
         if let Some(ev_gen) = self.event_gen.clone() {
             let mut fed = false;
+            let mut fed_at: Option<Instant> = None;
             if self.need_input_tokens > 0 {
                 self.need_input_tokens -= 1;
-                self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
-                fed = true;
+                on_encoder_input_ready(&mut fed, &mut self.need_input_tokens, || {
+                    self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))
+                })?;
+                if fed {
+                    fed_at = Some(Instant::now());
+                }
             }
-            let mut produced = false;
-            let wait_ms = (1000u64 / self.fps.max(1) as u64).clamp(12, 28);
-            let deadline = Instant::now() + std::time::Duration::from_millis(wait_ms);
+            let frame_budget_ms = (1000u64 / self.fps.max(1) as u64).clamp(8, 28);
+            let feed_wait_ms = if self.frame_idx <= 2 {
+                120u64
+            } else if self.async_pipeline {
+                frame_budget_ms.max(8)
+            } else {
+                frame_budget_ms.max(12)
+            };
+            let post_feed_out_wait = if self.async_pipeline && self.frame_idx > 2 {
+                std::time::Duration::from_millis((frame_budget_ms / 4).clamp(1, 3))
+            } else {
+                std::time::Duration::from_millis(frame_budget_ms)
+            };
+            let deadline = Instant::now() + std::time::Duration::from_millis(feed_wait_ms);
             let mut spins = 0u32;
             while Instant::now() < deadline {
                 match ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
@@ -1028,11 +1189,11 @@ impl HwH264Encoder {
                         spins = 0;
                         let Ok(ev_type) = ev.GetType() else { continue };
                         if ev_type == METransformNeedInput.0 as u32 {
-                            if !fed {
-                                self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
-                                fed = true;
-                            } else {
-                                self.need_input_tokens = self.need_input_tokens.saturating_add(1).min(1);
+                            on_encoder_input_ready(&mut fed, &mut self.need_input_tokens, || {
+                                self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))
+                            })?;
+                            if fed && fed_at.is_none() {
+                                fed_at = Some(Instant::now());
                             }
                         } else if ev_type == METransformHaveOutput.0 as u32 {
                             if !produced {
@@ -1045,7 +1206,7 @@ impl HwH264Encoder {
                                 let mut extra = self.nal_pool.pop().unwrap_or_default();
                                 let mut ekp = false;
                                 if self.pull_output_ex(&mut extra, &mut ekp)? {
-                                    self.pending_out.push_back((extra, ekp));
+                                    queue_encoded_output(&mut self.pending_out, extra, ekp)?;
                                 } else if self.nal_pool.len() < 8 {
                                     extra.clear();
                                     self.nal_pool.push(extra);
@@ -1056,8 +1217,16 @@ impl HwH264Encoder {
                         }
                     }
                     Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
-                        if fed && produced {
-                            return Ok(true);
+                        let waited_full = fed_at.is_some_and(|t| t.elapsed() >= post_feed_out_wait);
+                        if should_exit_submit_wait(
+                            fed,
+                            produced,
+                            self.frame_idx,
+                            self.need_input_tokens,
+                            self.async_pipeline,
+                            waited_full,
+                        ) {
+                            return classify_submission(fed, produced, &mut self.consecutive_unfed);
                         }
                         if spins < 16 {
                             spins += 1;
@@ -1066,25 +1235,29 @@ impl HwH264Encoder {
                             spins += 1;
                             std::thread::yield_now();
                         } else {
-                            self.wait_timer.wait_us(500);
+                            self.wait_timer.wait_us(250);
                         }
                     }
                     Err(e) => return Err(format!("GetEvent failed: {e}")),
                 }
             }
-            return Ok(produced);
+            return classify_submission(fed, produced, &mut self.consecutive_unfed);
         }
 
         self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
         let mut kp = false;
-        let mut produced = self.pull_output_ex(out_nal, &mut kp)?;
+        if !produced {
+            produced = self.pull_output_ex(out_nal, &mut kp)?;
+            if produced {
+                self.last_clean_point = kp;
+            }
+        }
         if produced {
-            self.last_clean_point = kp;
             for _ in 0..3 {
                 let mut extra = self.nal_pool.pop().unwrap_or_default();
                 let mut ekp = false;
                 if self.pull_output_ex(&mut extra, &mut ekp)? {
-                    self.pending_out.push_back((extra, ekp));
+                    queue_encoded_output(&mut self.pending_out, extra, ekp)?;
                 } else {
                     if self.nal_pool.len() < 8 {
                         extra.clear();
@@ -1206,9 +1379,53 @@ pub fn probe_and_benchmark_h264() -> (bool, Option<f32>, Option<usize>, Option<S
         Err(err) => return (false, None, None, Some(err)),
     };
     let d3d_note = if enc.d3d_bound { "d3d11=true" } else { "d3d11=false" };
-    let mut bgra = vec![0x40u8; 640 * 360 * 4];
     let mut nal = Vec::new();
     let t0 = Instant::now();
+
+    // Test the real GPU D3D11 zero-copy path first when D3D11-bound (NVENC rejects raw CPU buffers in some configs!).
+    if enc.d3d_bound {
+        if let Some(dev) = enc.d3d_device.clone() {
+            let tex_desc = D3D11_TEXTURE2D_DESC {
+                Width: 640,
+                Height: 360,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut tex_opt: Option<ID3D11Texture2D> = None;
+            if unsafe { dev.CreateTexture2D(&tex_desc, None, Some(&mut tex_opt)) }.is_ok() {
+                if let Some(tex) = tex_opt {
+                    let mut gpu_err: Option<String> = None;
+                    for _ in 0..10u8 {
+                        match enc.encode_d3d11_texture_rect_masked(&tex, 640, 360, None, &[], &mut nal) {
+                            Ok(true) if !nal.is_empty() => {
+                                let ms = (t0.elapsed().as_secs_f32() * 10.0).round() / 10.0;
+                                return (true, Some(ms), Some(nal.len()), None);
+                            }
+                            Ok(_) => continue,
+                            Err(e) => { gpu_err = Some(e); break; }
+                        }
+                    }
+                    enc.drain(&mut nal);
+                    if !nal.is_empty() {
+                        let ms = (t0.elapsed().as_secs_f32() * 10.0).round() / 10.0;
+                        return (true, Some(ms), Some(nal.len()), None);
+                    }
+                    if let Some(e) = gpu_err {
+                        return (true, None, None, Some(format!("{d3d_note}(0copy): {e}")));
+                    }
+                    return (true, None, None, Some(format!("{d3d_note}(0copy): MFT opened, no NAL emitted within drain window")));
+                }
+            }
+        }
+    }
+
+    let mut bgra = vec![0x40u8; 640 * 360 * 4];
     for i in 0..10u8 {
         bgra[0] = i.wrapping_mul(23);
         match enc.encode_bgra(&bgra, &mut nal) {
@@ -1232,6 +1449,80 @@ pub fn probe_and_benchmark_h264() -> (bool, Option<f32>, Option<usize>, Option<S
 mod tests {
     use super::*;
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    #[test]
+    fn encoded_backlog_preserves_references_and_reports_overflow() {
+        let mut pending = std::collections::VecDeque::new();
+        for frame in 0..MAX_PENDING_OUTPUTS {
+            queue_encoded_output(&mut pending, vec![frame as u8], frame == 0).unwrap();
+        }
+        assert!(queue_encoded_output(&mut pending, vec![99], false).is_err());
+        assert_eq!(pending.len(), MAX_PENDING_OUTPUTS);
+        for frame in 0..MAX_PENDING_OUTPUTS {
+            assert_eq!(pending.pop_front(), Some((vec![frame as u8], frame == 0)));
+        }
+    }
+
+    #[test]
+    fn dynamic_bitrate_accepts_adaptive_floor_without_silent_clamping() {
+        assert_eq!(dynamic_bitrate_value(1_000_000), Some(1_000_000));
+        assert_eq!(dynamic_bitrate_value(1_499_999), Some(1_499_999));
+        assert_eq!(dynamic_bitrate_value(999_999), None);
+        assert_eq!(dynamic_bitrate_value(100_000_001), None);
+    }
+
+    #[test]
+    fn queued_output_cannot_hide_unaccepted_input() {
+        let mut streak = 0;
+        for _ in 0..(MAX_CONSECUTIVE_UNFED - 1) {
+            assert!(classify_submission(false, true, &mut streak).unwrap());
+        }
+        assert!(classify_submission(false, true, &mut streak).is_err());
+        assert_eq!(streak, MAX_CONSECUTIVE_UNFED);
+        assert!(!classify_submission(true, false, &mut streak).unwrap());
+        assert_eq!(streak, 0);
+        assert!(classify_submission(true, true, &mut streak).unwrap());
+    }
+
+    #[test]
+    fn submit_wait_only_early_exits_on_tokens_during_priming() {
+        assert!(!should_exit_submit_wait(false, true, 1, 2, false, true));
+        assert!(should_exit_submit_wait(true, true, 10, 0, false, false));
+        assert!(should_exit_submit_wait(true, false, 1, 2, false, false));
+        assert!(should_exit_submit_wait(true, false, 2, 1, false, false));
+        // Sync/bench mode must NOT exit early in steady state just because input tokens are queued.
+        assert!(!should_exit_submit_wait(true, false, 3, 2, false, false));
+        assert!(should_exit_submit_wait(true, false, 3, 2, false, true));
+        // Live async pipeline mode overlaps GPU encode with capture immediately when tokens are queued.
+        assert!(should_exit_submit_wait(true, false, 3, 2, true, false));
+        assert!(!should_exit_submit_wait(true, false, 3, 0, true, false));
+    }
+
+    #[test]
+    fn delayed_input_event_submits_once_accumulates_tokens_and_propagates_failure() {
+        let mut fed = false;
+        let mut tokens = 0;
+        let mut submitted = 0;
+        let mut streak = 0;
+        // Transient unfed frame with pending output does not kill the encoder until repeated stalls.
+        assert!(classify_submission(fed, true, &mut streak).unwrap());
+        assert_eq!(streak, 1);
+        on_encoder_input_ready(&mut fed, &mut tokens, || { submitted += 1; Ok(()) }).unwrap();
+        assert!(classify_submission(fed, true, &mut streak).unwrap());
+        assert_eq!(streak, 0);
+        for _ in 0..(MAX_INPUT_TOKENS + 2) {
+            on_encoder_input_ready(&mut fed, &mut tokens, || { submitted += 1; Ok(()) }).unwrap();
+        }
+        assert_eq!(submitted, 1);
+        assert_eq!(tokens, MAX_INPUT_TOKENS);
+        fed = false;
+        assert_eq!(on_encoder_input_ready(&mut fed, &mut tokens, || Err("injected ProcessInput failure".into())), Err("injected ProcessInput failure".into()));
+        assert!(!fed);
+        for _ in 0..(MAX_CONSECUTIVE_UNFED - 1) {
+            assert!(classify_submission(fed, false, &mut streak).is_ok());
+        }
+        assert!(classify_submission(fed, true, &mut streak).is_err());
+    }
 
     #[test]
     fn bgra_to_nv12_produces_valid_buffer_size() {

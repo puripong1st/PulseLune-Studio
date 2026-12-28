@@ -80,8 +80,8 @@
     <div class="row"><input id="wizBridgePin" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="Bridge PIN 6 หลัก" style="max-width:140px"><button type="button" class="btn sm" id="wizBridgePairBtn">จับคู่ด้วย PIN</button><button type="button" class="btn sm" id="wizBridgeLocalBtn">เครื่องเดียวกัน</button></div>
    </details>
    <details><summary>ยังไม่มีปลั๊กอิน OBS หรือเชื่อมต่อไม่ได้?</summary>
-    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.0.0-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
-    <p class="hint" data-no-i18n>Ports: Gaming TCP 48280 / UDP 48303, 48309 · Streaming TCP 48286 / UDP 48300–48302, 48304, 48309 + obs64.exe UDP</p>
+    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.0.5-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
+    <p class="hint" data-no-i18n>Ports: Gaming TCP 48380 / UDP 48303, 48309 · Streaming TCP 48286 / UDP 48300–48302, 48304, 48309 + obs64.exe UDP</p>
    </details>
   </div>
   <div class="wizard-card" data-wpanel="2" hidden>
@@ -92,7 +92,7 @@
     <div class="field"><label for="wizFps">เฟรมเรต</label><select id="wizFps"><option value="30">30 FPS</option><option value="60" selected>60 FPS (แนะนำ)</option><option value="90">90 FPS</option><option value="120">120 FPS</option></select></div>
    </div>
    <div class="row"><button type="button" class="btn" id="wizPreviewScreenBtn">ดูตัวอย่าง</button><button type="button" class="btn live-btn" id="wizStartScreenBtn">ทดสอบส่งภาพ + เสียงไป OBS</button></div>
-   <div class="preview-box"><img id="wizScreenPreview" alt="ตัวอย่างหน้าจอ" hidden><span id="wizScreenHint" class="hint">กด "ดูภาพตัวอย่างตอนนี้" เพื่อเช็กภาพก่อนเริ่ม</span></div>
+   <div class="preview-box"><img id="wizScreenPreview" alt="ตัวอย่างหน้าจอ" hidden><span id="wizScreenHint" class="hint">กด "ดูตัวอย่าง" เพื่อเช็กภาพก่อนเริ่ม</span></div>
   </div>
   <div class="wizard-card" data-wpanel="3" hidden>
    <h2>3. ตั้งค่าไมโครโฟน &amp; ทดสอบเสียง</h2>
@@ -150,7 +150,7 @@
 <!-- MAIN CONSOLE SHELL -->
 <div class="app-shell">
  <aside class="rail">
-  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.0.0</small></div></div>
+  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.0.5</small></div></div>
   <nav class="rail-nav" aria-label="เมนูหลัก">
    <button type="button" data-page="overview" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>หน้าแรก</span></button>
    <button type="button" data-page="screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><span>หน้าจอ</span></button>
@@ -160,7 +160,7 @@
   </nav>
   <div class="rail-foot">
    <button type="button" class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer" data-no-i18n>v4.0.0</div>
+   <div class="rail-ver" id="railVer" data-no-i18n>v4.0.5</div>
   </div>
  </aside>
 
@@ -292,6 +292,8 @@
      <div class="field" id="windowPickWrap" hidden><label for="targetWindow">หน้าต่างที่ล็อกไว้</label><div class="row"><select id="targetWindow" style="flex:1"></select><button type="button" class="icon-btn" id="refreshWindowsBtn" title="รีเฟรชหน้าต่าง" aria-label="รีเฟรชหน้าต่าง"><svg class="icon" style="width:15px;height:15px" aria-hidden="true"><use href="#i-refresh"/></svg></button></div></div>
      <p class="hint" id="regionHint" hidden></p>
      <label class="switch"><input id="adaptive" type="checkbox">ปรับคุณภาพอัตโนมัติเมื่อเครือข่ายแกว่ง</label>
+     <p class="hint">ลดบิตเรตก่อนความละเอียดเมื่อเครือข่ายส่งไม่ทัน คง FPS และค่าที่บันทึกไว้ · ปิดสวิตช์เพื่อใช้ค่าที่เลือก</p>
+     <p class="hint" id="adaptiveStatus" role="status" aria-live="polite" hidden></p>
      <div class="row"><span id="saveMark" class="hint" role="status" aria-live="polite"></span><span class="badge" id="modeTag" data-no-i18n>—</span><span class="badge" id="presetCustomTag" hidden>กำหนดเอง</span><span class="badge" id="captureTag">—</span></div>
      <details class="adv-only"><summary>ตั้งค่าขั้นสูง (Codec / Transport / Bitrate)</summary>
       <div class="pair">
@@ -300,7 +302,7 @@
       </div>
       <div class="pair" style="margin-top:8px">
        <div class="field"><label for="videoCodec">ตัวเข้ารหัส</label><select id="videoCodec"><option value="auto">อัตโนมัติ (GPU 0-Copy)</option><option value="hevc">HEVC / H.265 HW</option><option value="h264">H.264 HW</option><option value="jpeg">CPU JPEG สำรอง</option></select></div>
-       <div class="field"><label for="bitrateMbps">บิตเรต (Mbps · 0 = auto)</label><input id="bitrateMbps" type="number" min="0" max="100" step="1" value="0"><span class="hint">0 = อัตโนมัติ · หรือกรอก 2–100 Mbps</span></div>
+       <div class="field"><label for="bitrateMbps">บิตเรต (Mbps · 0 = auto)</label><input id="bitrateMbps" type="number" min="0" max="100" step="1" value="0"><span class="hint">0 = อัตโนมัติ · หรือกรอก 2–100 Mbps</span><span class="hint">เมื่อเปิดปรับอัตโนมัติ ค่านี้คือเพดานบิตเรต · เมื่อปิด ใช้ค่าที่กรอก</span></div>
       </div>
       <div class="field" style="margin-top:8px"><label for="videoTransport">โปรโตคอลส่งภาพ</label><select id="videoTransport"><option value="auto">อัตโนมัติ (UDP + FEC + PLI)</option><option value="udp_fec">UDP + FEC (หน่วงต่ำสุด)</option><option value="tcp">TCP (Strict Firewall)</option></select></div>
       <div class="field" style="margin-top:8px"><label for="quality">คุณภาพ JPEG สำรอง</label><div class="range-line"><div class="slider-wrap"><input id="quality" type="range" min="50" max="95" value="85"></div><output id="qualityValue" data-no-i18n>85</output></div></div>
@@ -331,6 +333,7 @@
        </svg>
       </div>
       <span class="hint num"><span>สีฟ้า: FPS · สีเขียว:</span> <span id="actualRate" data-no-i18n>0.0 Mbps</span> · Shield: <span id="shieldCount" data-no-i18n>0</span></span>
+      <p class="hint num" id="hwFallbackNote" style="color:var(--warn-text);margin-top:4px;word-break:break-word" hidden></p>
      </div>
     </div>
    </div>
@@ -550,7 +553,7 @@
   <section class="page" id="page-system" hidden>
    <div class="page-head">
     <div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div>
-    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.0.0</span></div>
+    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.0.5</span></div>
    </div>
    <div class="panel stack" data-setting-card="preset quick wifi lan eco ตั้งค่าด่วน">
     <div class="panel-head"><h2>ตั้งค่าด่วนในคลิกเดียว</h2><label class="switch"><input id="advancedMode" type="checkbox"><span>โหมดขั้นสูง</span></label></div>
@@ -579,7 +582,7 @@
       <div class="field"><label for="frameMs">ขนาดเฟรมเสียง</label><select id="frameMs"><option value="5">5 ms (แนะนำ · หน่วงต่ำสุด)</option><option value="10">10 ms</option><option value="20">20 ms</option></select></div>
       <div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="openAudioModel">ทดลองแบบจำลอง</button></div>
       <p class="hint" style="margin-top:6px"><span>เครื่องนี้:</span> <b id="hostName" data-no-i18n>—</b> · <code id="netIp" data-no-i18n>—</code></p>
-      <p class="hint" data-no-i18n>Dedicated ports: TCP 48280 / 48286 · UDP 48300–48304, 48309</p>
+      <p class="hint" data-no-i18n>Dedicated ports: TCP 48380 / 48286 · UDP 48300–48304, 48309</p>
      </details>
     </div>
     <div class="stack">
@@ -687,7 +690,7 @@ function bridgeErrHint(kind,err,addr){
  if(kind==="unconfigured")return "ยังไม่ได้เลือกเครื่องสตรีม";
  return err||"ติดต่อไม่ได้";
 }
-const FW_FIX_PS_GAMING='Remove-NetFirewallRule -DisplayName "PulseLune Studio Sender*" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "PulseLune Studio Sender TCP" -Direction Inbound -Protocol TCP -LocalPort 48280 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow; New-NetFirewallRule -DisplayName "PulseLune Studio Sender UDP" -Direction Inbound -Protocol UDP -LocalPort 48300-48304,48309 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow';
+const FW_FIX_PS_GAMING='Remove-NetFirewallRule -DisplayName "PulseLune Studio Sender*" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "PulseLune Studio Sender TCP" -Direction Inbound -Protocol TCP -LocalPort 48380 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow; New-NetFirewallRule -DisplayName "PulseLune Studio Sender UDP" -Direction Inbound -Protocol UDP -LocalPort 48300-48304,48309 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow';
 const FW_FIX_PS_OBS='Remove-NetFirewallRule -DisplayName "PulseLune*" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "PulseLune Studio OBS TCP" -Direction Inbound -Protocol TCP -LocalPort 48286 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow; New-NetFirewallRule -DisplayName "PulseLune Studio OBS UDP" -Direction Inbound -Protocol UDP -LocalPort 48300-48302,48304,48309 -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow; New-NetFirewallRule -DisplayName "PulseLune Studio OBS Video" -Direction Inbound -Protocol UDP -Program "C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe" -RemoteAddress LocalSubnet -Profile Private,Public -Action Allow';
 function updateSliderFill(inp){const mn=+inp.min||0,mx=+inp.max||100,v=+inp.value||0;inp.style.setProperty("--fill",Math.max(0,Math.min(100,(v-mn)/(mx-mn)*100))+"%")}
 function profileLabel(id){const p=(state?.config?.profiles||[]).find(x=>x.id===id);return p?(state?.config?.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)):id}
@@ -869,11 +872,15 @@ let wizPreviewUrl=null;
 $("wizPreviewScreenBtn").onclick=()=>run(async()=>{
  if(!displayReady)await loadDisplays(true);
  const d=$("wizDisplay").value||$("display").value;if(!d)throw Error("ยังไม่พบหน้าจอ");
- const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...(state?.config?.screen||{}),display:d,source_kind:"display"})});
- if(!res.ok)throw Error("ดูตัวอย่างไม่สำเร็จ");
+ const img=$("wizScreenPreview"),hint=$("wizScreenHint");
+ hint.textContent=t("กำลังจับภาพตัวอย่าง…");if(img.hidden)hint.hidden=false;
+ const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(10000),cache:"no-store",body:JSON.stringify({...(state?.config?.screen||{}),display:d,source_kind:"display",region:null})});
+ if(!res.ok){const err=await res.json().catch(()=>null);hint.textContent=t(err?.error||"ดูตัวอย่างไม่สำเร็จ");throw Error(err?.error||"ดูตัวอย่างไม่สำเร็จ")}
  if(wizPreviewUrl)URL.revokeObjectURL(wizPreviewUrl);
  wizPreviewUrl=URL.createObjectURL(await res.blob());
- $("wizScreenPreview").src=wizPreviewUrl;$("wizScreenPreview").hidden=false;$("wizScreenHint").hidden=true;
+ img.onload=()=>{img.hidden=false;hint.hidden=true};
+ img.onerror=()=>{img.hidden=true;hint.hidden=false;hint.textContent=t("ดูตัวอย่างไม่สำเร็จ");toast("ดูตัวอย่างไม่สำเร็จ","bad")};
+ img.src=wizPreviewUrl;
 },$("wizPreviewScreenBtn"));
 $("wizStartScreenBtn").onclick=()=>run(async()=>{
  const ip=(state?.config?.target_ip||"").trim();if(!ip||ip==="auto")throw Error("กลับไปขั้นที่ 1 เพื่อเลือกเครื่องสตรีมก่อน");
@@ -903,7 +910,8 @@ async function loadDisplays(throwOnError=false){
   options($("display"),items,sel);options($("wizDisplay"),items,sel);
   $("display").disabled=!items.length;displayReady=!!items.length;displaysLoaded=true;
   $("displayHint").textContent=t(items.length?(items.length+" จอพร้อมใช้"):"ไม่พบจอภาพ");
- }catch(e){$("displayHint").textContent=t("ไม่พบจอภาพ");if(throwOnError)throw e}
+  if(state)renderStatus(state);
+ }catch(e){$("displayHint").textContent=t("ไม่พบจอภาพ");if(state)renderStatus(state);if(throwOnError)throw e}
 }
 $("reloadDisplays").onclick=()=>run(()=>loadDisplays(true),$("reloadDisplays"));
 function syncPreset(){
@@ -916,7 +924,7 @@ function screenPayload(overrides={}){const sc=state?.config?.screen||{};return {
 async function loadWindowSources(){
  const r=await api("/api/screen/sources").catch(()=>({windows:[]}));
  const curHwnd=String(state?.config?.screen?.target_hwnd||"");
- const opts=(r.windows||[]).map(w=>{const o=document.createElement("option");o.value=w.hwnd;o.textContent=w.title+" ("+w.exe_name+")";o.dataset.exe=w.exe_name;o.dataset.title=w.title;o.dataset.dpi=w.dpi||0;o.setAttribute("data-no-i18n","");return o});
+ const opts=(r.windows||[]).map(w=>{const o=document.createElement("option");o.value=w.hwnd;o.textContent=w.title+" ("+w.exe_name+")";o.dataset.exe=w.exe_name;o.dataset.title=w.title;o.dataset.dpi=w.dpi||0;o.dataset.display=w.display_id||"";o.setAttribute("data-no-i18n","");return o});
  $("targetWindow").replaceChildren(...opts);
  if(curHwnd&&[...$("targetWindow").options].some(o=>o.value===curHwnd))$("targetWindow").value=curHwnd;
 }
@@ -952,12 +960,13 @@ $("copyDeckUrlBtn").onclick=()=>run(async()=>{await navigator.clipboard.writeTex
 $("preflightBtn").onclick=()=>run(async()=>{const r=await api("/api/preflight/live");const issues=[];if(r.mic_clipping)issues.push(t("ไมค์คลิป"));if(!r.panic_clear)issues.push(t("Panic เปิดอยู่"));if(r.sensitive_windows?.length)issues.push(t("พบหน้าต่างอ่อนไหว "+r.sensitive_windows.length));const cMap={"h264-gpu-0copy":"H.264 GPU Zero-Copy","hevc-gpu-0copy":"HEVC GPU Zero-Copy","h264-hw":"H.264 HW","hevc-hw":"HEVC HW","jpeg":"JPEG"};const cLbl=cMap[r.video_codec]||r.video_codec||"JPEG";$("preflightOut").textContent=issues.length?t("ควรตรวจ: "+issues.join(" · ")):(t("พร้อมไลฟ์")+" · "+cLbl+" · OBS Bridge: "+t(r.obs_bridge_paired?"จับคู่แล้ว":"ยังไม่จับคู่"))},$("preflightBtn"));
 
 /* Privacy Mask & Crop Canvas */
-let dragStart=null,dragCur=null,previewBlobUrl=null,previewBaseImg=null;const cv=$("sourceDrawCanvas");
+let dragStart=null,dragCur=null,previewBlobUrl=null,previewBaseImg=null,previewSrcW=0,previewSrcH=0;const cv=$("sourceDrawCanvas");
 function redrawPreviewCanvas(){
  if(!previewBaseImg||cv.hidden)return;const ctx=cv.getContext("2d");ctx.clearRect(0,0,cv.width,cv.height);ctx.drawImage(previewBaseImg,0,0);
+ const sx=previewSrcW>0?cv.width/previewSrcW:1,sy=previewSrcH>0?cv.height/previewSrcH:1;
  const masks=state?.config?.screen?.privacy_masks||[];ctx.fillStyle="rgba(9,12,18,0.88)";ctx.strokeStyle="#ef4444";ctx.lineWidth=2;
- for(const m of masks){ctx.fillRect(m.x,m.y,m.w,m.h);ctx.strokeRect(m.x,m.y,m.w,m.h)}
- if(state?.config?.screen?.source_kind==="region"&&state.config.screen.region){const rg=state.config.screen.region;ctx.strokeStyle="#22c55e";ctx.lineWidth=3;ctx.setLineDash([8,6]);ctx.strokeRect(rg.x,rg.y,rg.w,rg.h);ctx.setLineDash([])}
+ for(const m of masks){ctx.fillRect(m.x*sx,m.y*sy,m.w*sx,m.h*sy);ctx.strokeRect(m.x*sx,m.y*sy,m.w*sx,m.h*sy)}
+ if(state?.config?.screen?.source_kind==="region"&&state.config.screen.region){const rg=state.config.screen.region;ctx.strokeStyle="#22c55e";ctx.lineWidth=3;ctx.setLineDash([8,6]);ctx.strokeRect(rg.x*sx,rg.y*sy,rg.w*sx,rg.h*sy);ctx.setLineDash([])}
  if(dragStart&&dragCur){const x=Math.min(dragStart.x,dragCur.x),y=Math.min(dragStart.y,dragCur.y),w=Math.abs(dragCur.x-dragStart.x),h=Math.abs(dragCur.y-dragStart.y),c=$("drawMode").value==="crop";ctx.fillStyle=c?"rgba(34,197,94,0.18)":"rgba(220,38,38,0.28)";ctx.strokeStyle=c?"#22c55e":"#ef4444";ctx.lineWidth=2;ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h)}
 }
 function renderMaskList(){
@@ -968,12 +977,26 @@ function renderMaskList(){
 }
 $("undoMaskBtn").onclick=()=>run(async()=>{const masks=state?.config?.screen?.privacy_masks||[];if(!masks.length)return;await api("/api/screen/config",screenPayload({privacy_masks:masks.slice(0,-1)}));await refresh(true);renderMaskList();redrawPreviewCanvas();toast("ย้อนกรอบล่าสุด","ok")});
 $("reqScreenPreviewBtn").onclick=()=>run(async()=>{
- const d=$("display").value;if(!d)throw Error("เลือกหน้าจอก่อน");
- const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...state.config.screen,display:d})});
- if(!res.ok)throw Error("ดูตัวอย่างไม่ได้");
+ if(!displayReady)await loadDisplays(true);
+ const kind=$("captureKind").value||"display";
+ let payload={...(state?.config?.screen||{}),display:$("display").value,source_kind:"display",region:null};
+ if(kind==="window"){
+  if(!$("targetWindow").options.length)await loadWindowSources();
+  const wo=$("targetWindow").selectedOptions[0];
+  if(!wo||!Number(wo.value))throw Error("เลือกหน้าต่างที่เปิดอยู่");
+  payload={...payload,display:wo.dataset.display||$("display").value,source_kind:"window",target_hwnd:Number(wo.value),target_exe:wo.dataset.exe||"",target_title:wo.dataset.title||"",target_dpi:Number(wo.dataset.dpi||0)};
+ }else if(!payload.display){
+  throw Error("เลือกหน้าจอก่อน");
+ }
+ const empty=$("screenPreviewEmpty");
+ if(cv.hidden){empty.hidden=false;empty.textContent=t("กำลังจับภาพตัวอย่าง…")}
+ const res=await fetch("/api/screen/preview",{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(10000),cache:"no-store",body:JSON.stringify(payload)});
+ if(!res.ok){const err=await res.json().catch(()=>null);if(cv.hidden){empty.hidden=false;empty.textContent=t(err?.error||"ดูตัวอย่างไม่ได้")}throw Error(err?.error||"ดูตัวอย่างไม่ได้")}
+ const hdrW=Number(res.headers.get("X-PulseLune-Source-Width"))||0,hdrH=Number(res.headers.get("X-PulseLune-Source-Height"))||0;
  if(previewBlobUrl)URL.revokeObjectURL(previewBlobUrl);previewBlobUrl=URL.createObjectURL(await res.blob());
  const img=$("sourcePreviewImg");
- img.onload=()=>{previewBaseImg=img;cv.width=img.naturalWidth;cv.height=img.naturalHeight;cv.hidden=false;img.hidden=true;$("screenPreviewEmpty").hidden=true;$("drawTools").classList.remove("draw-tools-disabled");$("drawMode").disabled=false;$("clearMasksBtn").disabled=false;$("previewTime").textContent=t("จับภาพเมื่อ "+new Date().toLocaleTimeString());renderMaskList();redrawPreviewCanvas()};
+ img.onload=()=>{previewBaseImg=img;previewSrcW=hdrW||img.naturalWidth;previewSrcH=hdrH||img.naturalHeight;cv.width=img.naturalWidth;cv.height=img.naturalHeight;cv.hidden=false;img.hidden=true;empty.hidden=true;$("drawTools").classList.remove("draw-tools-disabled");$("drawMode").disabled=false;$("clearMasksBtn").disabled=false;$("previewTime").textContent=t("จับภาพเมื่อ "+new Date().toLocaleTimeString());renderMaskList();redrawPreviewCanvas()};
+ img.onerror=()=>{toast("ดูตัวอย่างไม่ได้","bad")};
  img.src=previewBlobUrl;
 },$("reqScreenPreviewBtn"));
 function cvPt(e){const r=cv.getBoundingClientRect();return {x:Math.max(0,Math.min(cv.width,Math.round((e.clientX-r.left)*cv.width/r.width))),y:Math.max(0,Math.min(cv.height,Math.round((e.clientY-r.top)*cv.height/r.height)))}}
@@ -983,11 +1006,13 @@ cv.onpointercancel=()=>{dragStart=null;dragCur=null;redrawPreviewCanvas()};
 cv.onpointerup=e=>{
  if(!dragStart)return;const end=cvPt(e),x=Math.min(dragStart.x,end.x),y=Math.min(dragStart.y,end.y),w=Math.abs(end.x-dragStart.x),h=Math.abs(end.y-dragStart.y);dragStart=null;dragCur=null;
  if(w<20||h<20){redrawPreviewCanvas();return}
- run(async()=>{if($("drawMode").value==="crop"){await api("/api/screen/config",screenPayload({source_kind:"region",region:{x,y,w,h}}));toast("ตั้งกรอบ Crop แล้ว","ok")}else{await api("/api/screen/config",screenPayload({privacy_masks:[...(state.config.screen.privacy_masks||[]),{x,y,w,h,label:"mask"}]}));toast("เพิ่มกรอบปิดบังแล้ว","ok")}await refresh(true);renderMaskList();redrawPreviewCanvas()});
+ const sx=previewSrcW>0?previewSrcW/cv.width:1,sy=previewSrcH>0?previewSrcH/cv.height:1;
+ const rx=Math.round(x*sx),ry=Math.round(y*sy),rw=Math.max(16,Math.round(w*sx)),rh=Math.max(16,Math.round(h*sy));
+ run(async()=>{if($("drawMode").value==="crop"){await api("/api/screen/config",screenPayload({source_kind:"region",region:{x:rx,y:ry,w:rw,h:rh}}));$("captureKind").value="region";$("windowPickWrap").hidden=true;toast("ตั้งกรอบ Crop แล้ว","ok")}else{await api("/api/screen/config",screenPayload({privacy_masks:[...(state.config.screen.privacy_masks||[]),{x:rx,y:ry,w:rw,h:rh,label:"mask"}]}));toast("เพิ่มกรอบปิดบังแล้ว","ok")}await refresh(true);updateRegionHint();renderMaskList();redrawPreviewCanvas()});
 };
 $("clearMasksBtn").onclick=()=>run(async()=>{if(!(await askConfirm("ล้างกรอบปิดบังทั้งหมด?",true)))return;await api("/api/screen/config",screenPayload({privacy_masks:[]}));await refresh(true);renderMaskList();redrawPreviewCanvas();toast("ล้างกรอบแล้ว","ok")});
 
-/* ---- v4.0.0: PulseLink-Style 4-Bus Vertical Console & Actionable Diagnostics ---- */
+/* ---- v4.0.1: PulseLink-Style 4-Bus Vertical Console & Actionable Diagnostics ---- */
 const CHANNELS=[["game","เกม","var(--accent)"],["chat","แชต","#a8b6ca"],["music","เพลง","var(--warn)"],["mic","ไมค์","var(--live)"]];
 const busSlideTimers={};
 function queueBusVolume(key,pct){
@@ -1120,7 +1145,7 @@ function initForm(s){
  $("autoStart").checked=c.auto_start;$("standby").checked=c.obs_auto_standby;$("returnAudio").checked=c.return_enabled;$("returnEnableChk").checked=c.return_enabled;$("lite").checked=!!c.lite_mode;$("advancedMode").checked=!!c.advanced_mode;document.documentElement.classList.toggle("adv-on",!!c.advanced_mode);applyLiteMode(!!c.lite_mode);
  if($("qpWifi")){$("qpWifi").classList.toggle("active",c.network_mode==="wifi"||c.network_mode==="auto");$("qpLan").classList.toggle("active",c.network_mode==="lan");$("qpEco").classList.toggle("active",!!c.lite_mode&&!!c.obs_auto_standby)}
  options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(s.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],c.camera.device_sym_link||"");
- const cam=c.camera;$("cameraEnabled").checked=cam.enabled;$("cameraSize").value=cam.width+"x"+cam.height;$("cameraFps").value=String(cam.fps);$("mirror").checked=cam.mirror;$("privacy").checked=cam.privacy_muted;
+ const cam=c.camera;$("cameraEnabled").checked=cam.enabled;$("cameraSize").value=cam.width+"x"+cam.height;$("cameraFps").value=String(cam.fps);$("mirror").checked=cam.mirror;$("privacy").checked=cam.privacy_muted;syncCamMirror();
  if(!dirty.privacy){const ps=c.privacy_shield||{};$("psEnabled").checked=ps.enabled!==false;$("psAutoSensitive").checked=ps.auto_detect_sensitive!==false;$("psKeywords").value=(ps.custom_keywords||[]).join(", ")}
  const profiles=(c.profiles||[]).map(p=>({value:p.id,label:c.lang==="en"?(p.name_en||p.name_th):(p.name_th||p.name_en)}));
  options($("profile"),profiles,c.active_profile);options($("gameProfile"),profiles,c.active_profile);
@@ -1131,18 +1156,22 @@ function initForm(s){
 function setReadyChip(id,txtId,cls,txt){$(id).className="ready-chip "+cls;$(txtId).textContent=t(txt)}
 function renderStatus(s){
  const sc=s.screen,conn=!!sc.connected,live=!!(sc.active&&conn&&sc.frames>0&&!sc.error);
- const ip=s.companion.lan_ip,port=s.config.web_port||48280,tIp=(s.config.target_ip||"auto").trim(),hasIp=tIp!=="auto"&&tIp!=="";
+ const adaptation=(sc.slots||[]).find(slot=>slot.source_id==="primary"&&slot.connected);
+ const adapting=live&&s.config.screen.adaptive&&adaptation&&["network_congestion","network_recovery"].includes(adaptation.reason);
+ $("adaptiveStatus").hidden=!adapting;
+ if(adapting)$("adaptiveStatus").textContent=t(adaptation.reason==="network_recovery"?"เครือข่ายฟื้นตัว กำลังคืนคุณภาพอย่างค่อยเป็นค่อยไป":"เครือข่ายส่งไม่ทัน กำลังลดภาระชั่วคราว")+" · "+t("ระดับบิตเรต")+" "+adaptation.bitrate_percent+"% · "+sc.width+"×"+sc.height+" · "+s.config.screen.fps+" FPS";
+ const ip=s.companion.lan_ip,port=s.config.web_port||48380,tIp=(s.config.target_ip||"auto").trim(),hasIp=tIp!=="auto"&&tIp!=="";
  const cMap={"h264-gpu-0copy":"H.264 0C","hevc-gpu-0copy":"HEVC 0C","h264-hw":"HW H.264","hevc-hw":"HW HEVC","jpeg":"JPEG"};
  const codecStr=cMap[sc.video_codec]||"JPEG",trStr=sc.video_transport_active==="udp-fec"?"UDP+FEC":"TCP";
  $("connectionPill").className="pill"+(sc.error?" err":live?" live":conn?" live":sc.active?" warn":"");
  $("connectionText").textContent=t(sc.error?"ตรวจการแชร์":live?"กำลังไลฟ์":sc.active?"รอ OBS":conn?"เชื่อมต่อแล้ว":"ยังไม่เชื่อมต่อ");
  $("pillCodec").textContent=codecStr+" · "+trStr;
- $("pillFps").textContent=(live?sc.fps:0)+" fps";
+ $("pillFps").textContent=(live?Number(sc.fps||0).toFixed(1):"0")+" fps";
  $("pillMbps").textContent=(live?(sc.kbps/1000).toFixed(1):"0.0")+" Mbps";
  $("ovTarget").textContent=hasIp?tIp:t("ยังไม่เลือก");
  $("screenHostDisplay").textContent=hasIp?tIp:t("ยังไม่เลือก");
  $("screenHostProto").textContent=trStr+" · "+port;
- $("ovVideo").textContent=live?(sc.width+"×"+sc.height+" @ "+sc.fps):t(sc.active?"รอ OBS…":"พักอยู่");
+ $("ovVideo").textContent=live?(sc.width+"×"+sc.height+" @ "+Number(sc.fps||0).toFixed(1)):t(sc.active?"รอ OBS…":"พักอยู่");
  $("ovTransport").textContent=codecStr+" · "+trStr;
  $("ovSelfIp").textContent=ip||"—";
  $("ovSubtitle").textContent=live?t("กำลังส่งภาพและเสียงไปที่ "+tIp):!hasIp?t("เลือกเครื่องสตรีมด้านล่างเพื่อเริ่มใช้งาน"):conn?t("พร้อมเริ่มแชร์ไปยัง "+tIp):t("ยังไม่เชื่อมต่อ");
@@ -1153,17 +1182,19 @@ function renderStatus(s){
  if(!displayReady)$("startDisabledReason").textContent=t("ไม่พบจอภาพ");
  $("screenStatus").textContent=sc.error||(live?t("กำลังส่งไปยัง "+tIp):sc.active?t("รอ OBS ("+tIp+") ต่อเข้าที่ "+(ip||"IP")+":"+port):t("เลือกจอและเริ่มส่งภาพเข้า OBS"));
  const resLbl=WIDTH_TO_P[+$("width").value]||($("width").value+" px");
- $("captureTag").textContent=live?(sc.width+"×"+sc.height+" · "+sc.fps+" fps"):t("สูงสุด "+resLbl+" · "+$("fps").value+" fps");
+ $("captureTag").textContent=live?(sc.width+"×"+sc.height+" · "+Number(sc.fps||0).toFixed(1)+" fps"):t("สูงสุด "+resLbl+" · "+$("fps").value+" fps");
  $("modeTag").textContent=({lan:"LAN",wifi:"Wi-Fi"})[s.companion.detected_link_type]||"LAN/Wi-Fi";
  $("gameIp").textContent=$("netIp").textContent=$("ovGameIpInline").textContent=ip||"—";$("port").textContent=port;$("hostName").textContent=s.companion.hostname||"—";
  $("deckUrl").textContent=ip?("http://"+ip+":"+port+"/deck"):"http://127.0.0.1:"+port+"/deck";
- $("version").textContent=$("railVer").textContent="v"+(s.version||"4.0.0");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"4.0.5");
  $("audioStream").querySelector("span").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
  $("audioStream").className=s.streaming?"btn lg danger":"btn lg live-btn";
  $("undoProfile").disabled=!s.can_undo;
  const hasMic=!!s.config.mic_device_id;
  const camOk=!!(s.config.camera.enabled&&!s.config.camera.privacy_muted);
  $("previewButton").disabled=!camOk;
+ if(previewOn&&!camOk)togglePreview(false);
+ if(previewOn&&$("preview").hidden&&s.camera_status?.last_error){$("camPreviewEmpty").hidden=false;$("camPreviewEmpty").textContent=t(s.camera_status.last_error)}
  $("cameraHealth").hidden=!camOk&&!s.camera_status?.last_error;
  $("cameraHealth").textContent=s.camera_status?.last_error||(!camOk?t("เปิดกล้องและปิดโหมดซ่อนภาพก่อนดูตัวอย่าง"):t(s.camera_status?.active?"กล้องทำงาน":"กล้องพักอยู่"));
  const heldPriv=!!s.audio_capabilities?.app_audio_held_for_privacy;$("audioCapability").hidden=!heldPriv;
@@ -1209,7 +1240,10 @@ function renderStatus(s){
  }
  $("screenStats").hidden=!live;
  if(live){
-  $("actualSize").textContent=sc.width+"×"+sc.height;$("actualFps").textContent=sc.fps+" fps";$("actualRate").textContent=(sc.kbps/1000).toFixed(1)+" Mbps";$("actualQuality").textContent=codecStr;$("shieldCount").textContent=String(sc.privacy_shield_hits||0);
+  $("actualSize").textContent=sc.width+"×"+sc.height;$("actualFps").textContent=Number(sc.fps||0).toFixed(1)+" fps";$("actualRate").textContent=(sc.kbps/1000).toFixed(1)+" Mbps";$("actualQuality").textContent=codecStr;$("shieldCount").textContent=String(sc.privacy_shield_hits||0);
+  const fb=(sc.hw_fallback_reason||"").trim();
+  $("hwFallbackNote").hidden=!fb;
+  if(fb)$("hwFallbackNote").textContent="HW Fallback: "+fb;
   if(!window.__plSpark)window.__plSpark=[];window.__plSpark.push({fps:+sc.fps||0,mbps:(+sc.kbps||0)/1000});if(window.__plSpark.length>40)window.__plSpark.shift();
   const fm=Math.max(60,+$("fps").value||60);$("sparkMaxLbl").textContent=String(fm);const mm=Math.max(20,Math.ceil(Math.max(...window.__plSpark.map(x=>x.mbps),20)/5)*5);
   const pts=(a,f,m)=>a.map((v,i)=>`${(i/Math.max(1,a.length-1)*240).toFixed(1)},${(48-Math.min(1,f(v)/m)*42).toFixed(1)}`).join(" ");
@@ -1326,7 +1360,7 @@ $("profileName").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("createP
 $("renameProfileBtn").onclick=()=>run(async()=>{const id=$("profile").value,name=await askPrompt("เปลี่ยนชื่อ",profileLabel(id));if(!name)return;await api("/api/profile/rename",{id,name});await refresh(true);toast("เปลี่ยนชื่อโปรไฟล์แล้ว","ok")});
 $("deleteProfileBtn").onclick=()=>run(async()=>{if(!(await askConfirm("ลบโปรไฟล์นี้?",true)))return;await api("/api/profile/delete",{id:$("profile").value});await refresh(true);toast("ลบโปรไฟล์แล้ว","ok")});
 
-/* ---- v4.0.0: Instant Mic Controls, Visual Gate Drag, PTT Bind & 2s Auto-Calibrate ---- */
+/* ---- v4.0.1: Instant Mic Controls, Visual Gate Drag, PTT Bind & 2s Auto-Calibrate ---- */
 let vadDragging=false,vadLiveTimer=null,vadSaveTimer=null,micBindActive=false,autoGateTimer=null;
 function clampDb(v,fb=-38){const n=Number(v);return Number.isFinite(n)?Math.max(-60,Math.min(0,Math.round(n*2)/2)):fb}
 function pushMicLive(patch){
@@ -1494,9 +1528,26 @@ $("qpLan").onclick=()=>run(async()=>{await api("/api/config",{network_mode:"lan"
 $("qpEco").onclick=()=>run(async()=>{await api("/api/config",{lite_mode:true,obs_auto_standby:true,dtx_silence_skip:true});applyLiteMode(true);await refresh(true);toast("บันทึกตั้งค่าแล้ว","ok")});
 $("advancedMode").onchange=()=>run(async()=>{const on=$("advancedMode").checked;document.documentElement.classList.toggle("adv-on",on);await api("/api/config",{advanced_mode:on});toast("บันทึกตั้งค่าแล้ว","ok")});
 
-async function saveCameraInstant(){const [w,h]=$("cameraSize").value.split("x").map(Number);await api("/api/config",{camera:{...state.config.camera,enabled:$("cameraEnabled").checked,device_sym_link:$("cameraDevice").value,width:w,height:h,fps:+$("cameraFps").value,mirror:$("mirror").checked,privacy_muted:$("privacy").checked}});if((!$("cameraEnabled").checked||$("privacy").checked)&&previewOn)togglePreview(false);await refresh(false);toast("บันทึกกล้องแล้ว","ok")}
+function syncCamMirror(){const img=$("preview");if(img)img.style.transform=$("mirror")?.checked?"scaleX(-1)":""}
+async function saveCameraInstant(){const [w,h]=$("cameraSize").value.split("x").map(Number);await api("/api/config",{camera:{...state.config.camera,enabled:$("cameraEnabled").checked,device_sym_link:$("cameraDevice").value,width:w,height:h,fps:+$("cameraFps").value,mirror:$("mirror").checked,privacy_muted:$("privacy").checked}});syncCamMirror();if((!$("cameraEnabled").checked||$("privacy").checked)&&previewOn)togglePreview(false);await refresh(false);toast("บันทึกกล้องแล้ว","ok")}
 for(const id of ["cameraEnabled","cameraDevice","cameraSize","cameraFps","mirror","privacy"])$(id).onchange=()=>run(saveCameraInstant);
-function togglePreview(on){previewOn=on;$("preview").hidden=!on;$("camPreviewEmpty").hidden=on;if(on){$("preview").src="/api/cam/preview?t="+Date.now()}else{$("preview").removeAttribute("src")}$("previewButton").textContent=t(on?"ปิดตัวอย่าง":"เปิดตัวอย่าง")}
+function togglePreview(on,reason){
+ const img=$("preview"),empty=$("camPreviewEmpty"),btn=$("previewButton");
+ const camOk=!!(state?.config?.camera?.enabled&&!state?.config?.camera?.privacy_muted);
+ previewOn=!!on;
+ if(on){
+  btn.textContent=t("ปิดตัวอย่าง");
+  img.hidden=true;empty.hidden=false;empty.textContent=t("กำลังเปิดกล้อง…");
+  syncCamMirror();
+  img.onload=()=>{if(!previewOn)return;img.hidden=false;empty.hidden=true};
+  img.onerror=()=>{if(!previewOn)return;const errMsg=state?.camera_status?.last_error||"เปิดตัวอย่างกล้องไม่สำเร็จ";togglePreview(false,errMsg);toast(errMsg,"bad")};
+  img.src="/api/cam/preview?t="+Date.now();
+ }else{
+  img.onload=null;img.onerror=null;img.removeAttribute("src");img.hidden=true;
+  empty.hidden=false;empty.textContent=t(reason||(!camOk?"เปิดกล้องและปิดโหมดซ่อนภาพก่อนดูตัวอย่าง":"กล้องพักอยู่ — กด \"เปิดตัวอย่าง\" เพื่อเช็กภาพ"));
+  btn.textContent=t("เปิดตัวอย่าง");
+ }
+}
 $("previewButton").onclick=()=>togglePreview(!previewOn);
 
 async function saveNetwork(){const ip=$("netTarget").value.trim();if(ip){if(!validIp(ip))throw Error("กรุณาระบุ IPv4 เช่น 192.168.1.50");checkNotSelfIp(ip)}await api("/api/config",{target_ip:ip||"auto",network_mode:$("netMode").value,fec_enabled:$("fec").checked,frame_ms:+$("frameMs").value});$("target").value=ip;dirty.network=dirty.screen=false;updateDirtyBar();await refresh(false);toast("บันทึกเครือข่ายแล้ว","ok")}
@@ -1610,7 +1661,7 @@ $("probeHwBtn").onclick=()=>run(async()=>{
  const hwOk=(r.codecs||[]).some(x=>x.detected_hw_mft||x.benchmarked);
  $("hwDiagCard").hidden=false;$("rawDiagDetails").hidden=false;
  $("hwDiagText").textContent=g;$("hwDiagBadge").textContent=t(hwOk?"พร้อมใช้":"พอใช้");$("hwDiagBadge").className="badge "+(hwOk?"ok":"warn");
- $("hwProbeSummary").textContent=g+" — "+(r.codecs||[]).map(x=>x.codec+":"+(x.benchmarked?x.benchmark_ms+"ms":x.detected_hw_mft?"OK":"—")).join(" · ");
+ $("hwProbeSummary").textContent=g+" — "+(r.codecs||[]).map(x=>x.codec+":"+(x.benchmarked?x.benchmark_ms+"ms":x.probe_error?("FAIL("+x.probe_error+")"):x.detected_hw_mft?"DETECTED":"—")).join(" · ");
  if(hwOk)$("applyRecBtn").hidden=false;
 },$("probeHwBtn"));
 let lastNetScore=0,lastNetLoss=0;

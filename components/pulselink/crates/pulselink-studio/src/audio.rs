@@ -681,15 +681,19 @@ impl CaptureRing {
     }
 
     fn push_stereo(&mut self, data: &[f32]) {
-        // Tight 30 ms cap (trims smoothly to 10 ms) — stops 40-80 ms persistent ring backlog!
+        // Keep complete stereo frames, including when a delayed capture wake delivers a large batch.
+        let data = &data[..data.len() & !1];
         let max_len = (SAMPLE_RATE as usize * 30 / 1000) * 2;
         let trim_to = (SAMPLE_RATE as usize * 10 / 1000) * 2;
         if self.samples.len() + data.len() > max_len {
             let drop_count = (self.samples.len() + data.len()).saturating_sub(trim_to);
-            let actual = (drop_count & !1).min(self.samples.len());
+            let actual = drop_count.min(self.samples.len());
             self.samples.drain(..actual);
+            // The newest batch can exceed the entire cap; discard its stale prefix too.
+            self.samples.extend(data[drop_count - actual..].iter().copied());
+        } else {
+            self.samples.extend(data.iter().copied());
         }
-        self.samples.extend(data.iter().copied());
     }
 }
 
@@ -1127,6 +1131,81 @@ mod privacy_gate_tests {
         let state = SharedState::new(cfg);
         let (topo, _) = compute_bus_topology(&state);
         assert!(matches!(topo, BusTopology::ExcludeSingleGame(_)));
+    }
+}
+
+#[cfg(test)]
+mod audio_queue_tests {
+    use super::*;
+
+    #[test]
+    fn capture_ring_oversized_batch_retains_only_newest_ten_ms() {
+        let mut ring = CaptureRing::new(1.0);
+        let old: Vec<f32> = (0..480).map(|i| i as f32).collect();
+        let batch: Vec<f32> = (480..4320).map(|i| i as f32).collect();
+        ring.push_stereo(&old);
+        ring.push_stereo(&batch);
+        let trim_to = (SAMPLE_RATE as usize * 10 / 1000) * 2;
+        assert_eq!(ring.samples.len(), trim_to);
+        assert_eq!(ring.samples.iter().copied().collect::<Vec<_>>(), batch[batch.len() - trim_to..]);
+    }
+
+    #[test]
+    fn capture_ring_preserves_stereo_at_cap_and_trims_oldest_on_overflow() {
+        let mut ring = CaptureRing::new(1.0);
+        let max_len = (SAMPLE_RATE as usize * 30 / 1000) * 2;
+        let trim_to = (SAMPLE_RATE as usize * 10 / 1000) * 2;
+        let data: Vec<f32> = (0..max_len + 2).map(|i| i as f32).collect();
+        ring.push_stereo(&data[..max_len]);
+        assert_eq!(ring.samples.len(), max_len);
+        ring.push_stereo(&data[max_len..]);
+        assert_eq!(ring.samples.len(), trim_to);
+        assert_eq!(ring.samples.front().copied(), Some((max_len + 2 - trim_to) as f32));
+        assert_eq!(ring.samples.back().copied(), Some((max_len + 1) as f32));
+        assert_eq!(ring.samples.len() % 2, 0);
+        ring.push_stereo(&[5000.0, 5001.0, 5002.0]);
+        assert_eq!(ring.samples.back().copied(), Some(5001.0));
+        assert_eq!(ring.samples.len() % 2, 0);
+    }
+
+    fn push_return_pcm(jitter: &mut JitterFecReceiver, seq: u32) {
+        let mut packet = Vec::new();
+        encode_pcm_packet(BUS_RETURN, 2, seq, &[0.25; 480], &mut packet);
+        let header = PacketHeader::decode(&packet).unwrap();
+        jitter.push_packet(header, &packet[HEADER_SIZE..]);
+    }
+
+    #[test]
+    fn return_drain_continues_past_lost_packet_without_new_datagram() {
+        let mut jitter = JitterFecReceiver::new(5);
+        for seq in [0, 2, 3] {
+            push_return_pcm(&mut jitter, seq);
+        }
+        let mut pcm = Vec::new();
+        assert_eq!(pop_ready_return_frame(&mut jitter, 3, &mut pcm), Some(2));
+        assert_eq!(jitter.packets_lost, 0);
+        assert_eq!(pop_ready_return_frame(&mut jitter, 3, &mut pcm), Some(2));
+        assert_eq!(jitter.packets_lost, 1);
+        assert_eq!(pcm.len(), 960);
+        assert_eq!(pop_ready_return_frame(&mut jitter, 3, &mut pcm), None);
+        assert_eq!(jitter.packets_lost, 1);
+    }
+
+    #[test]
+    fn return_drain_handles_loss_across_sequence_wrap_and_keeps_target_delay() {
+        let mut jitter = JitterFecReceiver::new(5);
+        for seq in [u32::MAX - 1, 0, 1] {
+            push_return_pcm(&mut jitter, seq);
+        }
+        let mut pcm = Vec::new();
+        assert_eq!(pop_ready_return_frame(&mut jitter, 1, &mut pcm), Some(2));
+        assert_eq!(pop_ready_return_frame(&mut jitter, 1, &mut pcm), Some(2));
+        assert_eq!(jitter.packets_lost, 1);
+        assert_eq!(pop_ready_return_frame(&mut jitter, 1, &mut pcm), None);
+        assert_eq!(jitter.buffered_frames(1), 0);
+        push_return_pcm(&mut jitter, 2);
+        assert_eq!(pop_ready_return_frame(&mut jitter, 2, &mut pcm), Some(2));
+        assert_eq!(pop_ready_return_frame(&mut jitter, 2, &mut pcm), None);
     }
 }
 
@@ -2191,6 +2270,23 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
     }
 }
 
+fn pop_ready_return_frame(
+    jitter: &mut JitterFecReceiver,
+    latest_seq: u32,
+    pcm: &mut Vec<u8>,
+) -> Option<u8> {
+    loop {
+        let lost_before = jitter.packets_lost;
+        if let Some(channels) = jitter.pop_frame_into(latest_seq, pcm) {
+            return Some(channels);
+        }
+        // A missing frame advances the playhead; keep draining ready audio in this wake.
+        if jitter.packets_lost == lost_before {
+            return None;
+        }
+    }
+}
+
 /// Zero-idle Audio Return Receiver (UDP 48203): plays OBS Alerts / TTS / Browser Source audio
 /// directly into Gaming PC headphones via on-demand WASAPI render.
 /// - Sleeps in kernel `recv_from` when silent (`0.000%` CPU).
@@ -2287,7 +2383,7 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
                 }
                 jitter.push_packet(hdr, payload);
 
-                while let Some(ch) = jitter.pop_frame_into(latest_seq, &mut pcm_scratch) {
+                while let Some(ch) = pop_ready_return_frame(&mut jitter, latest_seq, &mut pcm_scratch) {
                     let gain = if cached_muted {
                         0.0
                     } else {

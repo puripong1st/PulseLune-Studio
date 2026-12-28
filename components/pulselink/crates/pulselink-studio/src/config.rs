@@ -1,7 +1,7 @@
 use pulselink_dsp::{AutoDuckConfig, CueKind, MicDspConfig, MicInputMode};
 use pulselink_proto::{
     DEFAULT_CHAT_PORT, DEFAULT_GAME_PORT, DEFAULT_MIC_PORT, DEFAULT_MUSIC_PORT,
-    DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT,
+    DEFAULT_RETURN_PORT, DEFAULT_WEB_PORT, LEGACY_WEB_PORT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const SETTINGS_SCHEMA: u32 = 4;
+pub const SETTINGS_SCHEMA: u32 = 5;
 pub const GITHUB_REPO: &str = "puripong1st/PulseLune-Studio";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -719,8 +719,8 @@ impl StudioConfig {
         }
         std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("PulseLink.json")))
-            .unwrap_or_else(|| PathBuf::from("PulseLink.json"))
+            .and_then(|p| p.parent().map(|d| d.join("PulseLune.json")))
+            .unwrap_or_else(|| PathBuf::from("PulseLune.json"))
     }
 
     fn legacy_config_path() -> Option<PathBuf> {
@@ -773,8 +773,12 @@ impl StudioConfig {
                         if cfg.mic_port == 48202 { cfg.mic_port = DEFAULT_MIC_PORT; }
                         if cfg.return_port == 48203 { cfg.return_port = DEFAULT_RETURN_PORT; }
                         if cfg.music_port == 48204 { cfg.music_port = DEFAULT_MUSIC_PORT; }
-                        cfg.settings_schema = SETTINGS_SCHEMA;
-                        let _ = cfg.save();
+                    }
+                    if cfg.migrate_legacy_ports() {
+                        // save_to preserves the original bytes before upgrading schema.
+                        if cfg.save().is_err() {
+                            eprintln!("[PulseLune] Could not save port migration; using migrated ports for this session only");
+                        }
                     }
                     return cfg;
                 }
@@ -790,6 +794,18 @@ impl StudioConfig {
             }
         }
         Self::default()
+    }
+
+    /// Migrate only the old defaults, retaining custom ports and every privacy setting.
+    fn migrate_legacy_ports(&mut self) -> bool {
+        if self.settings_schema >= SETTINGS_SCHEMA {
+            return false;
+        }
+        if self.web_port == LEGACY_WEB_PORT {
+            self.web_port = DEFAULT_WEB_PORT;
+        }
+        self.settings_schema = SETTINGS_SCHEMA;
+        true
     }
 
     pub fn route_for(&self, key: &str) -> AppRoute {
@@ -944,6 +960,7 @@ impl StudioConfig {
                 let backup = path.with_extension(match previous.settings_schema {
                     0 => "pre-0.4.json",
                     1 => "pre-0.4-audio.json",
+                    4 => "pre-4.0.1.json",
                     _ => "pre-0.5.json",
                 });
                 use std::io::Write;
@@ -1280,6 +1297,7 @@ pub struct UpdateInfo {
     pub latest_version: String,
     pub release_url: String,
     pub installer_url: String,
+    pub installer_name: String,
     pub sha256_url: String,
     pub message: String,
 }
@@ -1292,6 +1310,7 @@ impl Default for UpdateInfo {
             latest_version: String::new(),
             release_url: format!("https://github.com/{GITHUB_REPO}/releases/latest"),
             installer_url: String::new(),
+            installer_name: String::new(),
             sha256_url: String::new(),
             message: "Ready".to_string(),
         }
@@ -1614,6 +1633,55 @@ mod tests {
         assert_eq!(serde_json::to_value(&cfg).unwrap(), before);
         assert_eq!(std::fs::read(&path).unwrap(), b"{incomplete");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn legacy_web_port_migration_preserves_custom_ports_and_privacy() {
+        let mut cfg = StudioConfig::default();
+        cfg.settings_schema = 4;
+        cfg.web_port = LEGACY_WEB_PORT;
+        cfg.mic_muted = true;
+        cfg.panic_active = true;
+        cfg.private_audio_apps.insert("private.exe".into());
+        let mut expected = serde_json::to_value(&cfg).unwrap();
+        expected["settings_schema"] = SETTINGS_SCHEMA.into();
+        expected["web_port"] = DEFAULT_WEB_PORT.into();
+        assert!(cfg.migrate_legacy_ports());
+        assert_eq!(serde_json::to_value(&cfg).unwrap(), expected);
+        assert!(!cfg.migrate_legacy_ports());
+
+        cfg.settings_schema = 4;
+        cfg.web_port = 49180;
+        assert!(cfg.migrate_legacy_ports());
+        assert_eq!(cfg.web_port, 49180);
+        cfg.settings_schema = SETTINGS_SCHEMA + 1;
+        cfg.web_port = LEGACY_WEB_PORT;
+        assert!(!cfg.migrate_legacy_ports());
+        assert_eq!(cfg.web_port, LEGACY_WEB_PORT);
+    }
+
+    #[test]
+    fn schema_four_port_migration_preserves_recovery_bytes() {
+        let path = std::env::temp_dir().join(format!("pulselune-http-migration-{}.json", std::process::id()));
+        let backup = path.with_extension("pre-4.0.1.json");
+        let _ = std::fs::remove_file(&backup);
+        let mut cfg = StudioConfig::default();
+        cfg.settings_schema = 4;
+        cfg.web_port = LEGACY_WEB_PORT;
+        cfg.mic_muted = true;
+        let original = serde_json::to_vec(&cfg).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        assert!(cfg.migrate_legacy_ports());
+        cfg.save_to(&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+        let saved: StudioConfig = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.web_port, DEFAULT_WEB_PORT);
+        assert!(saved.mic_muted);
+        cfg.game_volume_pct = 70.0;
+        cfg.save_to(&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(backup).unwrap();
     }
 
     #[test]

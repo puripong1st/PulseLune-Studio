@@ -67,15 +67,21 @@ pub unsafe fn probe_hevc_dxva_on_device(dev: &ID3D11Device) -> bool {
     false
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ZeroCopyFrame {
+    pub slot: usize,
+    pub shared_handle: u32,
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub enum ZeroCopySubmit {
     Ready {
-        slot: usize,
-        shared_handle: u32,
-        generation: u64,
-        width: u32,
-        height: u32,
+        frame: ZeroCopyFrame,
+        completed_pending: Option<ZeroCopyFrame>,
     },
-    /// GPU ring is currently busy (rare backpressure) — caller skips frame cleanly.
+    /// GPU blit is still in flight on the fence query — caller defers publish until complete.
     Deferred,
 }
 
@@ -91,6 +97,7 @@ pub struct D3D11ZeroCopy {
     handles: [u32; SHARED_SLOT_COUNT],
     queries: [ID3D11Query; SHARED_SLOT_COUNT],
     slot_pending: [bool; SHARED_SLOT_COUNT],
+    pending_frames: [Option<ZeroCopyFrame>; SHARED_SLOT_COUNT],
     input_view_cache: Vec<(usize, u32, ID3D11VideoProcessorInputView)>,
     next_slot: usize,
     generation: u64,
@@ -99,6 +106,8 @@ pub struct D3D11ZeroCopy {
     out_w: u32,
     out_h: u32,
     last_full_range: Option<bool>,
+    last_crop: Option<(u32, u32)>,
+    frame_interval_us: u64,
     reserved_mask: Arc<AtomicU32>,
 }
 
@@ -229,6 +238,7 @@ impl D3D11ZeroCopy {
                 handles,
                 queries: queries.try_into().map_err(|_| "Query ring init")?,
                 slot_pending: [false; SHARED_SLOT_COUNT],
+                pending_frames: [None; SHARED_SLOT_COUNT],
                 input_view_cache: Vec::with_capacity(16),
                 next_slot: 0,
                 generation,
@@ -237,6 +247,8 @@ impl D3D11ZeroCopy {
                 out_w: ow,
                 out_h: oh,
                 last_full_range: None,
+                last_crop: None,
+                frame_interval_us: 1_000_000 / (fps.max(1) as u64),
                 reserved_mask,
             })
         }
@@ -257,34 +269,52 @@ impl D3D11ZeroCopy {
         crop_h: u32,
         full_range: bool,
     ) -> Result<ZeroCopySubmit, String> {
-        let reserved = self.reserved_mask.load(Ordering::Acquire);
+        // Harvest any previously deferred GPU blit slots whose event query fence has completed
+        // (matching `moonlight-obs-main/src/stream/d3d11-zerocopy.cpp`).
+        let mut completed_pending: Option<ZeroCopyFrame> = None;
+        for idx in 0..SHARED_SLOT_COUNT {
+            if !self.slot_pending[idx] {
+                continue;
+            }
+            let mut done: i32 = 0;
+            let hr = unsafe {
+                self.context.GetData(
+                    &self.queries[idx],
+                    Some((&mut done as *mut i32).cast()),
+                    std::mem::size_of::<i32>() as u32,
+                    D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
+                )
+            };
+            if hr.is_ok() && done != 0 {
+                self.slot_pending[idx] = false;
+                if let Some(pf) = self.pending_frames[idx].take() {
+                    completed_pending = Some(pf);
+                }
+            }
+        }
+
+        let mut busy = self.reserved_mask.load(Ordering::Acquire);
+        if let Some(pf) = completed_pending {
+            busy |= 1u32 << pf.slot;
+        }
         let mut chosen = None;
         for off in 0..SHARED_SLOT_COUNT {
             let idx = (self.next_slot + off) % SHARED_SLOT_COUNT;
-            if (reserved & (1u32 << idx)) != 0 {
+            if (busy & (1u32 << idx)) != 0 || self.slot_pending[idx] {
                 continue;
-            }
-            if self.slot_pending[idx] {
-                let mut done: i32 = 0;
-                let hr = unsafe {
-                    self.context.GetData(
-                        &self.queries[idx],
-                        Some((&mut done as *mut i32).cast()),
-                        std::mem::size_of::<i32>() as u32,
-                        D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
-                    )
-                };
-                if hr.is_ok() && done != 0 {
-                    self.slot_pending[idx] = false;
-                } else {
-                    continue;
-                }
             }
             chosen = Some(idx);
             break;
         }
         let Some(slot) = chosen else {
-            return Ok(ZeroCopySubmit::Deferred);
+            return if let Some(frame) = completed_pending {
+                Ok(ZeroCopySubmit::Ready {
+                    frame,
+                    completed_pending: None,
+                })
+            } else {
+                Ok(ZeroCopySubmit::Deferred)
+            };
         };
         self.next_slot = (slot + 1) % SHARED_SLOT_COUNT;
 
@@ -304,22 +334,26 @@ impl D3D11ZeroCopy {
                 }
                 self.last_full_range = Some(full_range);
             }
-            let src_rect = RECT {
-                left: 0,
-                top: 0,
-                right: crop_w.min(self.in_w) as i32,
-                bottom: crop_h.min(self.in_h) as i32,
-            };
-            let dst_rect = RECT {
-                left: 0,
-                top: 0,
-                right: self.out_w as i32,
-                bottom: self.out_h as i32,
-            };
-            self.video_ctx
-                .VideoProcessorSetStreamSourceRect(&self.vp, 0, true, Some(&src_rect));
-            self.video_ctx
-                .VideoProcessorSetStreamDestRect(&self.vp, 0, true, Some(&dst_rect));
+            let crop_key = (crop_w.min(self.in_w), crop_h.min(self.in_h));
+            if self.last_crop != Some(crop_key) {
+                let src_rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: crop_key.0 as i32,
+                    bottom: crop_key.1 as i32,
+                };
+                let dst_rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: self.out_w as i32,
+                    bottom: self.out_h as i32,
+                };
+                self.video_ctx
+                    .VideoProcessorSetStreamSourceRect(&self.vp, 0, true, Some(&src_rect));
+                self.video_ctx
+                    .VideoProcessorSetStreamDestRect(&self.vp, 0, true, Some(&dst_rect));
+                self.last_crop = Some(crop_key);
+            }
 
             let key = src_tex.as_raw() as usize;
             let in_view = if let Some((_, _, v)) = self
@@ -375,14 +409,73 @@ impl D3D11ZeroCopy {
 
             self.context.End(&self.queries[slot]);
             self.context.Flush();
-            self.slot_pending[slot] = true;
 
-            Ok(ZeroCopySubmit::Ready {
+            // Prime fence once without DONOTFLUSH, then spin + short bounded poll (<= min(2 ms, frame/4))
+            // so OBS never samples a half-written texture (matching `moonlight-obs-main`).
+            let mut done: i32 = 0;
+            let mut hr_q = self.context.GetData(
+                &self.queries[slot],
+                Some((&mut done as *mut i32).cast()),
+                std::mem::size_of::<i32>() as u32,
+                0,
+            );
+            if hr_q.is_ok() && done == 0 {
+                for _ in 0..64 {
+                    std::hint::spin_loop();
+                    hr_q = self.context.GetData(
+                        &self.queries[slot],
+                        Some((&mut done as *mut i32).cast()),
+                        std::mem::size_of::<i32>() as u32,
+                        D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
+                    );
+                    if hr_q.is_err() || done != 0 {
+                        break;
+                    }
+                }
+            }
+            if hr_q.is_ok() && done == 0 {
+                let wait_cap_us = (self.frame_interval_us / 4).clamp(250, 2000);
+                let t0 = std::time::Instant::now();
+                while done == 0 && t0.elapsed().as_micros() < wait_cap_us as u128 {
+                    std::thread::yield_now();
+                    hr_q = self.context.GetData(
+                        &self.queries[slot],
+                        Some((&mut done as *mut i32).cast()),
+                        std::mem::size_of::<i32>() as u32,
+                        D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
+                    );
+                    if hr_q.is_err() {
+                        break;
+                    }
+                }
+            }
+            if hr_q.is_err() {
+                return Err("D3D11_QUERY_EVENT failed".into());
+            }
+
+            let cur_frame = ZeroCopyFrame {
                 slot,
                 shared_handle: self.handles[slot],
                 generation: self.generation,
                 width: self.out_w,
                 height: self.out_h,
+            };
+            if done == 0 {
+                self.slot_pending[slot] = true;
+                self.pending_frames[slot] = Some(cur_frame);
+                return if let Some(frame) = completed_pending {
+                    Ok(ZeroCopySubmit::Ready {
+                        frame,
+                        completed_pending: None,
+                    })
+                } else {
+                    Ok(ZeroCopySubmit::Deferred)
+                };
+            }
+
+            Ok(ZeroCopySubmit::Ready {
+                frame: cur_frame,
+                completed_pending,
             })
         }
     }

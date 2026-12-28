@@ -2253,7 +2253,7 @@ unsafe fn video_properties(screen: bool) -> *mut c_void {
     let port_prop = (api.obs_properties_add_int)(
         props,
         b"web_port\0".as_ptr() as *const c_char,
-        b"Control TCP Port (Default 48280)\0".as_ptr() as *const c_char,
+        b"Control TCP Port (Default 48380)\0".as_ptr() as *const c_char,
         1024,
         65535,
         1,
@@ -2275,6 +2275,23 @@ unsafe extern "C" fn cam_create(settings: *mut c_void, source: *mut c_void) -> *
     create_video_receiver(settings, source, false)
 }
 
+fn migrate_video_web_port(port: u16) -> u16 {
+    if port == pulselink_proto::LEGACY_WEB_PORT { DEFAULT_WEB_PORT } else { port }
+}
+
+unsafe fn read_video_web_port(settings: *mut c_void) -> u16 {
+    let Some(api) = OBS_API.get() else { return DEFAULT_WEB_PORT };
+    let old = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
+        .clamp(1024, 65535) as u16;
+    let port = migrate_video_web_port(old);
+    if old != port {
+        if let Some(set_int) = api.obs_data_set_int {
+            set_int(settings, b"web_port\0".as_ptr() as *const c_char, port as i64);
+        }
+    }
+    port
+}
+
 unsafe extern "C" fn screen_create(settings: *mut c_void, source: *mut c_void) -> *mut c_void {
     create_video_receiver(settings, source, true)
 }
@@ -2291,8 +2308,7 @@ unsafe fn create_video_receiver(settings: *mut c_void, source: *mut c_void, scre
         settings,
         b"sender_ip\0".as_ptr() as *const c_char,
     ));
-    let web_port = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
-        .clamp(1024, 65535) as u16;
+    let web_port = crate::read_video_web_port(settings);
     let source_id = if screen {
         pulselink_proto::normalize_source_id(&read_c_string((api.obs_data_get_string)(
             settings,
@@ -2339,8 +2355,7 @@ unsafe extern "C" fn cam_update(data: *mut c_void, settings: *mut c_void) {
         settings,
         b"sender_ip\0".as_ptr() as *const c_char,
     ));
-    let web_port = (api.obs_data_get_int)(settings, b"web_port\0".as_ptr() as *const c_char)
-        .clamp(1024, 65535) as u16;
+    let web_port = crate::read_video_web_port(settings);
 
     if let Ok(mut ip) = src.shared.sender_ip.lock() {
         *ip = sender_ip;
@@ -2400,22 +2415,92 @@ unsafe extern "C" fn cam_destroy(data: *mut c_void) {
 
 // ============================================================================
 // SOURCE 3 (FILTER): PulseLink Audio Return (OBS Alerts/TTS -> Gaming PC Headphones)
-// - Runs inline on OBS's audio thread: ZERO extra threads, ZERO per-frame heap allocs!
+// - PCM packetization runs inline; address discovery and QoS setup run on a parked worker.
 // - Built-in 1.5s DTX silence gate: 0% CPU & 0 kbps Wi-Fi when no alerts are playing!
 // ============================================================================
 
+struct ReturnTarget {
+    config: Mutex<(String, u16)>,
+    addr: Mutex<Option<SocketAddr>>,
+    stop: AtomicBool,
+    wake: Condvar,
+}
+
+impl ReturnTarget {
+    fn snapshot(&self, previous: Option<SocketAddr>) -> Option<SocketAddr> {
+        self.addr.try_lock().map(|addr| *addr).unwrap_or(previous)
+    }
+}
+
+fn run_return_target(target: Arc<ReturnTarget>, sock: Option<UdpSocket>) {
+    let mut current_addr = None;
+    let mut _qos: Option<QosFlowGuard> = None;
+    loop {
+        let (ip, port) = {
+            let cfg = target.config.lock().unwrap_or_else(|e| e.into_inner());
+            if target.stop.load(Ordering::Acquire) { break; }
+            (cfg.0.clone(), cfg.1)
+        };
+        let addr = resolve_target_ip(&ip).parse::<std::net::IpAddr>().ok()
+            .map(|ip| SocketAddr::new(ip, port));
+        if addr != current_addr {
+            _qos = sock.as_ref().and_then(|s| addr.map(|a|
+                QosFlowGuard::attach_udp(s, Some(a), QosTraffic::Voice)));
+            *target.addr.lock().unwrap_or_else(|e| e.into_inner()) = addr;
+            current_addr = addr;
+        }
+        let cfg = target.config.lock().unwrap_or_else(|e| e.into_inner());
+        if target.stop.load(Ordering::Acquire) { break; }
+        // An update during resolution must be handled without waiting for the timer.
+        if cfg.0 != ip || cfg.1 != port { continue; }
+        let _ = target.wake.wait_timeout(cfg, Duration::from_secs(2));
+    }
+}
+
+#[derive(Default)]
+struct ReturnResampler {
+    source_rate: u32,
+    phase: u64,
+    previous: Option<[f32; 2]>,
+}
+
+impl ReturnResampler {
+    fn append(&mut self, left: &[f32], right: &[f32], source_rate: u32, out: &mut Vec<f32>) {
+        if self.source_rate != source_rate {
+            *self = Self { source_rate, ..Self::default() };
+        }
+        if source_rate == SAMPLE_RATE {
+            for (&l, &r) in left.iter().zip(right) { out.extend_from_slice(&[l, r]); }
+            return;
+        }
+        for (&l, &r) in left.iter().zip(right) {
+            let current = [l, r];
+            if let Some(previous) = self.previous {
+                while self.phase <= SAMPLE_RATE as u64 {
+                    let frac = self.phase as f32 / SAMPLE_RATE as f32;
+                    out.push(previous[0] + (l - previous[0]) * frac);
+                    out.push(previous[1] + (r - previous[1]) * frac);
+                    self.phase += source_rate as u64;
+                }
+                self.phase -= SAMPLE_RATE as u64;
+            } else {
+                out.extend_from_slice(&current);
+                self.phase = source_rate as u64;
+            }
+            self.previous = Some(current);
+        }
+    }
+}
+
 struct ReturnFilterState {
     sock: Option<UdpSocket>,
-    _qos: Option<QosFlowGuard>,
-    target_ip_cfg: Mutex<String>,
-    target_port: AtomicU16,
+    target: Arc<ReturnTarget>,
+    target_worker: Option<JoinHandle<()>>,
     fec_auto: AtomicBool,
-    addr_dirty: AtomicBool,
-    cached_ip: String,
     cached_addr: Option<SocketAddr>,
     cached_obs_sr: u32,
     last_sr_check: Instant,
-    last_resolve: Instant,
+    resampler: ReturnResampler,
     seq: u32,
     silent_ms: u32,
     sent_dtx_end: bool,
@@ -2429,27 +2514,30 @@ struct ReturnFilterState {
 impl ReturnFilterState {
     fn new(target_ip: String, port: u16, fec_auto: bool) -> Self {
         let sock = UdpSocket::bind("0.0.0.0:0").ok();
-        let qos = if let Some(ref s) = sock {
+        if let Some(ref s) = sock {
             tune_video_udp_socket(s, 64 * 1024, 32 * 1024);
             let _ = s.set_nonblocking(true);
-            Some(QosFlowGuard::attach_udp(s, None, QosTraffic::Voice))
-        } else {
-            None
-        };
+        }
+        let target = Arc::new(ReturnTarget {
+            config: Mutex::new((target_ip, port)),
+            addr: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            wake: Condvar::new(),
+        });
+        let worker_target = target.clone();
+        let worker_sock = sock.as_ref().and_then(|s| s.try_clone().ok());
+        let target_worker = Some(thread::spawn(move || run_return_target(worker_target, worker_sock)));
         let metrics = ReturnFilterMetrics::new(port);
         register_return_filter(metrics.clone());
         Self {
             sock,
-            _qos: qos,
-            target_ip_cfg: Mutex::new(target_ip),
-            target_port: AtomicU16::new(port),
+            target,
+            target_worker,
             fec_auto: AtomicBool::new(fec_auto),
-            addr_dirty: AtomicBool::new(true),
-            cached_ip: String::new(),
             cached_addr: None,
             cached_obs_sr: SAMPLE_RATE,
             last_sr_check: Instant::now() - Duration::from_secs(10),
-            last_resolve: Instant::now() - Duration::from_secs(10),
+            resampler: ReturnResampler::default(),
             seq: 0,
             silent_ms: 2000,
             sent_dtx_end: true,
@@ -2462,26 +2550,20 @@ impl ReturnFilterState {
     }
 
     fn refresh_addr_if_needed(&mut self) -> Option<SocketAddr> {
-        let port = self.target_port.load(Ordering::Relaxed);
-        let dirty = self.addr_dirty.swap(false, Ordering::AcqRel);
-        // RT audio thread MUST remain lock-free & DNS-free: only try_lock and parse numeric IP!
-        if dirty || self.last_resolve.elapsed() >= Duration::from_secs(2) {
-            self.last_resolve = Instant::now();
-            if let Ok(g) = self.target_ip_cfg.try_lock() {
-                let ip = resolve_target_ip(&g);
-                if dirty || ip != self.cached_ip || self.cached_addr.map(|a| a.port()) != Some(port) {
-                    self.cached_ip = ip.clone();
-                    self.cached_addr = ip
-                        .parse::<std::net::IpAddr>()
-                        .ok()
-                        .map(|addr| SocketAddr::new(addr, port));
-                    if let (Some(ref s), Some(addr)) = (&self.sock, self.cached_addr) {
-                        self._qos = Some(QosFlowGuard::attach_udp(s, Some(addr), QosTraffic::Voice));
-                    }
-                }
-            }
-        }
+        // Never resolve discovery state or call qWave on the OBS audio callback.
+        self.cached_addr = self.target.snapshot(self.cached_addr);
         self.cached_addr
+    }
+}
+
+impl Drop for ReturnFilterState {
+    fn drop(&mut self) {
+        {
+            let _cfg = self.target.config.lock().unwrap_or_else(|e| e.into_inner());
+            self.target.stop.store(true, Ordering::Release);
+            self.target.wake.notify_all();
+        }
+        if let Some(worker) = self.target_worker.take() { let _ = worker.join(); }
     }
 }
 
@@ -2579,13 +2661,12 @@ unsafe extern "C" fn ret_update(data: *mut c_void, settings: *mut c_void) {
         .map(|f| f(settings, b"wifi_fec\0".as_ptr() as *const c_char))
         .unwrap_or(true);
 
-    if let Ok(mut g) = st.target_ip_cfg.lock() {
-        *g = target_ip;
+    if let Ok(mut g) = st.target.config.lock() {
+        *g = (target_ip, port);
+        st.target.wake.notify_all();
     }
-    st.target_port.store(port, Ordering::Relaxed);
     st.metrics.port.store(port, Ordering::Relaxed);
     st.fec_auto.store(fec, Ordering::Relaxed);
-    st.addr_dirty.store(true, Ordering::Release);
 }
 
 unsafe extern "C" fn ret_destroy(data: *mut c_void) {
@@ -2650,6 +2731,7 @@ unsafe extern "C" fn ret_filter_audio(data: *mut c_void, audio: *mut c_void) -> 
             if !st.sent_dtx_end {
                 st.sent_dtx_end = true;
                 st.fifo.clear();
+                st.resampler = ReturnResampler::default();
                 st.prev_payload.clear();
                 st.metrics.active.store(false, Ordering::Relaxed);
                 if let Some(addr) = st.refresh_addr_if_needed() {
@@ -2667,26 +2749,7 @@ unsafe extern "C" fn ret_filter_audio(data: *mut c_void, audio: *mut c_void) -> 
         st.sent_dtx_end = false;
     }
 
-    // Interleave (with lightweight linear resampling if OBS runs at 44.1 kHz instead of 48 kHz)
-    if obs_sr == SAMPLE_RATE {
-        for i in 0..frames {
-            st.fifo.push(left[i]);
-            st.fifo.push(right[i]);
-        }
-    } else {
-        let out_frames = ((frames as f64) * (SAMPLE_RATE as f64) / (obs_sr as f64))
-            .round()
-            .max(1.0) as usize;
-        let ratio = (frames as f64) / (out_frames as f64);
-        for i in 0..out_frames {
-            let pos = (i as f64) * ratio;
-            let idx = (pos as usize).min(frames - 1);
-            let next = (idx + 1).min(frames - 1);
-            let frac = (pos - idx as f64) as f32;
-            st.fifo.push(left[idx] + (left[next] - left[idx]) * frac);
-            st.fifo.push(right[idx] + (right[next] - right[idx]) * frac);
-        }
-    }
+    st.resampler.append(left, right, obs_sr, &mut st.fifo);
 
     // Emit 5 ms MTU-safe stereo frames (240 frames = 480 f32 samples = 976 B UDP, zero IP fragmentation!).
     let frame_stereo = 240 * 2;
@@ -3635,6 +3698,67 @@ pub extern "C" fn obs_module_unload() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_video_web_port_migrates_and_custom_port_survives() {
+        assert_eq!(migrate_video_web_port(pulselink_proto::LEGACY_WEB_PORT), DEFAULT_WEB_PORT);
+        assert_eq!(migrate_video_web_port(49123), 49123);
+    }
+
+    #[test]
+    fn return_callback_address_snapshot_does_not_wait_for_setup_locks() {
+        let addr = "127.0.0.1:48303".parse().unwrap();
+        let target = ReturnTarget {
+            config: Mutex::new(("auto".into(), 48303)),
+            addr: Mutex::new(Some(addr)),
+            stop: AtomicBool::new(false),
+            wake: Condvar::new(),
+        };
+        let _config_busy = target.config.lock().unwrap();
+        assert_eq!(target.snapshot(None), Some(addr));
+        {
+            let _addr_busy = target.addr.lock().unwrap();
+            assert_eq!(target.snapshot(Some(addr)), Some(addr));
+            assert_eq!(target.snapshot(None), None);
+        }
+        *target.addr.lock().unwrap() = None;
+        assert_eq!(target.snapshot(Some(addr)), None);
+    }
+
+    #[test]
+    fn return_resampler_preserves_fractional_phase_across_obs_callbacks() {
+        let left: Vec<f32> = (0..44101).map(|i| i as f32).collect();
+        let right: Vec<f32> = left.iter().map(|v| -*v).collect();
+        let mut whole = Vec::new();
+        ReturnResampler::default().append(&left, &right, 44100, &mut whole);
+        assert_eq!(whole.len(), 48001 * 2);
+        for chunk_size in [1, 147, 441, 1024, 8192] {
+            let mut resampler = ReturnResampler::default();
+            let mut split = Vec::new();
+            for (l, r) in left.chunks(chunk_size).zip(right.chunks(chunk_size)) {
+                resampler.append(l, r, 44100, &mut split);
+            }
+            assert_eq!(split, whole, "callback frames={chunk_size}");
+        }
+        for (i, stereo) in whole.chunks_exact(2).enumerate() {
+            let expected = i as f64 * 44100.0 / 48000.0;
+            assert!((stereo[0] as f64 - expected).abs() < 0.005);
+            assert_eq!(stereo[1], -stereo[0]);
+        }
+    }
+
+    #[test]
+    fn return_resampler_rate_change_resets_history_and_48k_is_exact() {
+        let mut resampler = ReturnResampler::default();
+        let mut out = Vec::new();
+        resampler.append(&[1.0, 2.0], &[3.0, 4.0], 44100, &mut out);
+        out.clear();
+        resampler.append(&[5.0, 6.0], &[7.0, 8.0], 48000, &mut out);
+        assert_eq!(out, [5.0, 7.0, 6.0, 8.0]);
+        out.clear();
+        resampler.append(&[9.0], &[10.0], 44100, &mut out);
+        assert_eq!(out, [9.0, 10.0]);
+    }
 
     #[test]
     fn test_mirror_rgba_and_obs_abi() {

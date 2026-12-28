@@ -1271,7 +1271,7 @@ fn probe_tcp_studio(ip: &str, port: u16) -> (bool, u16, Option<f32>, String, Str
 
 pub fn run_diagnostics() -> DiagnosticsReport {
     let mut sender = ensure_sender_discovery();
-    // Same-PC convenience fallback: if no LAN beacon seen, probe localhost :48280 to detect local Studio!
+    // Same-PC convenience fallback: if no LAN beacon seen, probe localhost :48380 to detect local Studio!
     let mut discovery_ok = !sender.ip.is_empty();
     let probe_ip = if !sender.ip.is_empty() {
         sender.ip.clone()

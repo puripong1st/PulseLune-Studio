@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v3.4.6 (Inno Setup 6.7.3)
+; PulseLune Studio Windows Installer v4.0.5 (Inno Setup 6.7.3)
 ; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + LocalSubnet Firewall (Private+Public Wi-Fi)
 
-#define AppVersion "4.0.0"
+#define AppVersion "4.0.5"
 #define Stage "..\dist\stage"
 #define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 
@@ -144,7 +144,7 @@ Name: "gaming"; Description: "{cm:CompGaming}"; Types: both gaming custom
 Name: "streaming"; Description: "{cm:CompStreaming}"; Types: both streaming custom
 
 [Tasks]
-Name: "firewall"; Description: "{cm:TaskFirewall}"; Flags: checkedonce
+Name: "firewall"; Description: "{cm:TaskFirewall}"
 Name: "desktopicon"; Description: "{cm:TaskDesktop}"; Components: gaming
 Name: "autostart"; Description: "{cm:TaskStartup}"; Components: gaming; Flags: unchecked
 
@@ -193,7 +193,7 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PulseLune Studio OBS UDP"""; Flags: runhidden waituntilterminated; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender TCP"" dir=in action=allow protocol=TCP localport=48280 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender TCP"" dir=in action=allow protocol=TCP localport=48380 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender"" dir=in action=allow program=""{app}\PulseLune-Sender.exe"" protocol=UDP remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio Sender UDP"" dir=in action=allow protocol=UDP localport=48300-48304,48309 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: gaming; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""PulseLune Studio OBS TCP"" dir=in action=allow protocol=TCP localport=48286 remoteip=localsubnet profile=private,public"; Flags: runhidden waituntilterminated; Components: streaming; Tasks: firewall
@@ -472,6 +472,8 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  RequestedRole: string;
 begin
   CachedObsExe := DetectObsInstall;
   CachedObsFound := CachedObsExe <> '';
@@ -487,6 +489,9 @@ begin
     SelectedRole := 'streaming'
   else
     SelectedRole := 'gaming';
+  RequestedRole := Lowercase(ExpandConstant('{param:ROLE|}'));
+  if (RequestedRole = 'gaming') or (RequestedRole = 'streaming') or (RequestedRole = 'both') then
+    SelectedRole := RequestedRole;
 
   RolePage := CreateCustomPage(wpWelcome, CustomMessage('RolePageTitle'), CustomMessage('RolePageSub'));
 
@@ -540,6 +545,8 @@ begin
 
   if SelectedRole = 'streaming' then
     RbStream.Checked := True
+  else if SelectedRole = 'both' then
+    RbBoth.Checked := True
   else
     RbGaming.Checked := True;
   ApplyRole(SelectedRole);
@@ -604,7 +611,7 @@ begin
   begin
     RoleTxt := CustomMessage('TypeBoth');
     InstallTxt := CustomMessage('SummaryWillBoth');
-    PortsTxt := 'TCP 48280, 48286 | UDP 48300-48304, 48309 + app/OBS UDP (LocalSubnet)';
+    PortsTxt := 'TCP 48380, 48286 | UDP 48300-48304, 48309 + app/OBS UDP (LocalSubnet)';
   end
   else if WizardIsComponentSelected('streaming') then
   begin
@@ -620,7 +627,7 @@ begin
     InstallTxt := CustomMessage('SummaryWillGaming');
     if FileExists(ObsDllPath) then
       InstallTxt := InstallTxt + #13#10 + CustomMessage('LeftoverObsNote');
-    PortsTxt := 'TCP 48280 | UDP 48300-48304, 48309 + PulseLune-Sender.exe UDP (LocalSubnet)';
+    PortsTxt := 'TCP 48380 | UDP 48300-48304, 48309 + PulseLune-Sender.exe UDP (LocalSubnet)';
   end;
 
   StringChangeEx(InstallTxt, #13#10, NewLine + Space, True);

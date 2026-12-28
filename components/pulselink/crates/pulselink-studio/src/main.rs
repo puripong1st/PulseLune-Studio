@@ -19,11 +19,14 @@ mod updater;
 
 use config::{SharedState, StudioConfig, APP_VERSION};
 use pulselink_dsp::CueKind;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -64,8 +67,66 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+fn studio_identity_matches(response: &[u8]) -> bool {
+    let Some(split) = response.windows(4).position(|w| w == b"\r\n\r\n") else { return false; };
+    if !response.starts_with(b"HTTP/1.1 200 OK\r\n") { return false; }
+    serde_json::from_slice::<serde_json::Value>(&response[split + 4..])
+        .is_ok_and(|v| v["product"] == "pulselune-studio" && v["api"] == 1)
+}
+
+/// Probe only the local UI, once per open. Never open a different product using the port.
+fn is_studio_server(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else { return false; };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let request = format!("GET /api/identity HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() { return false; }
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let mut response = Vec::with_capacity(512);
+    let mut chunk = [0u8; 512];
+    while response.len() < 4096 {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { return false; };
+        if stream.set_read_timeout(Some(remaining)).is_err() { return false; }
+        match stream.read(&mut chunk) {
+            Ok(0) => return studio_identity_matches(&response),
+            Ok(n) => response.extend_from_slice(&chunk[..n]),
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn report_ui_error(message: &str) {
+    eprintln!("[PulseLune] {message}");
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let text = to_wide(message);
+        let _ = MessageBoxW(HWND(std::ptr::null_mut()), PCWSTR(text.as_ptr()), w!("PulseLune Studio"), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(test)]
+mod ui_identity_tests {
+    use super::*;
+
+    #[test]
+    fn refuses_another_product_and_error_pages() {
+        let make_response = |body: &str| format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        assert!(studio_identity_matches(make_response(r#"{"product":"pulselune-studio","api":1}"#).as_bytes()));
+        for body in [r#"{"product":"pulselink","api":1}"#, r#"{"version":"4.0.1"}"#, "<html>PulseLune</html>", r#"{"product":"pulselune-studio","api":2}"#] {
+            assert!(!studio_identity_matches(make_response(body).as_bytes()));
+        }
+        assert!(!studio_identity_matches(b"HTTP/1.1 403 Forbidden\r\n\r\n{\"product\":\"pulselune-studio\",\"api\":1}"));
+        assert!(!studio_identity_matches(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n{"));
+    }
+}
+
 /// Open the PulseLune interface in a separate browser app window.
 fn launch_studio_window(port: u16) {
+    if !is_studio_server(port) {
+        report_ui_error(&format!("เปิด PulseLune ไม่ได้: พอร์ต {port} ไม่ตอบว่าเป็น PulseLune Studio\nปิด PulseLune รุ่นเก่าแล้วเปิดใหม่ ตรวจว่าติดตั้งอัปเดตทั้งสองเครื่องแล้ว\nCannot verify the PulseLune UI on port {port}. Restart PulseLune and check the installed version."));
+        return;
+    }
     let url = format!("http://127.0.0.1:{port}");
     let profile_dir = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -477,7 +538,13 @@ fn main() {
         use windows::Win32::System::Threading::CreateMutexW;
         let h = CreateMutexW(None, false, w!("Local\\PulseLuneStudioSingleInstance")).ok();
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let port = StudioConfig::load().web_port;
+            // An already running version owns migrations; only read its saved port here.
+            let port = std::fs::read(StudioConfig::config_path()).ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .and_then(|v| v["web_port"].as_u64())
+                .filter(|&port| (1024..=65535).contains(&port))
+                .map(|port| port as u16)
+                .unwrap_or(pulselink_proto::DEFAULT_WEB_PORT);
             if !silent_tray {
                 launch_studio_window(port);
             }
@@ -498,11 +565,10 @@ fn main() {
     }
     let _ = STATE.set(state.clone());
 
-    if server::start_server(state.clone()).is_err() {
-        if !silent_tray {
-            launch_studio_window(web_port);
-        }
-        return;
+    if let Err(error) = server::start_server(state.clone()) {
+        let message = format!("เปิด PulseLune ไม่ได้: พอร์ต {web_port} ไม่พร้อมใช้งาน ({error})\nPulseLune could not bind TCP {web_port}. Close the conflicting service or change its port.");
+        if !silent_tray { report_ui_error(&message); } else { eprintln!("[PulseLune] {message}"); }
+        std::process::exit(1);
     }
     audio::start_audio_engine(state.clone());
     camera::start_camera_engine(state.clone());
