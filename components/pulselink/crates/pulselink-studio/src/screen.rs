@@ -1723,10 +1723,10 @@ impl StreamAdaptation {
     fn observe(&mut self, enabled: bool, drops: u64, plis: u64) {
         if !enabled {
             *self = Self::default();
-        } else if drops >= 2 || plis >= 3 {
+        } else if drops >= 1 || plis >= 2 {
             self.clean_windows = 0;
-            if self.bitrate_scale > 0.5 {
-                self.bitrate_scale = (self.bitrate_scale * 0.85).max(0.5);
+            if self.bitrate_scale > 0.45 {
+                self.bitrate_scale = (self.bitrate_scale * 0.80).max(0.45);
                 self.congested_windows = 0;
             } else {
                 self.congested_windows += 1;
@@ -1742,8 +1742,9 @@ impl StreamAdaptation {
                 if self.resolution_step > 0 && self.clean_windows >= 10 {
                     self.resolution_step -= 1;
                     self.clean_windows = 0;
-                } else if self.resolution_step == 0 && self.clean_windows >= 2 {
-                    self.bitrate_scale = (self.bitrate_scale + 0.10).min(1.0);
+                } else if self.resolution_step == 0 && self.clean_windows >= 6 {
+                    // Calm recovery (~9s per step) avoids oscillating back into Wi-Fi bufferbloat every 2-3 min.
+                    self.bitrate_scale = (self.bitrate_scale + 0.05).min(1.0);
                     self.clean_windows = 0;
                 }
             } else {
@@ -1767,7 +1768,8 @@ impl StreamAdaptation {
         } else {
             let px_fps = w as u64 * h as u64 * cfg.fps.max(1) as u64;
             let raw = if any_wifi {
-                (px_fps / 8).clamp(6_000_000, 28_000_000)
+                // Keep Wi-Fi payload + FEC k=4 headroom safely below residential AP bufferbloat knees.
+                (px_fps / 10).clamp(6_000_000, 18_000_000)
             } else {
                 (px_fps / 5).clamp(8_000_000, 55_000_000)
             };
@@ -2078,11 +2080,18 @@ impl UdpSendWorker {
                     let mut bytes = 0u64;
                     let mut retries_total = 0u64;
                     let mut timer_waits = 0u8;
-                    let pace_every = 12usize;
-                    let pace_us = if job.any_wifi { 320u64 } else { 130u64 };
-                    let should_pace = (job.any_wifi && n > 24) || (!job.any_wifi && n > 48);
+                    let pace_every = 8usize;
+                    let should_pace = (job.any_wifi && n > 20) || (!job.any_wifi && n > 48);
                     let max_pace_budget =
-                        Duration::from_micros((1_000_000 / (job.fps.max(1) as u64)) / 3);
+                        Duration::from_micros(((1_000_000 / (job.fps.max(1) as u64)) * 3) / 4);
+                    // Spread large keyframes evenly across 75% of the frame window instead of dumping the tail in a burst.
+                    let groups = (n / pace_every).max(1) as u64;
+                    let pace_us = if should_pace {
+                        (max_pace_budget.as_micros() as u64 / groups)
+                            .clamp(if job.any_wifi { 100 } else { 60 }, if job.any_wifi { 450 } else { 180 })
+                    } else {
+                        0
+                    };
                     let pace_start = Instant::now();
                     let mut next_pace = pace_start;
                     let mut fatal = false;
@@ -2630,7 +2639,8 @@ pub fn serve_slot_ex(
                                     if is_primary {
                                         UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
                                     }
-                                    if last_pli_exec.elapsed() >= Duration::from_millis(150) {
+                                    let pli_cd = if any_wifi { 500 } else { 250 };
+                                    if last_pli_exec.elapsed() >= Duration::from_millis(pli_cd) {
                                         last_pli_exec = Instant::now();
                                         if let Some(enc) = hw_enc.as_mut() {
                                             enc.request_keyframe();
@@ -3318,7 +3328,7 @@ pub fn serve_slot_ex(
         }
         cfg.quality = requested;
         trace.stats.work.add(tick);
-        if tick.elapsed().as_secs_f64() * cfg.fps as f64 > 1.0 { inc(&trace.stats.late, 1); }
+        if !idle_capture && tick.elapsed().as_secs_f64() * cfg.fps as f64 > 1.0 { inc(&trace.stats.late, 1); }
         let elapsed = sample_start.elapsed().as_secs_f64();
         if elapsed >= 1.0 {
             if let Some(tx) = udp_tx.as_ref() {
@@ -3486,9 +3496,9 @@ mod tests {
         }));
         assert_eq!(encoder, Some(target));
         assert_eq!(cached, target);
-        assert_eq!(a.telemetry(true), (50, 0, "network_congestion"));
+        assert_eq!(a.telemetry(true), (45, 0, "network_congestion"));
         a.observe(true, 0, 0);
-        assert_eq!(a.telemetry(true), (50, 0, "network_recovery"));
+        assert_eq!(a.telemetry(true), (45, 0, "network_recovery"));
         assert_eq!(a.telemetry(false), (100, 0, "adaptive_disabled"));
     }
 
@@ -3501,7 +3511,7 @@ mod tests {
             a.observe(true, 2, 0);
             assert_eq!(a.max_width(&cfg), 1920);
         }
-        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 6_000_000);
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 5_400_000);
         for _ in 0..4 { a.observe(true, 2, 0); }
         assert_eq!(a.max_width(&cfg), 1440);
         for _ in 0..9 { a.observe(true, 0, 0); }

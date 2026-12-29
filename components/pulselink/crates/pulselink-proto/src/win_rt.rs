@@ -207,15 +207,19 @@ mod imp {
         unsafe extern "system" fn(isize, *const [u8; 16], u32, u32, *const c_void, *mut c_void) -> u32;
     type WlanFreeMemoryFn = unsafe extern "system" fn(*mut c_void);
 
-    // Verified in windows-0.58.0 `NetworkManagement/WiFi`: wlan_intf_opcode_media_streaming_mode = 3!
+    // Verified in windows-0.58.0 `NetworkManagement/WiFi`:
+    // wlan_intf_opcode_background_scan_enabled = 2, wlan_intf_opcode_media_streaming_mode = 3.
+    const WLAN_INTF_OPCODE_BACKGROUND_SCAN_ENABLED: u32 = 2;
     const WLAN_INTF_OPCODE_MEDIA_STREAMING_MODE: u32 = 3;
     const WLAN_INTERFACE_STATE_CONNECTED: u32 = 1;
 
-    /// Holds an open `wlanapi.dll` client handle with `media_streaming_mode = TRUE`
-    /// on connected Wi-Fi adapters. Dropping closes the handle and Windows auto-reverts.
+    /// Holds an open `wlanapi.dll` client handle with `media_streaming_mode = TRUE` and
+    /// `background_scan_enabled = FALSE` on connected Wi-Fi adapters. Dropping restores defaults.
     pub struct WlanStreamingGuard {
         handle: isize,
         close: Option<WlanCloseHandleFn>,
+        set: Option<WlanSetInterfaceFn>,
+        scan_disabled_guids: Vec<[u8; 16]>,
         enabled_count: u32,
     }
 
@@ -229,6 +233,8 @@ mod imp {
                     return Self {
                         handle: 0,
                         close: None,
+                        set: None,
+                        scan_disabled_guids: Vec::new(),
                         enabled_count: 0,
                     };
                 }
@@ -246,6 +252,8 @@ mod imp {
                     return Self {
                         handle: 0,
                         close: None,
+                        set: None,
+                        scan_disabled_guids: Vec::new(),
                         enabled_count: 0,
                     };
                 }
@@ -261,19 +269,23 @@ mod imp {
                     return Self {
                         handle: 0,
                         close: None,
+                        set: None,
+                        scan_disabled_guids: Vec::new(),
                         enabled_count: 0,
                     };
                 }
                 let mut list_ptr: *mut WlanInterfaceInfoList = ptr::null_mut();
                 let mut enabled = 0u32;
+                let mut scan_disabled_guids = Vec::new();
                 if enum_fn(h, ptr::null_mut(), &mut list_ptr) == 0 && !list_ptr.is_null() {
                     let count = (*list_ptr).num_items as usize;
                     let first = (*list_ptr).items.as_ptr();
                     let enable: u32 = 1;
+                    let disable: u32 = 0;
                     for i in 0..count.min(16) {
                         let info = &*first.add(i);
-                        if info.is_state == WLAN_INTERFACE_STATE_CONNECTED
-                            && set_fn(
+                        if info.is_state == WLAN_INTERFACE_STATE_CONNECTED {
+                            if set_fn(
                                 h,
                                 &info.interface_guid,
                                 WLAN_INTF_OPCODE_MEDIA_STREAMING_MODE,
@@ -281,23 +293,40 @@ mod imp {
                                 (&enable as *const u32).cast(),
                                 ptr::null_mut(),
                             ) == 0
-                        {
-                            enabled += 1;
+                            {
+                                enabled += 1;
+                            }
+                            // Suppress periodic 60-180s OS background AP scans while actively streaming.
+                            if set_fn(
+                                h,
+                                &info.interface_guid,
+                                WLAN_INTF_OPCODE_BACKGROUND_SCAN_ENABLED,
+                                4,
+                                (&disable as *const u32).cast(),
+                                ptr::null_mut(),
+                            ) == 0
+                            {
+                                scan_disabled_guids.push(info.interface_guid);
+                            }
                         }
                     }
                     free_fn(list_ptr.cast());
                 }
-                if enabled == 0 {
+                if enabled == 0 && scan_disabled_guids.is_empty() {
                     close_fn(h, ptr::null_mut());
                     return Self {
                         handle: 0,
                         close: None,
+                        set: None,
+                        scan_disabled_guids: Vec::new(),
                         enabled_count: 0,
                     };
                 }
                 Self {
                     handle: h,
                     close: Some(close_fn),
+                    set: if scan_disabled_guids.is_empty() { None } else { Some(set_fn) },
+                    scan_disabled_guids,
                     enabled_count: enabled,
                 }
             }
@@ -311,6 +340,21 @@ mod imp {
     impl Drop for WlanStreamingGuard {
         fn drop(&mut self) {
             if self.handle != 0 {
+                if let Some(set) = self.set {
+                    let enable: u32 = 1;
+                    for guid in &self.scan_disabled_guids {
+                        unsafe {
+                            let _ = set(
+                                self.handle,
+                                guid,
+                                WLAN_INTF_OPCODE_BACKGROUND_SCAN_ENABLED,
+                                4,
+                                (&enable as *const u32).cast(),
+                                ptr::null_mut(),
+                            );
+                        }
+                    }
+                }
                 if let Some(close) = self.close {
                     unsafe {
                         close(self.handle, ptr::null_mut());

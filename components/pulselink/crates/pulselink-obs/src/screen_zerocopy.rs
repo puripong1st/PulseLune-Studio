@@ -489,10 +489,13 @@ fn run_rx_thread(
         let udp_start = Instant::now();
         let mut got_any_udp = false;
         let mut disconnect_reason = String::from("loop-exit");
-        let stale_limit = Duration::from_millis(if obs_wifi { 200 } else { 120 });
+        let stale_limit = Duration::from_millis(if obs_wifi { 320 } else { 140 });
+        let pli_base_ms = if obs_wifi { 350u64 } else { 220u64 };
+        let pli_max_ms = if obs_wifi { 1200u64 } else { 880u64 };
+        let mut pli_backoff_ms = pli_base_ms;
 
-        let send_pli = |usock: &UdpSocket, ctrl_addr: SocketAddr, last: &mut Instant, fid: u32| {
-            if last.elapsed() >= Duration::from_millis(120) {
+        let send_pli = |usock: &UdpSocket, ctrl_addr: SocketAddr, last: &mut Instant, backoff_ms: &mut u64, fid: u32| {
+            if last.elapsed() >= Duration::from_millis(*backoff_ms) {
                 let pli = VideoCtrlPacket {
                     kind: VKIND_PLI,
                     flags: 0,
@@ -501,6 +504,7 @@ fn run_rx_thread(
                 };
                 let _ = usock.send_to(&pli.encode(), ctrl_addr);
                 *last = Instant::now();
+                *backoff_ms = (*backoff_ms).saturating_mul(2).min(pli_max_ms);
                 shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
             }
         };
@@ -511,7 +515,7 @@ fn run_rx_thread(
         {
             if let Some((ref usock, ctrl_addr)) = udp_active {
                 if pli_req.swap(false, Ordering::AcqRel) {
-                    send_pli(usock, ctrl_addr, &mut last_pli_sent, 0);
+                    send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0);
                 }
                 if last_tcp_probe.elapsed() >= Duration::from_millis(250) {
                     last_tcp_probe = Instant::now();
@@ -544,7 +548,7 @@ fn run_rx_thread(
                 if udp_asm.expire_stale(stale_limit) > 0 {
                     shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
                     clear_decode_queue(&q_pair);
-                    send_pli(usock, ctrl_addr, &mut last_pli_sent, 0);
+                    send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0);
                 }
                 let mut tmp = pop_free_buf(&q_pair);
                 let mut err_break: Option<String> = None;
@@ -578,13 +582,15 @@ fn run_rx_thread(
                                         is_kf,
                                     );
                                     if overflow {
-                                        send_pli(usock, ctrl_addr, &mut last_pli_sent, done.frame_id);
+                                        send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, done.frame_id);
+                                    } else {
+                                        pli_backoff_ms = pli_base_ms;
                                     }
                                 }
                             }
                             if udp_asm.take_pli() {
                                 clear_decode_queue(&q_pair);
-                                send_pli(usock, ctrl_addr, &mut last_pli_sent, 0);
+                                send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0);
                             }
                             shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
                             shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
@@ -847,7 +853,7 @@ fn run_decode_thread(
         if hdr_cam.is_h264() || hdr_cam.is_hevc() {
             if await_keyframe {
                 if !is_kf {
-                    pli_req.store(true, Ordering::Release);
+                    // RX thread governs PLI with exponential backoff; do not spam a PLI per dropped P-frame.
                     recycle_buf(&q_pair, pkt.payload);
                     continue;
                 }

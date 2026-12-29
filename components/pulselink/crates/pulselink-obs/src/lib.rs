@@ -1682,6 +1682,10 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
         let mut await_keyframe = false;
         let mut udp_asm = UdpVideoFecAssembler::new();
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
+        let obs_wifi_pli = telemetry::is_obs_on_wifi();
+        let pli_base_ms: u64 = if obs_wifi_pli { 350 } else { 220 };
+        let pli_max_ms: u64 = if obs_wifi_pli { 1200 } else { 880 };
+        let mut pli_backoff_ms: u64 = pli_base_ms;
         let mut pending_udp: std::collections::VecDeque<(pulselink_proto::CompletedVideoFrame, Vec<u8>)> = std::collections::VecDeque::with_capacity(8);
         let mut free_udp_bufs: Vec<Vec<u8>> = Vec::with_capacity(8);
         let udp_start = Instant::now();
@@ -1740,6 +1744,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                                 last_udp_rx = Instant::now();
                                 if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut tmp_frame_buf) {
                                     drop_streak = 0;
+                                    pli_backoff_ms = pli_base_ms;
                                     // If a newer keyframe arrives, discard ALL older queued frames immediately!
                                     if (done.cam_flags & pulselink_proto::CAM_FLAG_KEYFRAME) != 0 && !pending_udp.is_empty() {
                                         for (_, old_b) in pending_udp.drain(..) {
@@ -1756,10 +1761,11 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                                         if free_udp_bufs.len() < 8 { free_udp_bufs.push(done_buf); }
                                         await_keyframe = true;
                                         if let Some(d) = mf_dec.as_mut() { d.flush(); }
-                                        if last_pli_sent.elapsed() >= Duration::from_millis(200) {
+                                        if last_pli_sent.elapsed() >= Duration::from_millis(pli_backoff_ms) {
                                             let pli = VideoCtrlPacket { kind: VKIND_PLI, flags: 0, last_frame_id: done.frame_id, ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32 };
                                             let _ = usock.send_to(&pli.encode(), ctrl_addr);
                                             last_pli_sent = Instant::now();
+                                            pli_backoff_ms = pli_backoff_ms.saturating_mul(2).min(pli_max_ms);
                                             shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
                                         }
                                     } else {
@@ -1774,7 +1780,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                                     if drop_streak >= 1 {
                                         await_keyframe = true;
                                         if let Some(d) = mf_dec.as_mut() { d.flush(); }
-                                        if last_pli_sent.elapsed() >= Duration::from_millis(220) {
+                                        if last_pli_sent.elapsed() >= Duration::from_millis(pli_backoff_ms) {
                                             let pli = VideoCtrlPacket {
                                                 kind: VKIND_PLI,
                                                 flags: 0,
@@ -1783,6 +1789,7 @@ fn run_camera_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<CamShared>) 
                                             };
                                             let _ = usock.send_to(&pli.encode(), ctrl_addr);
                                             last_pli_sent = Instant::now();
+                                            pli_backoff_ms = pli_backoff_ms.saturating_mul(2).min(pli_max_ms);
                                             shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
                                         }
                                     }

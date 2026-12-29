@@ -281,9 +281,9 @@ unsafe fn is_nvidia_device(dev: &ID3D11Device) -> bool {
 }
 
 fn vbv_bits_for(bitrate_bps: u32, fps: u32) -> u32 {
-    // NVENC vbvBufferSize is in BITS. 2 frames keeps CBR smooth without adding bufferbloat.
+    // NVENC vbvBufferSize is in BITS. 1.5 frames keeps CBR smooth on Wi-Fi without IDR bursts.
     let per_frame_bits = bitrate_bps / fps.max(1);
-    per_frame_bits.saturating_mul(2).clamp(256 * 1024, 4 * 1024 * 1024)
+    per_frame_bits.saturating_mul(3).saturating_div(2).clamp(200 * 1024, 2 * 1024 * 1024)
 }
 
 pub struct NvencEncoder {
@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(std::mem::align_of::<AlignedBuf<SZ_CONFIG>>(), 8);
         assert_eq!(PCFG_CFG + SZ_CONFIG, SZ_PRESET_CONFIG - 255 * 4 - 64 * 8 - 4);
         assert_eq!(RECONF_PARAMS + SZ_INIT, RECONF_RESET_BYTE);
-        assert_eq!(vbv_bits_for(28_000_000, 120), 466_666);
+        assert_eq!(vbv_bits_for(28_000_000, 120), 349_999);
     }
 
     #[test]

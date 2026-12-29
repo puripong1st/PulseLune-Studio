@@ -684,3 +684,10 @@
   - `test-obs.py`: **4/4 PASS** (`v4.0.9`, `Clean shutdown`)
   - `test-stream-smoothness.py --preview --ui --logs --check-update`: **PASS** (`encoder_backend="mf_d3d11"`, `gpu_path=true`, `js_errors=[]`, `idle 0.0325% CPU`)
 - **ข้อจำกัด / ขั้นต่อไป:** เครื่องพัฒนาไม่มี RTX 3060 จึงยังไม่ยืนยัน `nvenc_d3d11` บนฮาร์ดแวร์จริง — รอติดตั้ง `v4.0.9` บนทั้งสองเครื่องแล้วตรวจ `"encoder_backend": "nvenc_d3d11"` และกราฟ FPS 60/120 จริง. Rollback: `v4.0.8`
+- **2026-12-29 (UAC install `v4.0.9` OBS plugin):** สำรอง `4.0.8` (`dist/backups/phase-3.21-obs-plugin/pulselune-obs.dll`), ติดตั้ง `4.0.9` ไปที่ `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`EXIT_CODE=0`, `MATCH=True`, SHA-256 `d036e157038998169e8e6f129bac81e66dd3caf7c40314afc83ac9292a3055f9`).
+- **2026-12-29 (ผลจริง RTX 3060 `v4.0.9`):** **Direct NVENC D3D11 zero-copy ทำงานสำเร็จรอบแรก** (`encoder_backend: "nvenc_d3d11"`, `gpu_path: true`, `fault/drop/retry = 0`). `1916×1080@60`: **`59.7/59.9/60.6 fps`, `enc 1.93 ms`, `pli 0`**. `1916×1080@120`: **`59.9/78.5/110.4 fps`, `enc 1.86 ms`**, พบคอขวดจริงคือ `dxgi_timeout=1,716` + `cursor_only=604` (`cap+to ≈ 119` เกม/จอป้อนไม่ถึง 120 เฟรมใหม่จริง) และภาพ OBS ฝั่งสตรีมหลังจบ log พบ Wi-Fi PLI/FEC storm (`FEC 173`, `PLI 47`, `Decode 35.80 ms`).
+
+## 2026-12-29 — เฟส 3.22 (`v4.0.10`): Anti-Stall Wi-Fi, Periodic Freeze Fix & Smart PLI Backoff
+- แก้ `win_rt.rs` (`WlanStreamingGuard` ปิด/คืน `background_scan_enabled = 2`), `nvenc.rs` (`vbvBufferSize` 1.5 เฟรม), `screen.rs` (Wi-Fi cap `18 Mbps`, ABR `0.80/0.45/+0.05@6`, dynamic keyframe pacing `75%`, PLI cooldown `500/250 ms`, accurate `over_budget`), `screen_zerocopy.rs` + `lib.rs` (exponential PLI backoff `350→1200 / 220→880 ms`, Wi-Fi `stale_limit 320 ms`, ลบ duplicate PLI spam).
+- ผลตรวจ (i5-12500H / Intel UHD / Win11 26200 / libobs 33.0.3): `cargo test --workspace --offline --locked --quiet` **154 passed, 0 failed, 4 ignored, 0 warnings**, Inno `6.7.3` `7.250 s`, `test-obs.py` **4/4 `v4.0.10`**, `test-stream-smoothness.py` **PASS** (`gpu_path=true, js_errors=[], idle 0.0324% CPU`).
+- Rollback: `v4.0.9`. รอทดสอบจริงสองเครื่อง 10–15 นาที.
