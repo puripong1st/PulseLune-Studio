@@ -109,6 +109,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static FPS_X10: AtomicU32 = AtomicU32::new(0);
+static UDP_KBPS: AtomicU32 = AtomicU32::new(0);
 static KBPS: AtomicU32 = AtomicU32::new(0);
 static WIDTH: AtomicU32 = AtomicU32::new(0);
 static HEIGHT: AtomicU32 = AtomicU32::new(0);
@@ -261,6 +262,7 @@ pub fn set_active(active: bool) {
     FRAMES.store(0, Ordering::Relaxed);
     FPS_X10.store(0, Ordering::Relaxed);
     KBPS.store(0, Ordering::Relaxed);
+    UDP_KBPS.store(0, Ordering::Relaxed);
     WIDTH.store(0, Ordering::Relaxed);
     HEIGHT.store(0, Ordering::Relaxed);
     PRIVACY_MASKS_APPLIED.store(0, Ordering::Relaxed);
@@ -285,6 +287,7 @@ pub fn status() -> serde_json::Value {
         "hw_fallback_reason": hw_fallback_reason(),
         "frames": FRAMES.load(Ordering::Relaxed),
         "fps": FPS_X10.load(Ordering::Relaxed) as f32 / 10.0,
+        "udp_kbps": UDP_KBPS.load(Ordering::Relaxed),
         "kbps": KBPS.load(Ordering::Relaxed),
         "width": WIDTH.load(Ordering::Relaxed),
         "height": HEIGHT.load(Ordering::Relaxed),
@@ -1609,6 +1612,20 @@ struct Pacing {
     early: u32,
 }
 
+fn video_wifi(mode: &str, local: bool, remote: bool) -> bool {
+    match mode {
+        "wifi" => true,
+        "lan" => false,
+        _ => local || remote,
+    }
+}
+
+// Pace submitted pictures, including asynchronous MFT inputs. Never repay a long
+// stall with an unbounded burst or charge an idle DXGI timeout as a picture.
+fn capture_deadline(last: Instant, now: Instant, period: Duration, submitted: bool) -> Instant {
+    if !submitted || now > last + period { now } else { last + period }
+}
+
 // Session-only adaptation: saved width/FPS/bitrate remain the user's ceilings.
 struct StreamAdaptation {
     bitrate_scale: f32,
@@ -1820,6 +1837,7 @@ impl Drop for SlotGuard {
                 FRAMES.store(0, Ordering::Relaxed);
                 FPS_X10.store(0, Ordering::Relaxed);
                 KBPS.store(0, Ordering::Relaxed);
+    UDP_KBPS.store(0, Ordering::Relaxed);
                 WIDTH.store(0, Ordering::Relaxed);
                 HEIGHT.store(0, Ordering::Relaxed);
                 QUALITY.store(0, Ordering::Relaxed);
@@ -2039,8 +2057,9 @@ pub fn serve_slot_ex(
     let mut obs_mtu_1392 = false;
     let mut adaptation = StreamAdaptation::default();
     let mut last_abr_eval = Instant::now();
-    let mut last_drops_seen = UDP_SEND_DROPS.load(Ordering::Relaxed);
-    let mut last_pli_seen = PLI_REQUESTS.load(Ordering::Relaxed);
+    let local_drops = std::cell::Cell::new(0u64);
+    let udp_bytes = std::cell::Cell::new(0u64);
+    let mut local_plis = 0u64;
     let mut wlan_guard: Option<WlanStreamingGuard> = None;
 
     let send_udp_payload = |sock: &UdpSocket,
@@ -2069,6 +2088,8 @@ pub fn serve_slot_ex(
         let vflags = cam_flags_to_vshard(cam_flags, is_kf);
         let n = encode_video_fec_shards_ex(fid, vflags, w, h, fps, fec_k, max_pl, interleaved, payload, shards);
         let mut sent = 0u64;
+        let mut bytes = 0u64;
+        let mut timer_waits = 0u8;
         // Smooth deadline-based pacing every 12 shards, capped to 1/3 of a frame duration
         // so Windows timer overshoot never stacks up into 15-25 ms stalls on high-FPS streams!
         let pace_every = 12usize;
@@ -2086,10 +2107,10 @@ pub fn serve_slot_ex(
                 }
             }
             let mut retries = 0u8;
-            let mut timer_waits = 0u8;
             loop {
                 match sock.send_to(pkt, dest) {
-                    Ok(_) => {
+                    Ok(size) => {
+                        bytes += size as u64;
                         sent += 1;
                         break;
                     }
@@ -2119,6 +2140,8 @@ pub fn serve_slot_ex(
                 }
             }
         }
+        udp_bytes.set(udp_bytes.get() + bytes);
+        local_drops.set(local_drops.get() + n as u64 - sent);
         UDP_SHARDS_SENT.fetch_add(sent, Ordering::Relaxed);
         true
     };
@@ -2183,7 +2206,7 @@ pub fn serve_slot_ex(
                 break;
             }
         }
-        let any_wifi = sender_on_wifi || obs_on_wifi;
+        let any_wifi = video_wifi(&studio_snapshot.network_mode, sender_on_wifi, obs_on_wifi);
         let send_blank_now = |stream: &mut TcpStream, seq: &mut u32, shards: &mut Vec<Vec<u8>>| -> bool {
             if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
                 let _ = send_udp_payload(sock, dest, seq, shards, CAM_FLAG_PRIVACY_MUTED, true, 0, 0, 0, &[], any_wifi, false, false, &hi_timer);
@@ -2233,6 +2256,7 @@ pub fn serve_slot_ex(
             sample_start = Instant::now();
             sample_frames = 0;
             sample_bytes = 0;
+            udp_bytes.set(0);
             if heartbeat.elapsed() >= Duration::from_secs(1) {
                 if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
                     break;
@@ -2311,6 +2335,7 @@ pub fn serve_slot_ex(
                                         if let Some(enc) = hw_enc.as_mut() {
                                             enc.request_keyframe();
                                         }
+                                        local_plis += 1;
                                         PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
                                     }
                                 }
@@ -2338,13 +2363,7 @@ pub fn serve_slot_ex(
         cfg.quality = actual;
         // Lightweight ABR: back off bitrate slightly on congestion drops/PLI bursts, recover cleanly.
         if last_abr_eval.elapsed() >= Duration::from_millis(1500) {
-            let d_now = UDP_SEND_DROPS.load(Ordering::Relaxed);
-            let p_now = PLI_REQUESTS.load(Ordering::Relaxed);
-            let drops = d_now.saturating_sub(last_drops_seen);
-            let plis = p_now.saturating_sub(last_pli_seen);
-            last_drops_seen = d_now;
-            last_pli_seen = p_now;
-            adaptation.observe(cfg.adaptive, drops, plis);
+            adaptation.observe(cfg.adaptive, local_drops.replace(0), std::mem::take(&mut local_plis));
             last_abr_eval = Instant::now();
         }
         cfg.max_width = adaptation.max_width(&cfg);
@@ -2377,6 +2396,7 @@ pub fn serve_slot_ex(
             && crop_ok;
         let mut emitted_zc = false;
         let mut zc_no_update = false;
+        let mut idle_capture = false;
         let mut zc_failed_this_tick = false;
         if can_zero_copy {
             let mut codec = want_codec.unwrap();
@@ -2572,7 +2592,8 @@ pub fn serve_slot_ex(
                             heartbeat = Instant::now();
                         }
                     }
-                    Ok(FrameResult::NoDesktopUpdate) | Ok(FrameResult::EncPending) => {
+                    Ok(result @ (FrameResult::NoDesktopUpdate | FrameResult::EncPending)) => {
+                        idle_capture = matches!(result, FrameResult::NoDesktopUpdate);
                         zc_no_update = true;
                         // Drain ALL ready encoded outputs on idle/pending ticks so zero frames strand in MFT FIFO!
                         let mut drained_any = false;
@@ -2837,6 +2858,7 @@ pub fn serve_slot_ex(
             let kbps = (sample_bytes as f64 * 8.0 / 1000.0 / elapsed) as u32;
             if is_primary {
                 FPS_X10.store(fps_x10, Ordering::Relaxed);
+                UDP_KBPS.store((udp_bytes.get() as f64 * 0.008 / elapsed) as u32, Ordering::Relaxed);
                 KBPS.store(kbps, Ordering::Relaxed);
             }
             if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
@@ -2850,19 +2872,13 @@ pub fn serve_slot_ex(
             sample_start = Instant::now();
             sample_frames = 0;
             sample_bytes = 0;
+            udp_bytes.set(0);
         }
         let frame_dur = Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64);
         let now = Instant::now();
-        if zc_no_update {
-            // Re-arm AcquireNextFrame immediately (zero dead sleep after DXGI timeout!).
-            next_frame_at = now;
-        } else if next_frame_at + frame_dur < now {
-            next_frame_at = now;
-        } else {
-            next_frame_at += frame_dur;
-            if next_frame_at > now {
-                hi_timer.wait_until(next_frame_at);
-            }
+        next_frame_at = capture_deadline(next_frame_at, now, frame_dur, !idle_capture);
+        if next_frame_at > now {
+            hi_timer.wait_until(next_frame_at);
         }
     }
 }
@@ -2871,6 +2887,24 @@ pub fn serve_slot_ex(
 mod tests {
     use super::*;
     use crate::config::PrivacyMask;
+    #[test]
+    fn configured_transport_and_async_capture_cadence() {
+        assert!(video_wifi("wifi", false, false));
+        assert!(video_wifi("auto", false, true));
+        assert!(!video_wifi("lan", true, true));
+        for fps in [60, 120] {
+            let period = Duration::from_secs_f64(1.0 / fps as f64);
+            let start = Instant::now();
+            let mut at = start;
+            for _ in 0..fps {
+                at = capture_deadline(at, at + Duration::from_millis(2), period, true);
+            }
+            assert!(at.duration_since(start).abs_diff(Duration::from_secs(1)) < Duration::from_micros(1));
+            assert_eq!(capture_deadline(at, at, period, false), at);
+            assert_eq!(capture_deadline(start, at, period, true), at);
+        }
+    }
+
     #[test]
     fn bitrate_apply_restores_small_changes_enforces_ceiling_and_invalidates_failed_encoder() {
         let mut encoder = Some(11_400_000u32);

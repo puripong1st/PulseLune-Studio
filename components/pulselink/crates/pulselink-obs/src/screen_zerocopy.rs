@@ -735,6 +735,23 @@ fn nv12_to_bgra(y: &[u8], uv: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     }
 }
 
+fn redundant_blt_window(stream_fps: u16, obs_ns: u64) -> Duration {
+    if (stream_fps as u64).saturating_mul(obs_ns) > 1_250_000_000 {
+        Duration::from_nanos(obs_ns.saturating_mul(2) / 5)
+    } else {
+        Duration::ZERO
+    }
+}
+
+#[test]
+fn blt_window_tracks_real_obs_rate() {
+    assert_eq!(redundant_blt_window(120, 8_333_333), Duration::ZERO);
+    assert_eq!(redundant_blt_window(60, 16_666_667), Duration::ZERO);
+    assert_eq!(redundant_blt_window(120, 16_666_667), Duration::from_nanos(6_666_666));
+    assert_eq!(redundant_blt_window(60, 33_333_333), Duration::from_nanos(13_333_333));
+    assert_eq!(redundant_blt_window(120, 0), Duration::ZERO);
+}
+
 fn run_decode_thread(
     shared: Arc<CamShared>,
     q_pair: Arc<(Mutex<DecodeQueue>, Condvar)>,
@@ -909,10 +926,13 @@ fn run_decode_thread(
                                     }
                                 }
                             }
-                            let skip_redundant_blt = hdr_cam.fps >= 90
+                            let obs_ns = OBS_API.get().and_then(|a| a.obs_get_frame_interval_ns)
+                                .map_or(0, |get| unsafe { get() });
+                            let window = redundant_blt_window(hdr_cam.fps, obs_ns);
+                            let skip_redundant_blt = !window.is_zero()
                                 && reserved_mask.load(Ordering::Acquire) != 0
                                 && last_blt_dims == (gpu_f.width, gpu_f.height)
-                                && last_blt_inst.is_some_and(|t| t.elapsed() < Duration::from_micros(6600));
+                                && last_blt_inst.is_some_and(|t| t.elapsed() < window);
                             if skip_redundant_blt {
                                 // Keep DPB reference decoding intact while avoiding redundant GPU VP blits for >OBS-rate streams.
                                 published_gpu = true;

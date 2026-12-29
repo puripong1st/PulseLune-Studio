@@ -5,7 +5,13 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
-## `v4.0.5` — 2026-12-28 (local hotfix, unreleased)
+## `v4.0.6` — 2026-12-29
+
+- ปรับจังหวะรับภาพเมื่อเข้ารหัสแบบ asynchronous ให้เคารพ FPS ที่เลือก และใช้ช่วงเวลาเฟรมจริงของ OBS เพื่อลดการแปลงภาพซ้ำ
+- แก้โหมด Wi-Fi/LAN แยกสัญญาณเครือข่ายแต่ละแหล่ง และแสดงอัตราส่ง UDP รวม FEC คู่กับบิตเรตภาพ
+- ผ่าน 144 tests และทดสอบปลั๊กอินกับ libobs 33.0.3 ในเครื่อง ยังไม่มีผลยืนยัน 120 FPS สองเครื่อง ดู [รายละเอียด](docs/phases/3.18-frame-pacing.md)
+
+## `v4.0.5` — 2026-12-28
 
 - **Port สถาปัตยกรรมความลื่นจาก `moonlight-obs-main` (เฟส 3.17):**
   - `screen_zerocopy.rs`: เพิ่ม **`GpuJitterFifo`** (60-sample p95 inter-arrival jitter, slew `+0.5/-0.2 ms/tick`, adaptive delay `2–20 ms`, 6-slot GPU ring, reserve ทุก queued+latched slot), ข้าม redundant `VideoProcessorBlt` สำหรับ `>= 90 fps` ที่ห่าง `< 6.6 ms` และขยาย RX queue threshold `4 → 6`
