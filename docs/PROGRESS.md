@@ -725,3 +725,8 @@
 - ไฟล์ที่เปลี่ยน: `telemetry.rs`, `tools_panel.rs`, `tools_ui.html`, `ui/index.html`, 4 `Cargo.toml`s, `Cargo.lock`, `installer/PulseLune.iss`
 - ผลตรวจจริง: `check_ui_v410.py` PASS, `cargo test -p pulselink-obs --offline` 42 passed / 0 failed / 1 ignored / 0 warnings, `scripts/build.ps1` + Inno `6.7.3` PASS (`3.485 s`, 0 warnings)
 - Rollback: ใช้ `v4.1.0`
+
+## 2026-12-29 · 3.26 · อัปเดตปลั๊กอิน OBS ในเครื่องเป็น `v4.1.1` ผ่าน UAC · เสร็จสมบูรณ์
+- สำรอง `v4.1.0` (`49aa433986ac0f8db2bd85a4c32668bae5d62ca6d06e4d06988d7800b2a93880`) ไว้ที่ `dist/backups/phase-3.26-obs-plugin/pulselune-obs.dll`
+- ติดตั้ง `dist/stage/obs/pulselune-obs.dll` → `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`EXIT_CODE=0`, `MATCH=True`, SHA-256 `e7826932ac8b6927c390f3ad094417c3520efe5dee8a61ae0e4b580a1333f572`)
+- หมายเหตุ: `obs64.exe` ไม่ได้รันอยู่ขณะอัปเดต · พร้อมเปิด OBS Studio ทดสอบความเร็วหน้าต่าง `Tools → PulseLune Settings`

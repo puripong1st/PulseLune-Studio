@@ -1,12 +1,12 @@
 <div align="center">
 
 <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest">
-  <img src="assets/banner.svg" alt="PulseLune Studio v4.0.0 — ชุดโปรแกรมสตรีม 2 เครื่อง (Dual-PC) ฟรีและโอเพนซอร์สสำหรับ Windows และ OBS Studio ไม่ต้องใช้ Capture Card หรือ VoiceMeeter" width="100%" />
+  <img src="assets/banner.svg" alt="PulseLune Studio v4.1.1 — ชุดโปรแกรมสตรีม 2 เครื่อง (Dual-PC) ฟรีและโอเพนซอร์สสำหรับ Windows และ OBS Studio Direct NVENC D3D11 ไม่ต้องใช้ Capture Card หรือ VoiceMeeter พร้อม Mobile Stream Deck 4 แท็บและแชทสตรีม" width="100%" />
 </a>
 
 <h1>PulseLune Studio</h1>
 <p><strong>ชุดโปรแกรมสตรีม 2 เครื่อง (Dual-PC) ครบจบในตัวเดียว สำหรับ Windows &amp; OBS Studio</strong></p>
-<p>ไม่ใช้ Capture Card &bull; ไม่ต้องลง VoiceMeeter &bull; ไม่ต้องลงสายเสียงเสมือน &bull; มี Mobile Stream Deck ฟรีในตัว &bull; Rust แท้ + GPU Zero-Copy</p>
+<p>ไม่ใช้ Capture Card &bull; ไม่ต้องลง VoiceMeeter &bull; ไม่ต้องลงสายเสียงเสมือน &bull; Mobile Stream Deck 4 แท็บ + แชทสตรีม &bull; Direct NVENC D3D11 + Rust แท้</p>
 
 <p>
   <a href="README.md"><img src="https://img.shields.io/badge/English-Read_EN-38bdf8?style=flat-square&labelColor=131a26" alt="English README" /></a>
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/puripong1st/PulseLune-Studio?style=for-the-badge&color=22c55e&label=%E0%B8%94%E0%B8%B2%E0%B8%A7%E0%B8%99%E0%B9%8C%E0%B9%82%E0%B8%AB%E0%B8%A5%E0%B8%94" alt="ดาวน์โหลดรุ่นล่าสุด v4.0.0" /></a>
+  <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/puripong1st/PulseLune-Studio?style=for-the-badge&color=22c55e&label=%E0%B8%94%E0%B8%B2%E0%B8%A7%E0%B8%99%E0%B9%8C%E0%B9%82%E0%B8%AB%E0%B8%A5%E0%B8%94" alt="ดาวน์โหลดรุ่นล่าสุด v4.1.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/OBS%20Studio-30%20--%2033%2B-302E31?style=for-the-badge&logo=obsstudio" alt="OBS Studio 30-33+" />
@@ -22,9 +22,9 @@
 </p>
 
 <p>
-  <a href="#-ดาวน์โหลด-v400"><strong>ดาวน์โหลด v4.0.0</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-ดาวน์โหลด-v411"><strong>ดาวน์โหลด v4.1.1</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-จุดเด่นพร้อมภาพหน้าจอจริง">ดูภาพโปรแกรม</a> &nbsp;&bull;&nbsp;
-  <a href="#-สิ่งใหม่ใน-v400">สิ่งใหม่</a> &nbsp;&bull;&nbsp;
+  <a href="#-สิ่งใหม่ใน-v408--v411">สิ่งใหม่</a> &nbsp;&bull;&nbsp;
   <a href="#-ตารางเทียบกับวิธีอื่น">ตารางเทียบ</a> &nbsp;&bull;&nbsp;
   <a href="#-ผลวัดประสิทธิภาพจริง">ผลทดสอบ</a> &nbsp;&bull;&nbsp;
   <a href="#-เริ่มใช้งานใน-3-ขั้นตอน">วิธีติดตั้ง</a> &nbsp;&bull;&nbsp;
@@ -34,7 +34,7 @@
 
 </div>
 
-> Hotfix 4.0.1 ผ่าน tests/build/preview ในเครื่องแล้ว ยังไม่เผยแพร่หรือผ่านการวัดเกมสองเครื่อง: PulseLune ย้าย HTTP เป็น **48380** ส่วน PulseLink คง **48280** ให้อัปเดต Sender และ OBS plugin คู่กัน แล้วเปิด Deck/bookmark ด้วยพอร์ตใหม่ ภาพและ benchmark เดิมด้านล่างเป็นผลรุ่นก่อน ดูหลักฐานปัจจุบันใน [เฟส 3.13](docs/phases/3.13-stream-smoothness-audit.md)
+> **รุ่นล่าสุด: [`v4.1.1`](https://github.com/puripong1st/PulseLune-Studio/releases/tag/v4.1.1)** — เพิ่ม **Direct NVENC D3D11 zero-copy** (ยืนยันบน RTX 3060 จริง), กันกระตุก Wi-Fi + PLI backoff, คืนเมาส์ Cursor แบบ GPU HLSL, **Mobile Stream Deck 4 แท็บ (`PulseLune | มิกเซอร์ | แอป | แชท` + `BRB`)**, **Visual Deck Editor 3 คอลัมน์สไตล์ UR-DECK**, ตัวเปิดแอป/URL/System แบบ Win32 native, และ **OBS Control Center แบบ async cache + HTTP/1.1 keep-alive** เปิดไวไม่หน่วง (PulseLune HTTP ใช้พอร์ต **`48380`** ส่วน PulseLink คง `48280`)
 
 
 ---
@@ -47,10 +47,10 @@
 
 | ด้าน | ใช้แทนโปรแกรมอะไร | จุดเด่นหลัก |
 |---|---|---|
-| **ส่งภาพ GPU Zero-Copy** | Capture Card / DistroAV / NDI 6 | D3D11 `ID3D11VideoProcessor` → `H.264 / HEVC` ผ่าน **`UDP XOR-FEC + PLI`**, `1080p60 Enc+Dec = 9.77 ms` |
+| **ส่งภาพ GPU Zero-Copy** | Capture Card / DistroAV / NDI 6 | **Direct NVENC D3D11** (`1.86–1.93 ms` บน RTX 3060) + MF fallback, **เมาส์ Cursor GPU HLSL**, **`UDP XOR-FEC + PLI`**, กันกระตุก Wi-Fi |
 | **เสียง 4 แทร็ก + Noise Gate ลากสด** | VoiceMeeter + VBAN / SonoBus / Virtual Cable | แยก `เกม / แชต / เพลง / ไมค์` ด้วย WASAPI แท้, เฟรม **`5 ms`**, **`/api/meters 0.49 ms`**, ลากเส้นตัด **RNNoise** บนหลอดจริง |
-| **Mobile Stream Deck &amp; OBS Control** | Elgato Stream Deck / Touch Portal | เปิด `/deck` บนมือถือผ่าน QR / PIN 6 หลัก + หน้าต่างคุม OBS ใน `Tools → PulseLune Settings` |
-| **ความเป็นส่วนตัว &amp; เบาเครื่อง** | ปิดบังหน้าจอเอง / โปรแกรมกินสเปก | **GPU ClearView Privacy Shield**, เข้ารหัส token ด้วย DPAPI (`PLDP1:`), **`0.00%` idle CPU** |
+| **Mobile Deck 4 แท็บ, Editor & แชท** | Elgato Stream Deck / Touch Portal / UR-DECK | เปิด `/deck` (`PulseLune` · `มิกเซอร์` · `แอป` · `แชท` + `BRB`), **Editor 3 คอลัมน์**, เปิดโปรแกรม/URL แบบ allowlist, ดูแชท Twitch/YouTube/Kick |
+| **หน้าต่าง OBS ไวลื่น &amp; ความเป็นส่วนตัว** | ปิดบังหน้าจอเอง / โปรแกรมกินสเปก | `Tools → PulseLune Settings` (async cache + `keep-alive` + แคชฟอนต์ + โฟกัสหน้าต่างเดิม), **GPU ClearView Privacy Shield**, DPAPI (`PLDP1:`), **`0.00%` idle CPU** |
 
 ---
 
@@ -155,23 +155,26 @@
 
 ---
 
-## ✨ สิ่งใหม่ใน `v4.0.0`
+## ✨ สิ่งใหม่ใน `v4.0.8` – `v4.1.1`
 
-- **แก้เสียงไม่เข้า:** แถบวิเคราะห์ปัญหาเสียงตรงจุด (`#ovAudioDiagBanner` / `#audioDiagBanner` + `last_error`), ปุ่ม 1 คลิก **`ปลดล็อกให้เสียงเข้าทันที`** (`POST /api/audio/unlock_privacy`), ให้หลอด/เสียงทำงานทันทีเมื่อเปิดหน้า UI (`&& !state.is_ui_active()`) + loopback standby wake และ non-RAW `IAudioClient` fallback สำหรับไมค์ USB/Virtual
-- **หลอดเสียง/เฟดเดอร์เรียลไทม์แบบ PulseLink:** Endpoint zero-lock **`GET /api/meters`** (`110 B`, **`0.492 ms`** เฉลี่ย), **4-Bus Vertical Fader Console**, live OBS Return bar, GPU `scaleY()/scaleX()` (`45 ms` ตอนเปิดดู / `0 Hz` เมื่อซ่อน), `65 ms` peak envelopes และ Return `50 ms` decay
-- **Mic Noise Gate ลากสด:** **`#vadBar` &amp; `#wizVadBar`** อิง pre-gate `-60..0 dB` พร้อมเส้น `-3 dB` hysteresis, 3 room presets, **`วัดเสียงห้องอัตโนมัติ (2 วิ)`**, **`POST /api/mic_meter`** (ไร้เสียงก้อง), **`POST /api/mic/live`** (zero disk I/O ไม่ทับ `voice_preset`), 3 การ์ดโทนเสียง, การ์ด RNNoise คลิกเดียว และกดตั้งปุ่ม PTT (รวม Mouse4/5)
-- **ตั้งค่าง่ายทั้งระบบ:** Settings **Quick Presets 3 แบบ**, สวิตช์ **โหมดขั้นสูง (Advanced Mode)** (`.adv-only`), ปุ่มแยกเสียงรายแอป **4-segment pills**, และคำแนะนำแก้ปัญหาเมื่อ Audio Bus ใน OBS มี `0` packets
+- **`v4.1.1` — หน้าต่างปลั๊กอิน OBS เปิดไวและลื่นขึ้น ([เฟส 3.26](docs/phases/3.26-obs-panel-snappiness.md)):** แคช `SceneHealthSnapshot` แบบ async 4 วินาที (ไม่บล็อก Qt UI thread), เพิ่ม HTTP/1.1 `keep-alive` + `TCP_NODELAY` + แคชฟอนต์/ไอคอน (`max-age=86400`), แคช `cached_obs_link_type()` 30 วินาที, กดเมนูซ้ำโฟกัสหน้าต่างเดิมทันที, lean Edge flags และ diffed DOM ใน `tools_ui.html`
+- **`v4.1.0` — Deck มือถือ 4 แท็บ + Editor 3 คอลัมน์ + เปิดแอป &amp; แชทสตรีม ([เฟส 3.25](docs/phases/3.25-deck-editor-apps-and-chat.md)):**
+  - **4 แท็บบนมือถือ (`PulseLune | มิกเซอร์ | แอป | แชท` + `BRB` คงที่)** พร้อมโฟลเดอร์ซ้อน (`nav_folder:` / `back`), กริด `Columns × Rows` และไอคอน SVG ล้วน
+  - **Visual Deck Editor 3 คอลัมน์สไตล์ UR-DECK** ใน Studio (Action Palette ค้นหาได้, พรีวิวจอมือถือสด, Inspector ปรับชื่อ/ไอคอน/สี/ปลายทาง `Sender`/`OBS`/`Both`, Export/Import JSON)
+  - **เปิดโปรแกรม / โฟลเดอร์ / URL / System Macro 9 ตัว** แบบ Win32 native (`ShellExecuteW` + `keybd_event`, ไม่เรียก `cmd.exe`/`powershell.exe`), PC-owned allowlist, สิทธิ์ **`apps`** แยก (**ปิดเป็นค่าเริ่มต้น**) ไม่มีแอป hardcoded
+  - **แชทสตรีมหลายช่อง** (Twitch / YouTube / Kick / URL `http(s)`, auto-append Twitch `parent=`, พร้อมปุ่ม **`เปิดแท็บใหม่`** และ **`เปิดบนคอมสตรีม`**)
+- **`v4.0.12` — ซิงก์ FPS ฝั่ง OBS &amp; ป้ายสถานะตรงจริง ([เฟส 3.24](docs/phases/3.24-obs-fps-sync-and-badge-fix.md)):** ปรับ `skip_output >= 3` กันตัดเฟรมตอนแพ็กเก็ต Wi-Fi มาติดกัน, แยกป้าย `ช้า (SW)` ออกจาก `FPS ต่ำ` บน `HW GPU`, ล้าง `Failed to fetch` อัตโนมัติ
+- **`v4.0.11` — คืนเมาส์ Cursor แบบ GPU Zero-Copy ([เฟส 3.23](docs/phases/3.23-gpu-cursor-compositor.md)):** HLSL quad overlay (`cursor.rs`) + แคช `last_gpu_tex`
+- **`v4.0.10` — กันกระตุก Wi-Fi &amp; PLI Backoff ([เฟส 3.22](docs/phases/3.22-anti-stall-wifi-pli-backoff.md)):** `WlanStreamingGuard` ปิด background scan, exponential PLI backoff (`350→700→1200 ms`), Wi-Fi cap `18 Mbps`, dynamic keyframe pacing `75%`
+- **`v4.0.9` — Direct NVENC D3D11 Zero-Copy ([เฟส 3.21](docs/phases/3.21-nvenc-direct-and-stable-fps.md)):** โหลด `nvEncodeAPI64.dll` ตรง (เลี่ยง `0xC00D715F` บน RTX 3060); ยืนยันผลจริง **`nvenc_d3d11` (`59.7–60.6 fps`, `enc 1.86–1.93 ms`)**
 
-> [!TIP]
-> **หากอัปเกรดจาก `settings.json` เดิม:** หากไฟล์เดิมเปิด `private_new_apps: true`, ยังไม่ได้เลือกไมค์ (`mic_device_id: ""`), หรือโปรไฟล์ `competitive` ตั้ง `push_to_talk (N)` ไว้ ให้กด **`ปลดล็อกให้เสียงเข้าทันที`**, เลือกไมค์, และเปลี่ยนโหมดเป็น **`จับเสียงพูด`**
-
-ดูประวัติรุ่นเก่าทั้งหมด (`v3.5.0 → 0.3.0`) ได้ที่ **[`CHANGELOG.md`](CHANGELOG.md)**
+ดูประวัติทั้งหมด (`v4.1.1 → 0.3.0`) ได้ที่ **[`CHANGELOG.md`](CHANGELOG.md)**
 
 ---
 
 ## 🆚 ตารางเทียบกับวิธีอื่น
 
-| ความสามารถ | **PulseLune Studio `v4.0.0`** | **Capture Card (~5,000–15,000฿)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **SonoBus** | **Moonlight OBS + PulseLink** |
+| ความสามารถ | **PulseLune Studio `v4.1.1`** | **Capture Card (~5,000–15,000฿)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **SonoBus** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|---|
 | **ราคา / ลิขสิทธิ์** | **ฟรี · MIT** | ซื้อฮาร์ดแวร์ | ฟรี (runtime หนัก) | บริจาค / ซื้อแพ็ก | ฟรี (เฉพาะเสียง) | ฟรี (GPLv3 + MIT, 2 ตัว) |
 | **ไม่ต้องใช้ Capture Card** | **ใช่** | ต้องซื้อ | ใช่ | เฉพาะเสียง | เฉพาะเสียง | ใช่ |
@@ -180,7 +183,7 @@
 | **แยกเสียง 4 แทร็ก (ไม่ใช้สายเสมือน)** | **มี (WASAPI แท้)** | รวมมาเส้นเดียว | ต้องต่อเพิ่ม | **ต้องลง Virtual Cable** | มักต้องใช้สายเสมือน | **มี** (ผ่าน PulseLink) |
 | **Noise Gate ลากสด + RNNoise** | **มี (`-60..0 dB` + วัดห้อง 2 วิ)** | ไม่มี | ไม่มี | ปุ่มพื้นฐาน | ไม่มี | ผ่าน PulseLink |
 | **Clock-Drift ASRC (ไลฟ์ 8+ ชม.)** | **มี (PI-ASRC)** | ฮาร์ดแวร์ | จำกัด | ต้องจูนเอง | Adaptive | Jitter buffer |
-| **ส่งกล้อง + Mobile Deck ในตัว** | **มี (`/deck`, QR/PIN)** | ไม่มี | แยก NDI app | ไม่มี | ไม่มี | กล้องผ่าน PulseLink |
+| **ส่งกล้อง + Mobile Deck ในตัว** | **มี (4 แท็บ `/deck`, Editor 3 คอลัมน์, แอป & แชท)** | ไม่มี | แยก NDI app | ไม่มี | ไม่มี | กล้องผ่าน PulseLink |
 | **GPU Privacy Shield &amp; Mask** | **มี (`ClearView` 0-Copy)** | ไม่มี | ไม่มี | ไม่มี | ไม่มี | ไม่มี |
 | **พอร์ตเฉพาะ (ไม่ชนโปรแกรมอื่น)** | `48380 / 48286 / 48300–48309` | N/A | Dynamic mDNS | `6980` UDP | Dynamic | `48200–48209` (ไม่ชน) |
 
@@ -199,7 +202,9 @@
 | **1080p60 H.264 Enc + Dec (`p50`)** | **`9.77 ms` รวม** | Enc `3.21 ms` + Dec `6.56 ms` (`v3.5.0` HW Dec `5.86 ms / 150.9 fps`) |
 | **1440p60 H.264 Enc / Dec (`p50`)** | **`5.30 ms` / `9.16 ms`** | `is_hw=true`, `errs=0`, `drain_dropped=0` |
 | **UDP XOR-FEC Recovery** | **`32/32 ok:true`** | `500 KB` 4K IDR @ loss `2%` กู้คืนใน `~300–377 µs` |
-| **Unit Tests &amp; OBS ABI** | **`95/95` (`0` warnings)** | `libobs 33.0.3` โหลด `[PulseLune] v4.0.0` (`4/4 OK`) |
+| **RTX 3060 `nvenc_d3d11` (`v4.0.9` ล็อกจริง)** | **`59.7–60.6 fps` · `1.86–1.93 ms` enc** | `gpu_path: true`, `83/83` samples, `0` faults/drops |
+| **Logs เครื่องเกม (`video_log.rs`)** | **`4 MB × 2` สูงสุด · ~0 KB RAM** | คิวคงที่ 16 รายการ หมุนทับอัตโนมัติ ไม่สะสม RAM |
+| **Unit Tests &amp; OBS ABI (`v4.1.1`)** | **`161 passed` (`0` warnings)** | `libobs 33.0.3` โหลด `[PulseLune] v4.1.1` (`4/4 OK`) |
 | **ตรวจ UI จริง (Headless Edge CDP)** | **`7/7` · `0` errors** | ไม่ล้นขอบทั้ง `1280×800`, `1024×768`, `390×844` |
 
 <details>
@@ -224,23 +229,23 @@
 
 ---
 
-## ⬇️ ดาวน์โหลด `v4.0.0`
+## ⬇️ ดาวน์โหลด `v4.1.1`
 
 ดาวน์โหลดได้ที่ **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, ฟรีตลอด):
 
 | ไฟล์ | คำอธิบาย | SHA-256 |
 |---|---|---|
-| **`PulseLune-Studio-4.0.0-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (เลือกบทบาทชัดเจน, ตรวจ OBS อัตโนมัติ, เปิด Firewall `Private,Public LocalSubnet`) | `a75a8a8cb6e7d598...` (`SHA256SUMS.txt`) |
-| **`PulseLune-Sender.exe`** | ตัวโปรแกรมเครื่องเกมแบบไฟล์เดี่ยว | `5f2a12ca3ecf1ff0...` (`SHA256SUMS.txt`) |
-| **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` | `966752c11b517169...` (`SHA256SUMS.txt`) |
-| **`PulseLune-Studio-4.0.0-source.zip`** | ซอร์สโค้ดฉบับสะอาด | `500e4e992d8419a2...` (`SHA256SUMS.txt`) |
+| **`PulseLune-Studio-4.1.1-Setup.exe`** | **แนะนำ** ตัวติดตั้ง Windows (เลือกบทบาทชัดเจน, ตรวจ OBS อัตโนมัติ, เปิด Firewall `Private,Public LocalSubnet`) | `c2711f0ca6a895a5...` (`SHA256SUMS.txt`) |
+| **`PulseLune-Sender.exe`** | ตัวโปรแกรมเครื่องเกม (`Direct NVENC` + `4-Bus Audio` + `Camera` + `Deck 4 แท็บ & Editor 3 คอลัมน์`) | `bca0b212992a1147...` (`SHA256SUMS.txt`) |
+| **`pulselune-obs.dll`** | ปลั๊กอิน OBS Studio `30–33+` (async cache + `keep-alive` Control Center) | `e7826932ac8b6927...` (`SHA256SUMS.txt`) |
+| **`PulseLune-Studio-4.1.1-source.zip`** | ซอร์สโค้ดฉบับสะอาด | `a0de17e0f79c6162...` (`SHA256SUMS.txt`) |
 | **`THIRD-PARTY-NOTICES.txt`** | ใบอนุญาตส่วนประกอบ 72 รายการ | `ec9b0a5b22d9de59...` (`SHA256SUMS.txt`) |
 
 ---
 
 ## 🚀 เริ่มใช้งานใน 3 ขั้นตอน
 
-1. **ติดตั้งทั้ง 2 เครื่อง (Admin):** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-4.0.0-Setup.exe`** บน **เครื่องเกม** (เลือก *เครื่องเล่นเกม*) และบน **เครื่องสตรีม** (เลือก *เครื่องสตรีมที่มี OBS*) ตัวติดตั้งจะเพิ่มกฎ Firewall `LocalSubnet` ทั้งเครือข่าย **Private** และ **Public** ให้อัตโนมัติ
+1. **ติดตั้งทั้ง 2 เครื่อง (Admin):** ปิด OBS Studio แล้วรัน **`PulseLune-Studio-4.1.1-Setup.exe`** บน **เครื่องเกม** (เลือก *เครื่องเล่นเกม*) และบน **เครื่องสตรีม** (เลือก *เครื่องสตรีมที่มี OBS*) ตัวติดตั้งจะเพิ่มกฎ Firewall `LocalSubnet` ทั้งเครือข่าย **Private** และ **Public** ให้อัตโนมัติ
 2. **สร้าง Source ในคลิกเดียว (เครื่องสตรีม):** เปิด OBS → **`Tools → PulseLune Settings`** → กด **`Auto-Setup OBS Sources (1 คลิก)`**
 3. **ตั้งค่าตาม Wizard 5 ขั้นตอน (เครื่องเกม):** เปิด **PulseLune Studio** เลือกเครื่อง OBS ที่ตรวจพบ ลากเส้น **Noise Gate** ไมค์ (หรือกด `วัดเสียงห้องอัตโนมัติ (2 วิ)`) และสแกน QR เปิด **PulseLune Deck** บนมือถือได้ตามต้องการ
 
@@ -304,6 +309,12 @@ flowchart LR
 
 ### ใช้ร่วมกับ Moonlight OBS หรือ PulseLink ได้ไหม?
 ได้ครับ PulseLune Studio แยกพอร์ตเฉพาะ (`48380 / 48286 / 48300–48309`) ไม่ชนกับ PulseLink (`48280 / 48200–48209`) และไม่ลบปลั๊กอิน Moonlight
+
+### PulseLune Deck เปิดโปรแกรมอื่น คีย์ลัด Windows และดูแชทสตรีมได้ไหม?
+ได้ครับ (ตั้งแต่ `v4.1.0`) กด **กล้อง &amp; Deck → เปิด Deck Editor (3 คอลัมน์)** เพื่อเพิ่มปุ่มเปิด `.exe`, โฟลเดอร์, URL `http(s)`, คำสั่งระบบ Windows 9 ตัว (Win32 native ไม่มี `cmd.exe`) และเพิ่มช่องแชท Twitch / YouTube / Kick (auto-append `parent=` สำหรับ Twitch iframe) พร้อมสิทธิ์ **`apps`** ที่ปิดเป็นค่าเริ่มต้น
+
+### ไฟล์ logs ในเครื่องเล่นเกม (`sender-video.jsonl`) กิน RAM ไหม?
+ไม่กินครับ `video_log.rs` ใช้คิวจำกัดแค่ 16 รายการ (~ไม่กี่ KB ใน RAM) และจำกัดไฟล์สูงสุด **2 ไฟล์ × 4 MB = 8 MB** หมุนทับอัตโนมัติ
 
 ### ข้อจำกัดที่ควรรู้ก่อนใช้งานจริง
 - ยังรอทดสอบจริง 2 เครื่อง (`192.168.1.39 ↔ 192.168.1.41`), ไมค์จริง, กล้องจริง และมือถือจริงตาม [`docs/two-pc-checklist.md`](docs/two-pc-checklist.md)

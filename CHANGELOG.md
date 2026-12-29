@@ -5,6 +5,65 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.1.1` — 2026-12-29 (Phase 3.26 — OBS Control Center Speed & Smoothness)
+
+- **Non-Blocking Cached `SceneHealthSnapshot` (`tools_panel.rs`):** `/api/state` returns cached scene health immediately and refreshes asynchronously every `4 s` off OBS's Qt UI thread (pre-warmed on open; invalidated immediately after `Auto-Setup`, `Cleanup`, or `Panic BRB`).
+- **HTTP/1.1 `keep-alive` + `TCP_NODELAY` + Static Asset Caching (`tools_panel.rs`):** Reuses persistent sockets for initial font/icon loads and `1 s` polls instead of 11 `Connection: close` TCP handshakes; caches `.woff2`/icons/manifest with `private, max-age=86400, immutable` (`/` and `/api/*` remain `no-store`); tightens accept poll sleep `10 → 2 ms` (still `0.0%` CPU when panel is closed).
+- **Cached Network Link Type (`telemetry.rs`):** Replaces per-second Win32 `GetBestInterface`/`GetIfEntry` calls with `cached_obs_link_type()` (`30 s` TTL).
+- **Instant Window Refocus & Lean Edge Flags (`tools_panel.rs`):** Re-clicking `Tools → PulseLune Settings` focuses the existing window via `FindWindowW` + `ShowWindow`/`SetForegroundWindow` instead of spawning a second `msedge.exe`; adds `--disable-background-networking --no-default-browser-check --disable-component-update --disable-sync`; faster icon binding (`50 ms` poll).
+- **Diffed DOM Updates (`tools_ui.html`):** Signature diffing skips redundant rebuilds for `#preflightList`, `#videoCards`, `#audioList`, and `<canvas>`.
+- **Verification:** `pulselink-obs` `42 passed, 0 failed, 1 ignored, 0 warnings` (incl. keep-alive & static cache test), Inno `6.7.3` `3.485 s`, `libobs 33.0.3` 4/4 `v4.1.1` `Clean shutdown`. Local OBS DLL updated (`e7826932...`). See [phase 3.26](docs/phases/3.26-obs-panel-snappiness.md).
+
+---
+
+## `v4.1.0` — 2026-12-29 (Phase 3.25 — 4-Tab Deck, 3-Col Visual Editor, App Launcher & Stream Chat)
+
+- **4-Tab Mobile Deck (`ui/deck.html`):** Bottom nav upgraded to `PulseLune` · `มิกเซอร์` (Mixer) · `แอป` (Apps) · `แชท` (Chat) + fixed `BRB` button. OBS Scenes remain 1 tap away inside `PulseLune`. Supports custom `Columns × Rows` (`1–6 × 1–4`), nested Deck Folders (`nav_folder:` / `back`), and crisp inline SVG icons.
+- **3-Column UR-DECK-Style Visual Deck Editor (`ui/index.html`, `ui/glass.css`):** Full Obsidian Dark modal editor — Left: searchable Action Palette · Center: live phone bezel preview with Pages/Folders & grid sizing · Right: Button Inspector (TH/EN labels, SVG icon grid, color swatches, `Sender`/`OBS`/`Both` target, permission, confirm, path/URL) + **Stream Chat Channel Manager** + sanitized Export/Import JSON.
+- **PC-Allowlisted Native Launcher (`launcher.rs`, `control_bridge.rs`, `server.rs`):** Zero `cmd.exe`/`powershell.exe` spawns — native Win32 `ShellExecuteW` + `keybd_event` on both Gaming PC (`Sender`) and Streaming PC (`OBS` via authenticated `"launch_local"` bridge op). Phone clients send only `launch_btn:<id>` / `open_chat_pc:<id>`. Gated by new **`apps`** permission (**OFF by default** for new QR/devices). Clean empty state with zero pre-seeded apps or channels.
+- **Multi-Channel Stream Chat (`แชท` tab):** Save Twitch / YouTube / Kick / custom `http(s)` popout chat URLs (auto-appends Twitch `parent=` for embed iframe) + 1-tap **`Open tab`** and **`Open on OBS PC`** fallback buttons.
+- **Schema 3 Backwards Compatibility (`deck.rs`):** Existing Schema 2 layouts and pairing records load cleanly with safe defaults.
+- **Verification:** JS/SVG check PASS, `cargo test --workspace --offline` `161 passed, 0 failed, 4 ignored, 0 warnings`, Inno `6.7.3` `3.453 s`, `libobs 33.0.3` 4/4 `v4.1.0`, live E2E `js_errors: []`, `idle 0.0% CPU`. See [phase 3.25](docs/phases/3.25-deck-editor-apps-and-chat.md).
+
+---
+
+## `v4.0.12` — 2026-12-29 (Phase 3.24 — OBS FPS Sync & Status Badge Fix)
+
+- **`screen_zerocopy.rs`:** Raised `skip_output` threshold from `!q.items.is_empty()` to `q.items.len() >= 3` so bunched Wi-Fi arrivals no longer self-drop half of OBS's decoded frames.
+- **`tools_ui.html`:** Separated `ช้า (SW)` / `Slow (SW)` from `FPS ต่ำ` / `Low FPS` when `HW GPU` is active, and auto-cleared stale `"Failed to fetch"` on reconnect.
+- See [phase 3.24](docs/phases/3.24-obs-fps-sync-and-badge-fix.md).
+
+---
+
+## `v4.0.11` — 2026-12-29 (Phase 3.23 — GPU Zero-Copy Mouse Cursor Compositor)
+
+- Added `cursor.rs` — restores hardware mouse cursor via `GetFramePointerShape` (`MONOCHROME` / `COLOR` / `MASKED_COLOR`), `last_gpu_tex` static-desktop cache, HLSL quad via `d3dcompiler_47.dll`, and CPU blend fallback (0 new dependencies).
+- See [phase 3.23](docs/phases/3.23-gpu-cursor-compositor.md).
+
+---
+
+## `v4.0.10` — 2026-12-29 (Phase 3.22 — Anti-Stall Wi-Fi & PLI Backoff)
+
+- Eliminated periodic 2–4 min stalls and PLI/FEC storms: `WlanStreamingGuard` disables/restores `wlan_intf_opcode_background_scan_enabled`, exponential PLI backoff (`350→700→1200 ms` Wi-Fi / `220→440→880 ms` LAN), `stale_limit 320 ms`, Wi-Fi auto cap `28→18 Mbps`, dynamic keyframe pacing `75%`, sender PLI cooldown `500 ms` Wi-Fi, and NVENC `vbvBufferSize` 1.5 frames.
+- See [phase 3.22](docs/phases/3.22-anti-stall-wifi-pli-backoff.md).
+
+---
+
+## `v4.0.9` — 2026-12-29 (Phase 3.21 — Direct NVENC D3D11 Zero-Copy)
+
+- Added `nvenc.rs` loading `nvEncodeAPI64.dll` directly (bypassing Media Foundation `0xC00D715F MF_E_GRL_VERSION_TOO_LOW` on RTX 3060).
+- Verified on real **RTX 3060** hardware: `encoder_backend: "nvenc_d3d11"`, `gpu_path: true`, `60 fps: 59.7–60.6`, `enc 1.86–1.93 ms`.
+- See [phase 3.21](docs/phases/3.21-nvenc-direct-and-stable-fps.md).
+
+---
+
+## `v4.0.8` — 2026-12-29 (Phase 3.20 — GPU Recovery & Updater UX)
+
+- Improved GPU fallback diagnostics, clean tray/quit lifecycle, and OBS updater/plugin visibility.
+- See [phase 3.20](docs/phases/3.20-gpu-recovery.md).
+
+---
+
 ## `v4.0.7` — 2026-12-29
 
 - บันทึกสถิติ DXGI การเข้ารหัสและการส่งภาพแบบหมุนเวียนในเครื่องเกม เพิ่มปุ่มส่งออก Logs ในหน้าตั้งค่า

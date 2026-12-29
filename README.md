@@ -1,12 +1,12 @@
 <div align="center">
 
 <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest">
-  <img src="assets/banner.svg" alt="PulseLune Studio v4.0.0 — Free Open-Source Dual-PC Streaming Suite for Windows and OBS Studio (No Capture Card, No VoiceMeeter)" width="100%" />
+  <img src="assets/banner.svg" alt="PulseLune Studio v4.1.1 — Free Open-Source Dual-PC Streaming Suite for Windows and OBS Studio (Direct NVENC D3D11, No Capture Card, No VoiceMeeter, 4-Tab Mobile Stream Deck & Twitch Chat)" width="100%" />
 </a>
 
 <h1>PulseLune Studio</h1>
 <p><strong>Free, Open-Source Dual-PC Streaming Suite for Windows &amp; OBS Studio</strong></p>
-<p>No Capture Card &bull; No VoiceMeeter &bull; No Virtual Audio Cables &bull; No Paid Stream Deck &bull; Pure Rust + Zero-Copy D3D11</p>
+<p>No Capture Card &bull; No VoiceMeeter &bull; No Virtual Audio Cables &bull; No Paid Stream Deck &bull; Direct NVENC D3D11 + Pure Rust</p>
 
 <p>
   <a href="README.md"><img src="https://img.shields.io/badge/English-Active-38bdf8?style=flat-square&labelColor=131a26" alt="English README" /></a>
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/puripong1st/PulseLune-Studio?style=for-the-badge&color=22c55e&label=Download" alt="Download Latest Release v4.0.0" /></a>
+  <a href="https://github.com/puripong1st/PulseLune-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/puripong1st/PulseLune-Studio?style=for-the-badge&color=22c55e&label=Download" alt="Download Latest Release v4.1.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/OBS%20Studio-30%20--%2033%2B-302E31?style=for-the-badge&logo=obsstudio" alt="OBS Studio 30-33+" />
@@ -22,9 +22,9 @@
 </p>
 
 <p>
-  <a href="#-download-v400"><strong>Download v4.0.0</strong></a> &nbsp;&bull;&nbsp;
+  <a href="#-download-v411"><strong>Download v4.1.1</strong></a> &nbsp;&bull;&nbsp;
   <a href="#-feature-walkthrough">Feature Tour</a> &nbsp;&bull;&nbsp;
-  <a href="#-whats-new-in-v400">What's New</a> &nbsp;&bull;&nbsp;
+  <a href="#-whats-new-in-v408--v411">What's New</a> &nbsp;&bull;&nbsp;
   <a href="#-comparison">Compare</a> &nbsp;&bull;&nbsp;
   <a href="#-measured-benchmarks">Benchmarks</a> &nbsp;&bull;&nbsp;
   <a href="#-3-step-quick-start">Quick Start</a> &nbsp;&bull;&nbsp;
@@ -34,7 +34,7 @@
 
 </div>
 
-> Local hotfix 4.0.1 passes local tests/build/preview checks; it has not been published or validated in a two-PC game test. PulseLune HTTP now uses **48380**, while PulseLink keeps **48280**. Update Sender and OBS plugin together, and reopen Deck/bookmark URLs with the new port. Existing screenshots and benchmark figures below describe earlier versions; see [phase 3.13](docs/phases/3.13-stream-smoothness-audit.md) for current evidence.
+> **Latest Release: [`v4.1.1`](https://github.com/puripong1st/PulseLune-Studio/releases/tag/v4.1.1)** — Direct NVENC D3D11 zero-copy (verified on RTX 3060), anti-stall Wi-Fi guard + PLI backoff, GPU HLSL cursor overlay, **4-tab Mobile Stream Deck (`PulseLune | Mixer | Apps | Chat`)**, **3-column UR-DECK-style Visual Deck Editor**, PC-allowlisted native Win32 launcher, and a fast async-cached OBS Control Center. PulseLune HTTP uses **`48380`** (PulseLink keeps `48280`). Screenshots below were captured on `v4.0.0`.
 
 
 ---
@@ -47,10 +47,10 @@
 
 | Pillar | What It Replaces | Core Highlight |
 |---|---|---|
-| **GPU Zero-Copy Video** | Capture Card / DistroAV / NDI 6 | D3D11 `ID3D11VideoProcessor` → `H.264 / HEVC` over **`UDP XOR-FEC + PLI`**, `9.77 ms` 1080p60 Enc+Dec |
+| **GPU Zero-Copy Video** | Capture Card / DistroAV / NDI 6 | **Direct NVENC D3D11** (`1.86–1.93 ms` on RTX 3060) + MF fallback, **GPU HLSL Cursor**, **`UDP XOR-FEC + PLI`**, Anti-Stall Wi-Fi guard |
 | **4-Bus Audio & Visual Mic Gate** | VoiceMeeter + VBAN / SonoBus / Virtual Cables | Native WASAPI per-app routing (`Game` / `Chat` / `Music` / `Mic`), `5 ms` frames, **`0.49 ms` `/api/meters`**, draggable **RNNoise** Noise Gate |
-| **Mobile Stream Deck & OBS Control** | Elgato Stream Deck / Touch Portal | Built-in LAN `/deck` (6-digit PIN / QR) + on-demand OBS Control Center (`Tools → PulseLune Settings`) |
-| **Privacy & Ultra-Low Overhead** | Manual scene hiding / heavy runtimes | **GPU ClearView Privacy Shield**, DPAPI (`PLDP1:`) token encryption, **`0.00%` idle CPU** |
+| **4-Tab Mobile Deck, Editor & Chat** | Elgato Stream Deck / Touch Portal / UR-DECK | Built-in LAN `/deck` (`PulseLune` · `Mixer` · `Apps` · `Chat` + `BRB`), **3-col Visual Deck Editor**, PC-allowlisted Win32 app launcher, Twitch/YouTube/Kick chat |
+| **Fast OBS Control Center & Privacy** | Manual scene hiding / heavy runtimes | Zero-stall async-cached `Tools → PulseLune Settings` (`keep-alive`, font cache, instant refocus), **GPU ClearView Privacy Shield**, DPAPI (`PLDP1:`), **`0.00%` idle CPU** |
 
 ---
 
@@ -155,23 +155,29 @@ Zero idle overhead when closed — `obs_module_load()` spawns **zero background 
 
 ---
 
-## ✨ What's New in `v4.0.0`
+## ✨ What's New in `v4.0.8` – `v4.1.1`
 
-- **Fixed "No Sound Entering" Root Causes:** Actionable Diagnostics Banner (`#ovAudioDiagBanner` / `#audioDiagBanner` + `last_error`), 1-click **`Unlock Audio Now`** (`POST /api/audio/unlock_privacy`) clearing Strict Privacy holds, UI-active standby wake + loopback wake, and non-RAW `IAudioClient` mic fallback.
-- **PulseLink-Style Real-Time Meters:** Zero-lock stack-buffered **`GET /api/meters`** (`110 B`, **`0.492 ms`** warm avg), **4-Bus Vertical Fader Console** + live OBS Return bar, GPU `scaleY()/scaleX()` `rAF` ballistics (`45 ms` active / `0 Hz` hidden), `65 ms` peak envelopes, and Return `50 ms` timeout decay.
-- **Visual Draggable Mic Noise Gate:** Pre-gate **`-60..0 dB`** `#vadBar` & `#wizVadBar` with `-3 dB` hysteresis, 3 room presets, **`Auto-detect noise (2s)`**, silent **`POST /api/mic_meter`**, zero-disk-I/O **`POST /api/mic/live`** (never overwrites `voice_preset`), 3 voice cards, 1-click RNNoise card, and click-to-bind PTT Key (including Mouse4/5).
-- **Simplified Settings & Setup UX:** 1-click Quick Presets (`Stable Wi-Fi` / `Lowest-Latency LAN` / `Ultra-Low Resource`), persisted **Advanced Mode** toggle (`.adv-only`), per-app **4-segment route pills**, and OBS Tools zero-packet troubleshooting hint.
+- **`v4.1.1` — Fast, Non-Blocking OBS Control Center ([phase 3.26](docs/phases/3.26-obs-panel-snappiness.md)):** Cached async `SceneHealthSnapshot` (zero Qt UI-thread stalls in `/api/state`), HTTP/1.1 `keep-alive` + `TCP_NODELAY`, `private, max-age=86400, immutable` static font/icon caching, `cached_obs_link_type()` (`30 s` TTL), instant window refocus instead of spawning duplicate `msedge.exe`, lean Edge flags, and diffed DOM rendering.
+- **`v4.1.0` — 4-Tab Mobile Deck, 3-Column Visual Editor, App Launcher & Stream Chat ([phase 3.25](docs/phases/3.25-deck-editor-apps-and-chat.md)):**
+  - **4-tab phone Deck (`PulseLune | Mixer | Apps | Chat` + fixed `BRB`)** with custom `Columns × Rows` grids, nested Deck Folders (`nav_folder:` / `back`), and inline SVG icons.
+  - **3-column UR-DECK-style Visual Deck Editor** inside Studio (searchable Action Palette, live phone preview, SVG icon grid, `Sender`/`OBS`/`Both` target, Export/Import JSON).
+  - **PC-allowlisted native Win32 launcher** (`ShellExecuteW` + `keybd_event`, zero `cmd.exe`/`powershell.exe`) for `.exe`, folders, `http(s)` URLs, and 9 Windows system macros — gated by a dedicated **`apps`** permission (**OFF by default**).
+  - **Multi-channel Stream Chat viewer** (Twitch/YouTube/Kick popout URLs, auto-appends Twitch `parent=`, plus `Open tab` and `Open on OBS PC` fallbacks). Zero pre-seeded apps or channels.
+- **`v4.0.12` — OBS FPS Sync & Honest Status Badge ([phase 3.24](docs/phases/3.24-obs-fps-sync-and-badge-fix.md)):** Raised `skip_output` queue threshold (`≥ 3` frames) to stop self-dropping bunched Wi-Fi arrivals; fixed misleading `Slow (SW)` badge on active `HW GPU` (now `Low FPS`); auto-cleared stale `Failed to fetch`.
+- **`v4.0.11` — GPU Zero-Copy Mouse Cursor ([phase 3.23](docs/phases/3.23-gpu-cursor-compositor.md)):** Restored hardware cursor via `GetFramePointerShape`, `last_gpu_tex` cache, and HLSL overlay (`d3dcompiler_47.dll`).
+- **`v4.0.10` — Anti-Stall Wi-Fi & PLI Backoff ([phase 3.22](docs/phases/3.22-anti-stall-wifi-pli-backoff.md)):** `WlanStreamingGuard` background-scan suppression, exponential PLI backoff (`350→700→1200 ms` Wi-Fi), Wi-Fi auto cap `18 Mbps`, dynamic keyframe pacing `75%`, and NVENC `vbvBufferSize` 1.5 frames.
+- **`v4.0.9` — Direct NVENC D3D11 Zero-Copy ([phase 3.21](docs/phases/3.21-nvenc-direct-and-stable-fps.md)):** Loads `nvEncodeAPI64.dll` directly (bypassing MF `0xC00D715F` on RTX 3060); confirmed real hardware **`nvenc_d3d11` (`59.7–60.6 fps`, `enc 1.86–1.93 ms`)**.
 
-> [!TIP]
-> **Upgrading from an older `settings.json`?** If `private_new_apps: true`, `mic_device_id: ""`, or `push_to_talk (N)` was saved previously, click **`Unlock Audio Now`**, select your microphone, and switch the input mode pill to **`Voice Activity`**.
+### Earlier Highlight (`v4.0.0`)
+- Actionable audio diagnostics banners, 1-click `Unlock Audio Now`, zero-lock **`GET /api/meters`** (`110 B`, `0.492 ms`), 4-bus vertical fader console, draggable pre-gate `-60..0 dB` Mic Noise Gate + `Auto-detect noise (2s)` + 1-click RNNoise, and 1-click Quick Presets.
 
-See full history (`v3.5.0 → 0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
+See full history (`v4.1.1 → 0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
 
 ---
 
 ## 🆚 Comparison
 
-| Feature | **PulseLune Studio `v4.0.0`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **SonoBus** | **Moonlight OBS + PulseLink** |
+| Feature | **PulseLune Studio `v4.1.1`** | **Capture Card ($150–$400)** | **DistroAV / NDI 6** | **VoiceMeeter + VBAN** | **SonoBus** | **Moonlight OBS + PulseLink** |
 |---|---|---|---|---|---|---|
 | **Price / License** | **Free · MIT** | $150–$400 hardware | Free (heavy runtime) | Donationware / paid | Free (audio only) | Free (GPLv3 + MIT, 2 repos) |
 | **Capture Card Needed?** | **No** | Yes (VRR/DSC trade-offs) | No | Audio only | Audio only | No |
@@ -180,7 +186,7 @@ See full history (`v3.5.0 → 0.3.0`) in **[`CHANGELOG.md`](CHANGELOG.md)**.
 | **Per-App 4-Bus Audio (No Virtual Cable)** | **Yes (Native WASAPI)** | No (1 mixed bus) | Extra routing | **Virtual cables required** | Virtual cables often needed | **Yes** (via PulseLink) |
 | **Visual Draggable Mic Gate + RNNoise** | **Yes (`-60..0 dB` + 2s auto)** | No | No | Basic knob only | No | Via PulseLink |
 | **Clock-Drift ASRC (8+ hr streams)** | **Yes (PI-ASRC)** | Hardware | Limited | Manual buffer | Adaptive | Jitter buffer |
-| **Webcam Relay + Built-in Mobile Deck** | **Yes (`/deck`, QR/PIN)** | No | Separate NDI app | No | No | Webcam via PulseLink |
+| **Webcam Relay + Built-in Mobile Deck** | **Yes (4-Tab `/deck`, 3-Col Editor, Apps & Chat)** | No | Separate NDI app | No | No | Webcam via PulseLink |
 | **GPU Privacy Shield & Mask Canvas** | **Yes (`ClearView` 0-Copy)** | No | No | No | No | No |
 | **Coexistence Ports** | `48380 / 48286 / 48300–48309` | N/A | Dynamic mDNS | `6980` UDP | Dynamic | `48200–48209` (no collision) |
 
@@ -201,7 +207,9 @@ Single-machine measurements on **Intel Core i5-12500H (12C/16T) · ~8 GB RAM · 
 | **1080p60 H.264 Enc + Dec (`p50`)** | **`9.77 ms` total** | Enc `3.21 ms` + Dec `6.56 ms` (`150.9 fps` HW decode `v3.5.0`: `5.86 ms`) |
 | **1440p60 H.264 Enc / Dec (`p50`)** | **`5.30 ms` / `9.16 ms`** | `is_hw=true`, `errs=0`, `drain_dropped=0` |
 | **UDP XOR-FEC Recovery (Burst Test)** | **`32/32 ok:true`** | `500 KB` 4K IDR @ 2% loss recovered in `~300–377 µs` |
-| **Unit Tests & OBS ABI** | **`95/95` (`0` warnings)** | `libobs 33.0.3` loads `[PulseLune] v4.0.0` (`4/4 OK`) |
+| **RTX 3060 `nvenc_d3d11` (`v4.0.9` real log)** | **`59.7–60.6 fps` · `1.86–1.93 ms` enc** | `gpu_path: true`, `83/83` samples, `0` faults/drops |
+| **Sender JSONL Log Overhead (`video_log.rs`)** | **`4 MB × 2` disk cap · ~0 KB RAM** | Bounded 16-slot async writer, `0` RAM accumulation |
+| **Unit Tests & OBS ABI (`v4.1.1`)** | **`161 passed` (`0` warnings)** | `libobs 33.0.3` loads `[PulseLune] v4.1.1` (`4/4 OK`) |
 | **Visual UI Audit (Headless Edge CDP)** | **`7/7` · `0` errors** | `0` horizontal overflow at `1280×800`, `1024×768`, `390×844` |
 
 <details>
@@ -226,16 +234,16 @@ Reproduce via `python scripts/bench-video-matrix.py` (`--release`):
 
 ---
 
-## ⬇️ Download `v4.0.0`
+## ⬇️ Download `v4.1.1`
 
 Download verified binaries from **[GitHub Releases](https://github.com/puripong1st/PulseLune-Studio/releases/latest)** (`MIT License`, free forever):
 
 | File | Description | SHA-256 |
 |---|---|---|
-| **`PulseLune-Studio-4.0.0-Setup.exe`** | **Recommended** Windows installer (RadioButton role selector, auto-detects OBS, sets `Private & Public LocalSubnet` Firewall rules) | `a75a8a8cb6e7d598...` (`SHA256SUMS.txt`) |
-| **`PulseLune-Sender.exe`** | Standalone Gaming PC app (`Screen` + `4-Bus Audio` + `Camera` + `Mobile Deck`) | `5f2a12ca3ecf1ff0...` (`SHA256SUMS.txt`) |
-| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (`Screen`, `Audio`, `Camera`, `Return`, `Control Center`) | `966752c11b517169...` (`SHA256SUMS.txt`) |
-| **`PulseLune-Studio-4.0.0-source.zip`** | Clean packaged source archive | `500e4e992d8419a2...` (`SHA256SUMS.txt`) |
+| **`PulseLune-Studio-4.1.1-Setup.exe`** | **Recommended** Windows installer (role selector, auto-detects OBS, sets `Private & Public LocalSubnet` Firewall rules) | `c2711f0ca6a895a5...` (`SHA256SUMS.txt`) |
+| **`PulseLune-Sender.exe`** | Standalone Gaming PC app (`Direct NVENC` + `4-Bus Audio` + `Camera` + `4-Tab Deck & 3-Col Editor`) | `bca0b212992a1147...` (`SHA256SUMS.txt`) |
+| **`pulselune-obs.dll`** | Native OBS Studio `30–33+` plugin (`Screen`, `Audio`, `Camera`, `Return`, fast async `Control Center`) | `e7826932ac8b6927...` (`SHA256SUMS.txt`) |
+| **`PulseLune-Studio-4.1.1-source.zip`** | Clean packaged source archive | `a0de17e0f79c6162...` (`SHA256SUMS.txt`) |
 | **`THIRD-PARTY-NOTICES.txt`** | Bundled notices for 72 Rust dependencies | `ec9b0a5b22d9de59...` (`SHA256SUMS.txt`) |
 
 > **System Requirements:** Windows 10 (`Build 20348+` for per-app WASAPI loopback) or Windows 11 x64 · OBS Studio `30–33+` on the Streaming PC · Trusted LAN or Wi-Fi.
@@ -244,7 +252,7 @@ Download verified binaries from **[GitHub Releases](https://github.com/puripong1
 
 ## 🚀 3-Step Quick Start
 
-1. **Install on Both PCs (Admin):** Close OBS Studio, run **`PulseLune-Studio-4.0.0-Setup.exe`** on your **Gaming PC** (*Gaming PC* role) and on your **Streaming PC** (*Streaming PC* role). The installer automatically configures **`LocalSubnet` Firewall rules** for both `Private` and `Public` home networks.
+1. **Install on Both PCs (Admin):** Close OBS Studio, run **`PulseLune-Studio-4.1.1-Setup.exe`** on your **Gaming PC** (*Gaming PC* role) and on your **Streaming PC** (*Streaming PC* role). The installer automatically configures **`LocalSubnet` Firewall rules** for both `Private` and `Public` home networks.
 2. **1-Click OBS Auto-Setup (Streaming PC):** Open OBS Studio → **`Tools → PulseLune Settings`** → click **`Auto-Setup OBS Sources (1-Click)`**. It automatically detects your Gaming PC and creates `Screen`, `4-Bus Audio`, optional `Camera`, and `BRB` sources.
 3. **Run the 5-Step Wizard (Gaming PC):** Launch **PulseLune Studio**, confirm your discovered OBS PC, drag the live **Mic Noise Gate** slider (or click `Auto-detect noise (2s)`), and optionally scan the QR code for **PulseLune Deck** on your phone.
 
@@ -319,6 +327,12 @@ No. PulseLune Studio uses dedicated ports (`48380 / 48286 / 48300–48309`) that
 ### Why does Windows SmartScreen warn when opening the installer?
 Release binaries are currently **unsigned** (no commercial code-signing certificate yet). Always verify downloads against `SHA256SUMS.txt` on the release page.
 
+### Can PulseLune Deck launch apps, run system shortcuts, and view Twitch/YouTube/Kick chat?
+Yes (added in `v4.1.0`). Open **`Camera & Deck → Open Deck Editor (3-col)`** to configure PC-allowlisted `.exe` apps, folders, `http(s)` links, 9 Windows system macros (via native Win32 `ShellExecuteW`/`keybd_event`, zero shell spawns), and multi-channel stream chat URLs (auto-appending Twitch `parent=`). New QR pairings keep the **`apps`** permission **OFF by default**, and phones never transmit raw paths.
+
+### Do the Gaming PC diagnostic logs (`sender-video.jsonl`) consume RAM or fill the disk?
+No. `video_log.rs` keeps a bounded 16-slot async queue in RAM (~a few KB) and rotates strictly at **2 files × 4 MB = 8 MB max** on disk (`sender-video.jsonl` + `sender-video.previous.jsonl`).
+
 ### What honest limitations apply right now?
 - Full physical two-PC gaming session (`192.168.1.39 ↔ 192.168.1.41`), real microphone, real webcam, and real phone testing remain open on [`docs/two-pc-checklist.md`](docs/two-pc-checklist.md).
 - Mobile Deck LAN traffic uses **plain HTTP** — use strictly on trusted private home networks (never port-forward to the internet).
@@ -334,7 +348,7 @@ Requires **Windows 10/11 x64**, **Rust / Cargo**, **Python 3**, and **Inno Setup
 git clone https://github.com/puripong1st/PulseLune-Studio.git
 cd PulseLune-Studio
 
-# Run Rust unit tests (95/95 tests, 0 warnings)
+# Run Rust unit tests (161 passed, 0 warnings)
 cargo test --manifest-path components/pulselink/Cargo.toml --workspace --locked --offline
 
 # Build release binaries, THIRD-PARTY-NOTICES.txt, source.zip, Setup.exe & SHA256SUMS.txt
