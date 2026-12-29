@@ -1856,24 +1856,136 @@ fn capture_deadline(last: Instant, now: Instant, period: Duration, submitted: bo
 }
 
 // Session-only adaptation: saved width/FPS/bitrate remain the user's ceilings.
+// WebRTC GCC / Moonlight-style: NEVER cut bitrate from isolated PLIs alone; use real receiver
+// feedback (loss %, burst loss, queue delay) + measured capacity minus audio & FEC overhead.
 struct StreamAdaptation {
     bitrate_scale: f32,
     resolution_step: u8,
     congested_windows: u8,
     clean_windows: u8,
     wifi_quality_windows: u8,
+    fec_k: u8,
+    fec_clean_windows: u8,
+    hold_recovery_until: Option<Instant>,
+    last_reason: &'static str,
 }
 impl Default for StreamAdaptation {
     fn default() -> Self {
-        Self { bitrate_scale: 1.0, resolution_step: 0, congested_windows: 0, clean_windows: 0, wifi_quality_windows: 0 }
+        Self {
+            bitrate_scale: 1.0,
+            resolution_step: 0,
+            congested_windows: 0,
+            clean_windows: 0,
+            wifi_quality_windows: 0,
+            fec_k: 8,
+            fec_clean_windows: 0,
+            hold_recovery_until: None,
+            last_reason: "configured",
+        }
     }
 }
 impl StreamAdaptation {
+    fn observe_feedback(
+        &mut self,
+        enabled: bool,
+        any_wifi: bool,
+        drops: u64,
+        fb: Option<&pulselink_proto::ReceiverFeedbackPacket>,
+        now: Instant,
+    ) {
+        if !enabled {
+            *self = Self::default();
+            self.fec_k = if any_wifi { 8 } else { 16 };
+            return;
+        }
+        let (loss_pct, burst, qdelay_us, unrec, pli_reason) = match fb {
+            Some(s) => (
+                s.loss_pct(),
+                s.burst_loss,
+                s.decode_queue_delay_us,
+                s.fec_unrecoverable,
+                s.pli_reason,
+            ),
+            None => (0.0, 0, 0, 0, pulselink_proto::PLI_REASON_NONE),
+        };
+        let ignore_pli = matches!(
+            pli_reason,
+            pulselink_proto::PLI_REASON_DECODER_ERROR | pulselink_proto::PLI_REASON_STARTUP
+        );
+        let congested = drops >= 1
+            || loss_pct >= 0.8
+            || burst >= 3
+            || qdelay_us >= 35_000
+            || (unrec >= 1 && !ignore_pli && loss_pct >= 0.4);
+
+        // Adaptive FEC with hysteresis: drop k immediately on loss/burst; climb k back after 8 clean windows.
+        let target_k = pulselink_proto::adaptive_fec_k(any_wifi, loss_pct, burst, congested);
+        if target_k < self.fec_k {
+            self.fec_k = target_k;
+            self.fec_clean_windows = 0;
+        } else if target_k > self.fec_k && drops == 0 && unrec == 0 && loss_pct < 0.2 {
+            self.fec_clean_windows = self.fec_clean_windows.saturating_add(1);
+            if self.fec_clean_windows >= 8 {
+                self.fec_k = target_k;
+                self.fec_clean_windows = 0;
+            }
+        } else {
+            self.fec_clean_windows = 0;
+        }
+
+        if congested {
+            self.clean_windows = 0;
+            self.hold_recovery_until = Some(now + Duration::from_millis(1500));
+            self.last_reason = if drops >= 1 {
+                "sender_drop"
+            } else if qdelay_us >= 35_000 {
+                "queue_delay"
+            } else if burst >= 3 {
+                "burst_loss"
+            } else {
+                "packet_loss"
+            };
+            if self.bitrate_scale > 0.45 {
+                let factor = if drops >= 1 || loss_pct >= 3.0 { 0.78 } else { 0.85 };
+                self.bitrate_scale = (self.bitrate_scale * factor).max(0.45);
+                self.congested_windows = 0;
+            } else {
+                // Keep FPS & lower bitrate to floor before touching resolution_step.
+                self.congested_windows += 1;
+                if self.congested_windows >= 6 {
+                    self.resolution_step = (self.resolution_step + 1).min(2);
+                    self.congested_windows = 0;
+                    self.last_reason = "resolution_step";
+                }
+            }
+        } else {
+            self.congested_windows = 0;
+            let holding = self.hold_recovery_until.is_some_and(|t| now < t);
+            let jitter_ok = fb.is_none_or(|s| s.jitter_us < 12_000 && s.decode_queue_delay_us < 20_000);
+            if !holding && drops == 0 && loss_pct < 0.25 && unrec == 0 && jitter_ok {
+                self.clean_windows = self.clean_windows.saturating_add(1);
+                if self.resolution_step > 0 && self.clean_windows >= 6 {
+                    self.resolution_step -= 1;
+                    self.clean_windows = 0;
+                    self.last_reason = "network_recovery";
+                } else if self.resolution_step == 0 && self.bitrate_scale < 1.0 && self.clean_windows >= 4 {
+                    // Recovers 64% -> 100% in ~4 s on clean 250 ms feedback cadence (meets 3-5 s target).
+                    self.bitrate_scale = (self.bitrate_scale + 0.10).min(1.0);
+                    self.clean_windows = 0;
+                    self.last_reason = if self.bitrate_scale >= 1.0 { "configured" } else { "network_recovery" };
+                }
+            } else if loss_pct >= 0.25 || unrec > 0 {
+                self.clean_windows = 0;
+            }
+        }
+    }
+
     fn observe(&mut self, enabled: bool, drops: u64, plis: u64) {
         if !enabled {
             *self = Self::default();
         } else if drops >= 1 || plis >= 2 {
             self.clean_windows = 0;
+            self.last_reason = "network_congestion";
             if self.bitrate_scale > 0.45 {
                 self.bitrate_scale = (self.bitrate_scale * 0.80).max(0.45);
                 self.congested_windows = 0;
@@ -1892,7 +2004,6 @@ impl StreamAdaptation {
                     self.resolution_step -= 1;
                     self.clean_windows = 0;
                 } else if self.resolution_step == 0 && self.clean_windows >= 6 {
-                    // Calm recovery (~9s per step) avoids oscillating back into Wi-Fi bufferbloat every 2-3 min.
                     self.bitrate_scale = (self.bitrate_scale + 0.05).min(1.0);
                     self.clean_windows = 0;
                 }
@@ -1903,8 +2014,6 @@ impl StreamAdaptation {
     }
 
     fn observe_wifi_quality(&mut self, eligible: bool, busy_video: bool, drops: u64, plis: u64) {
-        // Never count an idle desktop as evidence that the link can sustain high FPS.
-        // Each six clean 1.5s windows unlocks up to 2 Mbps, only for automatic high-rate Wi-Fi.
         if !eligible || drops > 0 || plis > 0 || self.resolution_step != 0 || self.bitrate_scale < 1.0 {
             self.wifi_quality_windows = 0;
         } else if busy_video {
@@ -1928,7 +2037,14 @@ impl StreamAdaptation {
             let px_fps = w as u64 * h as u64 * cfg.fps.max(1) as u64;
             let raw = if any_wifi {
                 let steps = if cfg.adaptive && cfg.fps >= 90 { self.wifi_quality_windows / 6 } else { 0 };
-                let ceiling = 18_000_000 + u64::from(steps) * 2_000_000;
+                let mut ceiling = 18_000_000 + u64::from(steps) * 2_000_000;
+                // Cap auto bitrate by measured LAN capacity minus audio (2.5 Mbps) + FEC + protocol headroom.
+                let meas_bps = crate::net_bench::measured_capacity_bps();
+                if meas_bps > 0 {
+                    let usable = ((meas_bps as f32 * 0.80) - 2_500_000.0).max(4_000_000.0);
+                    let safe_vid = (usable / pulselink_proto::fec_overhead_ratio(self.fec_k)) as u64;
+                    ceiling = ceiling.min(safe_vid.max(4_000_000));
+                }
                 (px_fps / 10).clamp(6_000_000, ceiling)
             } else {
                 (px_fps / 5).clamp(8_000_000, 55_000_000)
@@ -1944,7 +2060,7 @@ impl StreamAdaptation {
         if !enabled {
             (100, 0, "adaptive_disabled")
         } else if self.bitrate_scale < 1.0 || self.resolution_step > 0 {
-            let reason = if self.clean_windows > 0 { "network_recovery" } else { "network_congestion" };
+            let reason = if self.clean_windows > 0 { "network_recovery" } else { self.last_reason };
             ((self.bitrate_scale * 100.0).round() as u32, self.resolution_step, reason)
         } else {
             (100, 0, "configured")
@@ -2174,6 +2290,7 @@ struct UdpVideoJob {
     w: u16,
     h: u16,
     fps: u16,
+    fec_k: u8,
     any_wifi: bool,
     interleaved: bool,
     allow_1392: bool,
@@ -2188,6 +2305,41 @@ struct UdpSendStats {
     keyframes: AtomicU64,
     fatal_err: AtomicBool,
     need_keyframe: AtomicBool,
+}
+
+#[inline]
+fn effective_abr_plis(in_warmup: bool, drops: u64, plis: u64) -> u64 {
+    if in_warmup && drops == 0 { 0 } else { plis }
+}
+
+/// Returns `(pace_every, pace_us, budget_us)` for intra-frame UDP pacing inside `pulselune-udp-tx`.
+/// Breaks Wi-Fi micro-bursts for normal 1080p120 P-frames (12-20 shards) without adding encoder lag.
+#[inline]
+fn udp_pace_plan(any_wifi: bool, is_kf: bool, shard_count: usize, fps: u16) -> Option<(usize, u64, u64)> {
+    let slot_us = 1_000_000u64 / fps.max(1) as u64;
+    if any_wifi {
+        if shard_count <= 8 {
+            return None;
+        }
+        let pace_every = 4usize;
+        let groups = (shard_count / pace_every).max(1) as u64;
+        let (budget_us, min_us, max_us) = if is_kf {
+            ((slot_us * 3) / 4, 150, 450)
+        } else {
+            (slot_us / 4, 80, 220)
+        };
+        let pace_us = (budget_us / groups).clamp(min_us, max_us);
+        Some((pace_every, pace_us, budget_us))
+    } else {
+        if shard_count <= 48 {
+            return None;
+        }
+        let pace_every = 8usize;
+        let groups = (shard_count / pace_every).max(1) as u64;
+        let budget_us = (slot_us * 3) / 4;
+        let pace_us = (budget_us / groups).clamp(60, 180);
+        Some((pace_every, pace_us, budget_us))
+    }
 }
 
 struct UdpSendWorker {
@@ -2217,7 +2369,7 @@ impl UdpSendWorker {
                     }
                     let fid = seq;
                     seq = seq.wrapping_add(1);
-                    let fec_k: u8 = if job.any_wifi { 4 } else { 8 };
+                    let fec_k: u8 = job.fec_k.clamp(2, 32);
                     let max_pl = if !job.any_wifi && job.allow_1392 {
                         VIDEO_SHARD_MAX_PAYLOAD_LAN
                     } else {
@@ -2240,27 +2392,18 @@ impl UdpSendWorker {
                     let mut bytes = 0u64;
                     let mut retries_total = 0u64;
                     let mut timer_waits = 0u8;
-                    let pace_every = 8usize;
-                    let should_pace = (job.any_wifi && n > 20) || (!job.any_wifi && n > 48);
-                    let max_pace_budget =
-                        Duration::from_micros(((1_000_000 / (job.fps.max(1) as u64)) * 3) / 4);
-                    // Spread large keyframes evenly across 75% of the frame window instead of dumping the tail in a burst.
-                    let groups = (n / pace_every).max(1) as u64;
-                    let pace_us = if should_pace {
-                        (max_pace_budget.as_micros() as u64 / groups)
-                            .clamp(if job.any_wifi { 100 } else { 60 }, if job.any_wifi { 450 } else { 180 })
-                    } else {
-                        0
-                    };
+                    let pace_plan = udp_pace_plan(job.any_wifi, job.is_kf, n, job.fps);
                     let pace_start = Instant::now();
                     let mut next_pace = pace_start;
                     let mut fatal = false;
                     for (idx, pkt) in shards[..n].iter().enumerate() {
-                        if should_pace && idx > 0 && (idx % pace_every) == 0 {
-                            next_pace += Duration::from_micros(pace_us);
-                            let now = Instant::now();
-                            if now.duration_since(pace_start) < max_pace_budget && next_pace > now {
-                                pacer.wait_until(next_pace);
+                        if let Some((pace_every, pace_us, budget_us)) = pace_plan {
+                            if idx > 0 && (idx % pace_every) == 0 {
+                                next_pace += Duration::from_micros(pace_us);
+                                let now = Instant::now();
+                                if now.duration_since(pace_start) < Duration::from_micros(budget_us) && next_pace > now {
+                                    pacer.wait_until(next_pace);
+                                }
                             }
                         }
                         let mut retries = 0u8;
@@ -2347,6 +2490,7 @@ impl UdpSendWorker {
         w: u16,
         h: u16,
         fps: u16,
+        fec_k: u8,
         payload: &[u8],
         any_wifi: bool,
         interleaved: bool,
@@ -2368,6 +2512,7 @@ impl UdpSendWorker {
             w,
             h,
             fps,
+            fec_k,
             any_wifi,
             interleaved,
             allow_1392,
@@ -2521,8 +2666,8 @@ pub fn serve_slot_ex(
             match (udp_video_port, peer, UdpSocket::bind("0.0.0.0:0")) {
                 (Some(port), Some(ip), Ok(sock)) => {
                     let _ = sock.set_nonblocking(true);
-                    // 1 MB SO_SNDBUF absorbs paced 1440p/4K IDR bursts without kernel tail drops!
-                    tune_video_udp_socket(&sock, 1024 * 1024, 128 * 1024);
+                    // 512 KB SO_SNDBUF bounds kernel bufferbloat while absorbing paced 1080p/1440p IDR bursts!
+                    tune_video_udp_socket(&sock, 512 * 1024, 128 * 1024);
                     let dest = SocketAddr::new(ip, port);
                     let qos = QosFlowGuard::attach_udp(&sock, Some(dest), QosTraffic::AudioVideo);
                     let ctrl_port = sock.local_addr().ok().map(|a| a.port()).unwrap_or(0);
@@ -2566,6 +2711,15 @@ pub fn serve_slot_ex(
     let mut obs_mtu_1392 = false;
     let mut adaptation = StreamAdaptation::default();
     let mut last_abr_eval = Instant::now();
+    let mut abr_warmup_until = Instant::now() + Duration::from_secs(3);
+    let mut last_feedback: Option<pulselink_proto::ReceiverFeedbackPacket> = None;
+    let mut last_feedback_at: Option<Instant> = None;
+    let mut last_ping_sent = Instant::now();
+    let ping_origin = Instant::now();
+    let mut last_rtt_us: u32 = 0;
+    let mut win_pli_count: u64 = 0;
+    let cur_fec_k = std::cell::Cell::new(8u8);
+    let obs_ctrl_addr = udp_video_port.zip(peer).map(|(p, ip)| SocketAddr::new(ip, p));
     let trace = Trace::new(my_gen, is_primary);
     let mut running = false;
     let local_drops = std::cell::Cell::new(0u64);
@@ -2585,7 +2739,7 @@ pub fn serve_slot_ex(
                             allow_1392: bool,
                             pacer: &ScreenHiResTimer|
      -> bool {
-        tx.enqueue(cam_flags, is_kf, w, h, fps, payload, any_wifi, interleaved, allow_1392, pacer, &trace)
+        tx.enqueue(cam_flags, is_kf, w, h, fps, cur_fec_k.get(), payload, any_wifi, interleaved, allow_1392, pacer, &trace)
     };
 
     let write_tcp_frame = |stream: &mut TcpStream, tx_buf: &mut Vec<u8>, hdr: &CamFrameHeader, body: &[u8]| -> bool {
@@ -2671,6 +2825,9 @@ pub fn serve_slot_ex(
             requested_cfg = next_cfg.clone();
             pacing = Pacing::default();
             adaptation = StreamAdaptation::default();
+            last_abr_eval = Instant::now();
+            abr_warmup_until = Instant::now() + Duration::from_secs(3);
+            local_plis = 0;
             hevc_enc_failed = false;
             zc_d3d_unsupported = false;
             d3d_fallback_code = None;
@@ -2684,6 +2841,9 @@ pub fn serve_slot_ex(
             hw_enc = None;
             pacing = Pacing::default();
             adaptation = StreamAdaptation::default();
+            last_abr_eval = Instant::now();
+            abr_warmup_until = Instant::now() + Duration::from_secs(3);
+            local_plis = 0;
             hevc_enc_failed = false;
             zc_d3d_unsupported = false;
             d3d_fallback_code = None;
@@ -2788,13 +2948,47 @@ pub fn serve_slot_ex(
             }
             tx.flush_stats(&trace, &local_drops, &udp_bytes);
         }
-        // Drain OBS PLKR feedback (PLI keyframe request / BYE) non-blocking.
+        // Drain OBS PLKR/PLKS feedback (PLI keyframe request, live stats, RTT echo, BYE) non-blocking.
         if let (Some(sock), Some(expected_ip)) = (udp_ctrl_sock.as_ref(), peer) {
+            if let Some(obs_addr) = obs_ctrl_addr {
+                if received_hello && last_ping_sent.elapsed() >= Duration::from_millis(500) {
+                    let ping = VideoCtrlPacket {
+                        kind: pulselink_proto::VKIND_PING,
+                        flags: 0,
+                        last_frame_id: 0,
+                        ts_us: (ping_origin.elapsed().as_micros() & 0xFFFF_FFFF) as u32,
+                    };
+                    let _ = sock.send_to(&ping.encode(), obs_addr);
+                    last_ping_sent = Instant::now();
+                }
+            }
             let mut close_requested = false;
             for _ in 0..32 {
                 match sock.recv_from(&mut ctrl_buf) {
                     Ok((n, src)) => {
-                        if src.ip() != expected_ip || n < VIDEO_CTRL_SIZE {
+                        if src.ip() != expected_ip {
+                            continue;
+                        }
+                        if n >= pulselink_proto::VIDEO_STATS_SIZE
+                            && ctrl_buf[0..4] == pulselink_proto::MAGIC_VIDEO_STATS
+                        {
+                            if let Some(fb) = pulselink_proto::ReceiverFeedbackPacket::decode(&ctrl_buf[..n]) {
+                                if (fb.flags & pulselink_proto::VSTAT_FLAG_PING_ECHO) != 0 && fb.echo_ts_us > 0 {
+                                    let now_us = (ping_origin.elapsed().as_micros() & 0xFFFF_FFFF) as u32;
+                                    let rtt = now_us.wrapping_sub(fb.echo_ts_us);
+                                    if rtt > 0 && rtt < 2_000_000 {
+                                        last_rtt_us = rtt;
+                                    }
+                                }
+                                last_feedback = Some(fb);
+                                last_feedback_at = Some(Instant::now());
+                                if is_primary {
+                                    UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
+                                }
+                            }
+                            continue;
+                        }
+                        if n < VIDEO_CTRL_SIZE {
                             continue;
                         }
                         if let Some(ctrl) = VideoCtrlPacket::decode(&ctrl_buf[..n]) {
@@ -2812,7 +3006,7 @@ pub fn serve_slot_ex(
                                     if is_primary {
                                         UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
                                     }
-                                    let pli_cd = if any_wifi { 500 } else { 250 };
+                                    let pli_cd = if any_wifi { 300 } else { 200 };
                                     if last_pli_exec.elapsed() >= Duration::from_millis(pli_cd) {
                                         last_pli_exec = Instant::now();
                                         if let Some(enc) = hw_enc.as_mut() {
@@ -2820,6 +3014,7 @@ pub fn serve_slot_ex(
                                         }
                                         inc(&trace.stats.pli, 1);
                                         local_plis += 1;
+                                        win_pli_count += 1;
                                         PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
                                     }
                                 }
@@ -2845,15 +3040,24 @@ pub fn serve_slot_ex(
         let requested = cfg.quality;
         let actual = pacing.quality(&cfg);
         cfg.quality = actual;
-        // Lightweight ABR: back off bitrate slightly on congestion drops/PLI bursts, recover cleanly.
-        if last_abr_eval.elapsed() >= Duration::from_millis(1500) {
+        // Smart ABR: prefer fresh OBS `PLKS` receiver feedback every 250 ms; fall back to 1500 ms legacy mode.
+        let fresh_fb = last_feedback.as_ref().filter(|_| last_feedback_at.is_some_and(|t| t.elapsed() < Duration::from_secs(2)));
+        let abr_interval = if fresh_fb.is_some() { Duration::from_millis(250) } else { Duration::from_millis(1500) };
+        if last_abr_eval.elapsed() >= abr_interval {
             let drops = local_drops.replace(0);
-            let plis = std::mem::take(&mut local_plis);
-            adaptation.observe(cfg.adaptive, drops, plis);
+            let raw_plis = std::mem::take(&mut local_plis);
+            let in_warmup = Instant::now() < abr_warmup_until;
+            if let Some(fb) = fresh_fb {
+                adaptation.observe_feedback(cfg.adaptive, any_wifi, drops, if in_warmup && drops == 0 { None } else { Some(fb) }, Instant::now());
+            } else {
+                let plis = effective_abr_plis(in_warmup, drops, raw_plis);
+                adaptation.observe(cfg.adaptive, drops, plis);
+            }
+            cur_fec_k.set(if cfg.adaptive { adaptation.fec_k } else if any_wifi { 8 } else { 16 });
             adaptation.observe_wifi_quality(
                 any_wifi && received_hello && cfg.adaptive && cfg.bitrate_kbps == 0 && cfg.fps >= 90,
                 hw_enc_bps > 0 && last_payload_kbps >= hw_enc_bps / 1_000 * 7 / 10,
-                drops, plis,
+                drops, raw_plis,
             );
             last_abr_eval = Instant::now();
         }
@@ -3550,14 +3754,57 @@ pub fn serve_slot_ex(
             let dims = slots_map().lock().unwrap_or_else(|e| e.into_inner())
                 .get(&source_id).map(|m| [m.width,m.height]);
             let gpu_path = can_zero_copy && hw_enc.is_some() && !zc_d3d_unsupported;
+            let udp_kbps_now = (udp_bytes.get() as f64 * 0.008 / elapsed) as u32;
+            let active_fec_k = cur_fec_k.get();
+            if is_primary {
+                let cap_mbps = {
+                    let m = crate::net_bench::measured_capacity_bps() as f32 / 1_000_000.0;
+                    if m > 0.0 { m } else if any_wifi { 24.0 } else { 60.0 }
+                };
+                let fb_ref = last_feedback.as_ref().filter(|_| last_feedback_at.is_some_and(|t| t.elapsed() < Duration::from_secs(2)));
+                let loss_pct = fb_ref.map(|f| f.loss_pct()).unwrap_or(0.0);
+                let qdelay_ms = fb_ref.map(|f| f.decode_queue_delay_us as f32 / 1000.0).unwrap_or(0.0);
+                let used_mbps = udp_kbps_now as f32 / 1000.0;
+                let fec_kbps = udp_kbps_now.saturating_sub(kbps);
+                let audio_kbps = if any_wifi { 2500 } else { 2500 };
+                let used_total_mbps = used_mbps + audio_kbps as f32 / 1000.0;
+                let status = crate::net_bench::classify_network_status(used_total_mbps, cap_mbps, loss_pct, qdelay_ms, 0);
+                crate::net_bench::push_net_sample(crate::net_bench::NetSample {
+                    ts_ms: crate::net_bench::now_unix_ms(),
+                    status,
+                    reason: reason.to_string(),
+                    capacity_mbps: cap_mbps,
+                    used_mbps: used_total_mbps,
+                    video_kbps: kbps,
+                    fec_kbps,
+                    audio_kbps,
+                    headroom_mbps: (cap_mbps - used_total_mbps).max(0.0),
+                    fec_k: active_fec_k,
+                    fec_overhead_pct: if kbps > 0 { (fec_kbps as f32 / kbps as f32) * 100.0 } else { 0.0 },
+                    loss_pct,
+                    burst_loss: fb_ref.map(|f| f.burst_loss).unwrap_or(0),
+                    ooo_packets: fb_ref.map(|f| f.ooo_packets).unwrap_or(0),
+                    rtt_ms: last_rtt_us as f32 / 1000.0,
+                    jitter_ms: fb_ref.map(|f| f.jitter_us as f32 / 1000.0).unwrap_or(0.0),
+                    rx_fps: fb_ref.map(|f| f.rx_fps_x10 as f32 / 10.0).unwrap_or(0.0),
+                    decode_fps: fb_ref.map(|f| f.decode_fps_x10 as f32 / 10.0).unwrap_or(0.0),
+                    queue_delay_ms: qdelay_ms,
+                    fec_recovered: fb_ref.map(|f| f.fec_recovered).unwrap_or(0),
+                    fec_unrecoverable: fb_ref.map(|f| f.fec_unrecoverable).unwrap_or(0),
+                    incomplete_frames: fb_ref.map(|f| f.incomplete_frames).unwrap_or(0),
+                    pli_count: std::mem::take(&mut win_pli_count),
+                    pli_reason: fb_ref.map(|f| pulselink_proto::pli_reason_name(f.pli_reason)).unwrap_or("none"),
+                });
+            }
             let mut row = serde_json::json!({
                 "window_ms":(elapsed*1000.0) as u64,"target_fps":cfg.fps,"fps":fps_x10 as f64/10.0,
                 "monitor_hz":capture.as_ref().map(|cap| cap.display.refresh_hz).unwrap_or(0),
                 "frames":sample_frames,"output_size":dims,"width_limit":cfg.max_width,
                 "codec":codec,"encoder_backend":encoder_backend,"gpu_path":gpu_path,
                 "encoder_target_kbps":if hw_enc.is_some(){hw_enc_bps/1000}else{0},
-                "payload_kbps":kbps,"udp_kbps":(udp_bytes.get() as f64 * 0.008 / elapsed) as u32,
-                "udp":udp_tx.is_some(),"wifi":any_wifi,"fec_group":if any_wifi {4}else{8},
+                "payload_kbps":kbps,"udp_kbps":udp_kbps_now,
+                "udp":udp_tx.is_some(),"wifi":any_wifi,"fec_group":active_fec_k,
+                "rtt_ms":last_rtt_us as f32 / 1000.0,
                 "abr_percent":percent,"resolution_step":step,"adaptation":reason,
                 "wifi_quality_steps":adaptation.wifi_quality_windows / 6
             });
@@ -3604,7 +3851,7 @@ mod tests {
         let pacer = ScreenHiResTimer::new();
         let trace = Trace::new(9999, false);
         let payload = vec![0xABu8; 2048];
-        assert!(worker.enqueue(CAM_FLAG_H264, true, 1920, 1080, 60, &payload, false, false, false, &pacer, &trace));
+        assert!(worker.enqueue(CAM_FLAG_H264, true, 1920, 1080, 60, 8, &payload, false, false, false, &pacer, &trace));
         let mut buf = [0u8; 2048];
         let (n, _) = rx.recv_from(&mut buf).unwrap();
         assert!(n > 0);
@@ -3653,6 +3900,146 @@ mod tests {
         assert_eq!(acquire_timeout_ms(60), 14);
         assert_eq!(acquire_timeout_ms(30), 14);
         assert_eq!(acquire_timeout_ms(240), 4);
+    }
+
+    #[test]
+    fn wifi_pacing_breaks_pframe_microbursts_and_ignores_startup_pli() {
+        assert_eq!(udp_pace_plan(true, false, 8, 120), None);
+        let p = udp_pace_plan(true, false, 16, 120).expect("16-shard Wi-Fi P-frame should pace");
+        assert_eq!(p.0, 4);
+        assert!((80..=220).contains(&p.1));
+        let kf = udp_pace_plan(true, true, 60, 120).expect("60-shard Wi-Fi IDR should pace");
+        assert_eq!(kf.0, 4);
+        assert!((150..=450).contains(&kf.1));
+        assert_eq!(udp_pace_plan(false, false, 32, 120), None);
+        assert!(udp_pace_plan(false, true, 60, 120).is_some());
+        assert_eq!(effective_abr_plis(true, 0, 2), 0);
+        assert_eq!(effective_abr_plis(true, 1, 2), 2);
+        assert_eq!(effective_abr_plis(false, 0, 2), 2);
+    }
+
+    #[test]
+    fn smart_abr_ignores_isolated_pli_and_recovers_within_5_seconds() {
+        let mut a = StreamAdaptation::default();
+        let t0 = Instant::now();
+        // Decoder-error PLI or isolated PLI with 0% loss MUST NOT cut bitrate.
+        let dec_err_fb = pulselink_proto::ReceiverFeedbackPacket {
+            pli_reason: pulselink_proto::PLI_REASON_DECODER_ERROR,
+            fec_unrecoverable: 1,
+            loss_ppm: 0,
+            ..Default::default()
+        };
+        a.observe_feedback(true, true, 0, Some(&dec_err_fb), t0);
+        assert_eq!(a.bitrate_scale, 1.0);
+
+        // Genuine packet loss cuts bitrate and lowers FEC k.
+        let loss_fb = pulselink_proto::ReceiverFeedbackPacket {
+            pli_reason: pulselink_proto::PLI_REASON_SHARD_LOSS,
+            loss_ppm: 25_000, // 2.5%
+            burst_loss: 3,
+            fec_unrecoverable: 1,
+            ..Default::default()
+        };
+        a.observe_feedback(true, true, 0, Some(&loss_fb), t0);
+        a.observe_feedback(true, true, 0, Some(&loss_fb), t0 + Duration::from_millis(250));
+        assert!(a.bitrate_scale < 0.80);
+        assert_eq!(a.fec_k, 4);
+
+        // Clean link after drop: recovers back to 1.0 within <= 5 seconds of 250 ms feedback windows!
+        let clean_fb = pulselink_proto::ReceiverFeedbackPacket {
+            loss_ppm: 0,
+            jitter_us: 3_000,
+            decode_queue_delay_us: 5_000,
+            ..Default::default()
+        };
+        let mut recovered_ms = 0u64;
+        for step in 1..=28 {
+            let now = t0 + Duration::from_millis(250 + step * 250);
+            a.observe_feedback(true, true, 0, Some(&clean_fb), now);
+            if a.bitrate_scale >= 1.0 && recovered_ms == 0 {
+                recovered_ms = step * 250;
+            }
+        }
+        assert!(recovered_ms > 0 && recovered_ms <= 5000, "recovery took {recovered_ms} ms");
+        assert_eq!(a.fec_k, 8, "FEC k should relax after sustained clean link");
+    }
+
+    #[test]
+    fn network_impairment_matrix_fec_and_pacing() {
+        // Deterministic PRNG impairment matrix: 1080p60/120 @ 10/15/20/25/30/40 Mbps,
+        // loss 0/0.5/1/3/5%, jitter 2/5/10/20 ms, BW caps 10/20/30/50 Mbps.
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u32 = || -> u32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 16) as u32
+        };
+
+        let mut shards: Vec<Vec<u8>> = Vec::new();
+        let mut out: Vec<u8> = Vec::new();
+        let mut recovered_total = 0u64;
+        let mut scenarios_checked = 0u32;
+
+        for &fps in &[60u16, 120u16] {
+            for &mbps in &[10u32, 15, 20, 25, 30, 40] {
+                let frame_bytes = ((mbps as usize * 1_000_000) / 8 / fps as usize).max(4000);
+                let payload: Vec<u8> = (0..frame_bytes).map(|i| (i * 37 + 13) as u8).collect();
+                for &loss_ppm in &[0u32, 5_000, 10_000, 30_000, 50_000] {
+                    let fec_k = pulselink_proto::adaptive_fec_k(true, loss_ppm as f32 / 10_000.0, if loss_ppm >= 30_000 { 2 } else { 0 }, false);
+                    let mut asm = pulselink_proto::UdpVideoFecAssembler::new();
+                    let mut completed = 0u32;
+                    for fid in 1..=20u32 {
+                        let n = pulselink_proto::encode_video_fec_shards_ex(
+                            fid,
+                            pulselink_proto::VSHARD_FLAG_H264,
+                            1920,
+                            1080,
+                            fps,
+                            fec_k,
+                            pulselink_proto::VIDEO_SHARD_MAX_PAYLOAD,
+                            true,
+                            &payload,
+                            &mut shards,
+                        );
+                        assert!(udp_pace_plan(true, false, n, fps).is_some() || n <= 8);
+                        for s in &shards[..n] {
+                            let roll = next_u32() % 1_000_000;
+                            if roll < loss_ppm {
+                                continue;
+                            }
+                            if asm.push_shard(s, &mut out).is_some() {
+                                completed += 1;
+                            }
+                        }
+                    }
+                    recovered_total += asm.shards_recovered;
+                    scenarios_checked += 1;
+                    if loss_ppm == 0 {
+                        assert_eq!(completed, 20, "0% loss must deliver 20/20 frames ({fps}fps {mbps}Mbps)");
+                    }
+                }
+            }
+        }
+        assert_eq!(scenarios_checked, 60);
+        assert!(recovered_total > 0, "interleaved FEC must recover real simulated losses");
+
+        // Verify BW cap headroom math for 10/20/30/50 Mbps caps + jitter tolerance.
+        for &cap in &[10.0f32, 20.0, 30.0, 50.0] {
+            let rec = crate::net_bench::recommend_stream_profile(cap, "benchmark", true, false);
+            assert!((rec.bitrate_kbps as f32 / 1000.0) < cap, "recommended video must fit below cap {cap}");
+            let mut a = StreamAdaptation::default();
+            for &jit_ms in &[2u32, 5, 10, 20] {
+                let fb = pulselink_proto::ReceiverFeedbackPacket {
+                    loss_ppm: 0,
+                    jitter_us: jit_ms * 1000,
+                    decode_queue_delay_us: jit_ms * 1000,
+                    ..Default::default()
+                };
+                a.observe_feedback(true, true, 0, Some(&fb), Instant::now());
+            }
+            assert_eq!(a.bitrate_scale, 1.0, "pure jitter <=20ms with 0 loss must not tank bitrate");
+        }
     }
 
     #[test]

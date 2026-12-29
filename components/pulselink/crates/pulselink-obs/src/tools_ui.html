@@ -723,17 +723,18 @@ function render(s) {
         const isJpeg = String(v.codec || "").toUpperCase() === "JPEG";
         const paceBadge = !v.connected ? "" : (isJpeg || !v.is_hw_decoder) ? `<span class="badge err">${lang === "th" ? "ช้า (SW)" : "Slow (SW)"}</span>` : (v.fps || 0) < 28 ? `<span class="badge warn">${lang === "th" ? "FPS ต่ำ" : "Low FPS"}</span>` : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
         const errLine = v.last_error ? `<p class="hint" style="color:var(--warn-text)">${esc(v.last_error)}</p>` : "";
+        const hevcNote = v.hevc_probe_reason ? `<p class="hint" style="margin-top:4px">${lang === "th" ? "ตัวถอดรหัส HEVC:" : "HEVC probe:"} ${esc(v.hevc_probe_reason)}</p>` : "";
         card.innerHTML = `<div class="panel-head"><h2>${esc(name)}</h2><div class="row">${paceBadge}<span class="badge sky">${esc(v.transport)}</span><span class="badge">${esc(v.codec)}</span>${decBadge}<span class="badge ${stCls}">${esc(stTxt)}</span></div></div>
-        ${errLine}
+        ${errLine}${hevcNote}
         <div class="grid-4">
           <div class="stat-tile"><span>Resolution</span><b class="num">${v.width || 0}×${v.height || 0}</b></div>
-          <div class="stat-tile"><span>FPS</span><b class="num">${(v.fps || 0).toFixed(1)} fps</b></div>
+          <div class="stat-tile"><span>RX / Decode FPS</span><b class="num">${(v.rx_fps || 0).toFixed(1)} / ${(v.fps || 0).toFixed(1)}</b></div>
           <div class="stat-tile"><span>Bitrate</span><b class="num">${((v.bitrate_kbps || 0)/1000).toFixed(1)} Mbps</b></div>
-          <div class="stat-tile"><span>Decode Time</span><b class="num">${decMs} ms</b></div>
+          <div class="stat-tile"><span>Decode / Queue</span><b class="num">${decMs} / ${(v.decode_queue_ms || 0).toFixed(1)} ms</b></div>
           <div class="stat-tile"><span>Frame Gap (Avg / Max)</span><b class="num">${avgMs} / ${maxMs} ms</b></div>
-          <div class="stat-tile"><span>FEC Recovered</span><b class="num">${v.udp_fec_recovered || 0}</b></div>
-          <div class="stat-tile"><span>PLI Sent</span><b class="num">${v.pli_sent || 0}</b></div>
-          <div class="stat-tile"><span>Dropped / Drain</span><b class="num">${v.dropped_frames || 0} / ${v.drain_dropped || 0}</b></div>
+          <div class="stat-tile"><span>Loss / Jitter</span><b class="num">${(v.loss_pct || 0).toFixed(2)}% / ${(v.jitter_ms || 0).toFixed(1)} ms</b></div>
+          <div class="stat-tile"><span>FEC (Rec / Unrec)</span><b class="num">${v.udp_fec_recovered || 0} / ${v.fec_unrecoverable || 0}</b></div>
+          <div class="stat-tile"><span>PLI / Reason</span><b class="num">${v.pli_sent || 0} (${esc(v.last_pli_reason || "none")})</b></div>
         </div>`;
         vc.append(card);
       }

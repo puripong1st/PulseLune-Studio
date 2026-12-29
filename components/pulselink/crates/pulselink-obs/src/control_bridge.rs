@@ -330,6 +330,186 @@ struct BridgeRequest {
     launch_kind: String,
     #[serde(default)]
     launch_target: String,
+    #[serde(default)]
+    bench_duration_ms: u64,
+}
+
+#[derive(Default)]
+struct BenchSinkState {
+    stop: Arc<AtomicBool>,
+    running: bool,
+    udp_port: u16,
+    packets_rx: u64,
+    bytes_rx: u64,
+    ooo_packets: u64,
+    max_burst_loss: u32,
+    lost_packets: u64,
+    jitter_us: u32,
+    duration_ms: u64,
+}
+
+fn bench_sink_slot() -> &'static Mutex<BenchSinkState> {
+    static SLOT: OnceLock<Mutex<BenchSinkState>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(BenchSinkState::default()))
+}
+
+fn start_udp_bench_sink(duration_ms: u64) -> Result<serde_json::Value, String> {
+    let clamped_ms = duration_ms.clamp(1000, 6000);
+    {
+        let mut st = bench_sink_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if st.running {
+            st.stop.store(true, Ordering::Release);
+        }
+        *st = BenchSinkState {
+            stop: Arc::new(AtomicBool::new(false)),
+            running: true,
+            ..Default::default()
+        };
+    }
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("bind failed: {e}"))?;
+    pulselink_proto::tune_video_udp_socket(&sock, 256 * 1024, 1024 * 1024);
+    sock.set_read_timeout(Some(Duration::from_millis(80))).ok();
+    let port = sock.local_addr().map_err(|e| e.to_string())?.port();
+    let stop_flag = {
+        let mut st = bench_sink_slot().lock().unwrap_or_else(|e| e.into_inner());
+        st.udp_port = port;
+        st.stop.clone()
+    };
+    let wifi = pulselink_proto::win_rt::query_wifi_link_info();
+    thread::Builder::new()
+        .name("pulselune-net-bench-rx".into())
+        .spawn(move || {
+            let mut buf = [0u8; 2048];
+            let deadline = Instant::now() + Duration::from_millis(clamped_ms + 1500);
+            let mut first_rx: Option<Instant> = None;
+            let mut last_rx: Option<Instant> = None;
+            let mut expected_seq: u32 = 0;
+            let mut max_seq: u32 = 0;
+            let mut seen_any = false;
+            let mut pkt_rx: u64 = 0;
+            let mut bytes_rx: u64 = 0;
+            let mut ooo: u64 = 0;
+            let mut lost: u64 = 0;
+            let mut max_burst: u32 = 0;
+            let mut last_gap: Option<f64> = None;
+            let mut jitter_us: f64 = 0.0;
+            while !stop_flag.load(Ordering::Acquire) && Instant::now() < deadline {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, src)) if n >= pulselink_proto::NET_BENCH_HEADER_SIZE => {
+                        let Some(hdr) = pulselink_proto::NetBenchHeader::decode(&buf[..n]) else {
+                            continue;
+                        };
+                        let now = Instant::now();
+                        match hdr.kind {
+                            pulselink_proto::BENCH_KIND_PING => {
+                                let pong = pulselink_proto::NetBenchHeader {
+                                    kind: pulselink_proto::BENCH_KIND_PONG,
+                                    session_id: hdr.session_id,
+                                    seq: hdr.seq,
+                                    ts_us: hdr.ts_us,
+                                    payload_len: 0,
+                                };
+                                let _ = sock.send_to(&pong.encode(), src);
+                            }
+                            pulselink_proto::BENCH_KIND_DATA => {
+                                if first_rx.is_none() { first_rx = Some(now); }
+                                if let Some(prev) = last_rx {
+                                    let gap = now.duration_since(prev).as_micros() as f64;
+                                    if let Some(pg) = last_gap {
+                                        let d = (gap - pg).abs().min(50_000.0);
+                                        jitter_us += (d - jitter_us) / 16.0;
+                                    }
+                                    last_gap = Some(gap);
+                                }
+                                last_rx = Some(now);
+                                pkt_rx += 1;
+                                bytes_rx += n as u64;
+                                if !seen_any {
+                                    seen_any = true;
+                                    expected_seq = hdr.seq.wrapping_add(1);
+                                    max_seq = hdr.seq;
+                                } else if hdr.seq == expected_seq {
+                                    expected_seq = hdr.seq.wrapping_add(1);
+                                    max_seq = hdr.seq;
+                                } else if (hdr.seq.wrapping_sub(max_seq) as i32) > 0 {
+                                    let gap = hdr.seq.wrapping_sub(expected_seq);
+                                    lost += gap as u64;
+                                    if gap > max_burst { max_burst = gap; }
+                                    max_seq = hdr.seq;
+                                    expected_seq = hdr.seq.wrapping_add(1);
+                                } else {
+                                    ooo += 1;
+                                    lost = lost.saturating_sub(1);
+                                }
+                            }
+                            pulselink_proto::BENCH_KIND_END => {
+                                let ack = pulselink_proto::NetBenchHeader {
+                                    kind: pulselink_proto::BENCH_KIND_END,
+                                    session_id: hdr.session_id,
+                                    seq: pkt_rx as u32,
+                                    ts_us: bytes_rx,
+                                    payload_len: 0,
+                                };
+                                let _ = sock.send_to(&ack.encode(), src);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(_) => continue,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                    Err(_) => break,
+                }
+            }
+            let dur_ms = match (first_rx, last_rx) {
+                (Some(a), Some(b)) => b.duration_since(a).as_millis() as u64,
+                _ => 0,
+            };
+            if let Ok(mut st) = bench_sink_slot().lock() {
+                if st.udp_port == port {
+                    st.running = false;
+                    st.packets_rx = pkt_rx;
+                    st.bytes_rx = bytes_rx;
+                    st.ooo_packets = ooo;
+                    st.lost_packets = lost;
+                    st.max_burst_loss = max_burst;
+                    st.jitter_us = jitter_us as u32;
+                    st.duration_ms = dur_ms;
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "udp_port": port,
+        "obs_wifi": wifi.is_wifi,
+        "obs_adapter": wifi.adapter_name,
+        "obs_link_speed_mbps": wifi.link_speed_mbps,
+        "obs_signal_pct": wifi.signal_pct,
+    }))
+}
+
+fn net_bench_status_json() -> serde_json::Value {
+    let st = bench_sink_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let mbps = if st.duration_ms >= 50 {
+        ((st.bytes_rx as f64 * 8.0) / (st.duration_ms as f64 / 1000.0) / 1_000_000.0 * 100.0).round() / 100.0
+    } else {
+        0.0
+    };
+    serde_json::json!({
+        "ok": true,
+        "running": st.running,
+        "udp_port": st.udp_port,
+        "packets_rx": st.packets_rx,
+        "bytes_rx": st.bytes_rx,
+        "lost_packets": st.lost_packets,
+        "ooo_packets": st.ooo_packets,
+        "max_burst_loss": st.max_burst_loss,
+        "jitter_ms": ((st.jitter_us as f64 / 1000.0) * 100.0).round() / 100.0,
+        "duration_ms": st.duration_ms,
+        "throughput_mbps": mbps,
+    })
 }
 
 #[link(name = "shell32")]
@@ -689,6 +869,17 @@ fn process_line(
                     Ok(msg) => serde_json::json!({"ok": true, "detail": msg}),
                     Err(e) => serde_json::json!({"ok": false, "error": e}),
                 },
+                "net_bench_start" => match start_udp_bench_sink(if req.bench_duration_ms == 0 { 3000 } else { req.bench_duration_ms }) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({"ok": false, "error": e}),
+                },
+                "net_bench_status" => net_bench_status_json(),
+                "net_bench_stop" => {
+                    if let Ok(st) = bench_sink_slot().lock() {
+                        st.stop.store(true, Ordering::Release);
+                    }
+                    net_bench_status_json()
+                }
                 "auto_setup" => match backend.auto_setup(req.include_music, req.include_cam, req.vod_exclude_track2) {
                     Ok(rep) => serde_json::json!({"ok": true, "report": rep}),
                     Err(e) => serde_json::json!({"ok": false, "error": e}),

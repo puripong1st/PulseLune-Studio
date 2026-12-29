@@ -10,6 +10,16 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Instant;
 
+#[derive(Debug, Clone, Default)]
+pub struct WifiLinkInfo {
+    pub is_wifi: bool,
+    pub adapter_name: String,
+    pub link_speed_mbps: u32,
+    pub signal_pct: u32,
+    pub rx_rate_mbps: u32,
+    pub tx_rate_mbps: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QosTraffic {
     Voice,
@@ -364,6 +374,136 @@ mod imp {
         }
     }
 
+    // ---- Native Wi-Fi link & signal query (`wlanapi.dll` opcode 7, zero subprocess spawns) ----
+    type WlanQueryInterfaceFn = unsafe extern "system" fn(
+        isize,
+        *const [u8; 16],
+        u32,
+        *mut c_void,
+        *mut u32,
+        *mut *mut c_void,
+        *mut u32,
+    ) -> u32;
+    const WLAN_INTF_OPCODE_CURRENT_CONNECTION: u32 = 7;
+
+    /// Query active Wi-Fi connection info (`signal_pct`, `rx_rate_mbps`, `tx_rate_mbps`, adapter name)
+    /// in-memory via `wlanapi.dll` without spawning `netsh.exe` or `powershell.exe`.
+    pub fn query_wifi_link_info() -> WifiLinkInfo {
+        let mut out = WifiLinkInfo::default();
+        unsafe {
+            let m = LoadLibraryA(b"wlanapi.dll\0".as_ptr());
+            if m == 0 {
+                return out;
+            }
+            let p_open = GetProcAddress(m, b"WlanOpenHandle\0".as_ptr());
+            let p_close = GetProcAddress(m, b"WlanCloseHandle\0".as_ptr());
+            let p_enum = GetProcAddress(m, b"WlanEnumInterfaces\0".as_ptr());
+            let p_query = GetProcAddress(m, b"WlanQueryInterface\0".as_ptr());
+            let p_free = GetProcAddress(m, b"WlanFreeMemory\0".as_ptr());
+            if p_open.is_null() || p_close.is_null() || p_enum.is_null() || p_query.is_null() || p_free.is_null() {
+                return out;
+            }
+            let open_fn: WlanOpenHandleFn = std::mem::transmute(p_open);
+            let close_fn: WlanCloseHandleFn = std::mem::transmute(p_close);
+            let enum_fn: WlanEnumInterfacesFn = std::mem::transmute(p_enum);
+            let query_fn: WlanQueryInterfaceFn = std::mem::transmute(p_query);
+            let free_fn: WlanFreeMemoryFn = std::mem::transmute(p_free);
+
+            let mut neg = 0u32;
+            let mut h = 0isize;
+            if open_fn(2, ptr::null_mut(), &mut neg, &mut h) != 0 || h == 0 {
+                return out;
+            }
+            let mut list_ptr: *mut WlanInterfaceInfoList = ptr::null_mut();
+            if enum_fn(h, ptr::null_mut(), &mut list_ptr) == 0 && !list_ptr.is_null() {
+                let count = (*list_ptr).num_items as usize;
+                let first = (*list_ptr).items.as_ptr();
+                for i in 0..count.min(16) {
+                    let info = &*first.add(i);
+                    if info.is_state == WLAN_INTERFACE_STATE_CONNECTED {
+                        out.is_wifi = true;
+                        let nul = info.description.iter().position(|&c| c == 0).unwrap_or(info.description.len());
+                        out.adapter_name = String::from_utf16_lossy(&info.description[..nul]);
+                        let mut sz = 0u32;
+                        let mut data: *mut c_void = ptr::null_mut();
+                        let mut opcode_type = 0u32;
+                        if query_fn(
+                            h,
+                            &info.interface_guid,
+                            WLAN_INTF_OPCODE_CURRENT_CONNECTION,
+                            ptr::null_mut(),
+                            &mut sz,
+                            &mut data,
+                            &mut opcode_type,
+                        ) == 0
+                            && !data.is_null()
+                            && sz as usize >= 588
+                        {
+                            // Exact offsets in `WLAN_CONNECTION_ATTRIBUTES` -> `WLAN_ASSOCIATION_ATTRIBUTES`:
+                            //   isState (4) @ 0, wlanConnectionMode (4) @ 4, strProfileName (512) @ 8
+                            //   wlanAssociationAttributes starts at 520:
+                            //   dot11Ssid (36) @ 520, dot11BssType (4) @ 556, dot11Bssid (6+2 pad) @ 560,
+                            //   dot11PhyType (4) @ 568, uDot11PhyIndex (4) @ 572,
+                            //   wlanSignalQuality (4) @ 576, ulRxRate (4) @ 580, ulTxRate (4) @ 584 (in Kbps)
+                            let bytes = std::slice::from_raw_parts(data as *const u8, sz as usize);
+                            if bytes.len() >= 588 {
+                                let sig = u32::from_le_bytes([bytes[576], bytes[577], bytes[578], bytes[579]]);
+                                let rx_kbps = u32::from_le_bytes([bytes[580], bytes[581], bytes[582], bytes[583]]);
+                                let tx_kbps = u32::from_le_bytes([bytes[584], bytes[585], bytes[586], bytes[587]]);
+                                out.signal_pct = sig.min(100);
+                                out.rx_rate_mbps = rx_kbps / 1000;
+                                out.tx_rate_mbps = tx_kbps / 1000;
+                                out.link_speed_mbps = out.rx_rate_mbps.max(out.tx_rate_mbps);
+                            }
+                            free_fn(data);
+                        }
+                        break;
+                    }
+                }
+                free_fn(list_ptr.cast());
+            }
+            close_fn(h, ptr::null_mut());
+            // Windows 11 24H2/25H2 blocks WlanQueryInterface(7) with ERROR_ACCESS_DENIED (5) when
+            // Location Services is disabled. Fall back to iphlpapi GetBestInterface+GetIfEntry for
+            // exact link type & link speed with zero admin / zero subprocess spawns.
+            if out.link_speed_mbps == 0 {
+                type GetBestInterfaceFn = unsafe extern "system" fn(u32, *mut u32) -> u32;
+                type GetIfEntryFn = unsafe extern "system" fn(*mut u8) -> u32;
+                let ip = LoadLibraryA(b"iphlpapi.dll\0".as_ptr());
+                if ip != 0 {
+                    let p_best = GetProcAddress(ip, b"GetBestInterface\0".as_ptr());
+                    let p_ent = GetProcAddress(ip, b"GetIfEntry\0".as_ptr());
+                    if !p_best.is_null() && !p_ent.is_null() {
+                        let best_fn: GetBestInterfaceFn = std::mem::transmute(p_best);
+                        let ent_fn: GetIfEntryFn = std::mem::transmute(p_ent);
+                        let mut idx = 0u32;
+                        let dest_ip = u32::from_ne_bytes([1, 1, 1, 1]);
+                        if best_fn(dest_ip, &mut idx) == 0 && idx > 0 {
+                            let mut row = [0u8; 1024];
+                            row[512..516].copy_from_slice(&idx.to_le_bytes());
+                            if ent_fn(row.as_mut_ptr()) == 0 {
+                                let dw_type = u32::from_le_bytes([row[516], row[517], row[518], row[519]]);
+                                let dw_speed_bps = u32::from_le_bytes([row[524], row[525], row[526], row[527]]);
+                                let mbps = dw_speed_bps / 1_000_000;
+                                if mbps > 0 {
+                                    out.link_speed_mbps = mbps;
+                                    out.rx_rate_mbps = mbps;
+                                    out.tx_rate_mbps = mbps;
+                                }
+                                if dw_type == 71 {
+                                    out.is_wifi = true;
+                                } else if dw_type == 6 && !out.is_wifi {
+                                    out.is_wifi = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     // ---- qWave DSCP / WMM QoS (non-admin supported API) ----
     #[repr(C)]
     struct QosVersion {
@@ -536,6 +676,9 @@ mod imp {
             Self { flow_id: 0 }
         }
     }
+    pub fn query_wifi_link_info() -> WifiLinkInfo {
+        WifiLinkInfo::default()
+    }
 }
 
-pub use imp::{set_thread_above_normal, HiResTimer, MmcssGuard, QosFlowGuard, WlanStreamingGuard};
+pub use imp::{query_wifi_link_info, set_thread_above_normal, HiResTimer, MmcssGuard, QosFlowGuard, WlanStreamingGuard};

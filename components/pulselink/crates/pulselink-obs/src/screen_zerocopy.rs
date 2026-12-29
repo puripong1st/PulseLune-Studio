@@ -19,9 +19,12 @@ use crate::{
 use pulselink_proto::{
     tune_video_udp_socket,
     win_rt::{set_thread_above_normal, QosFlowGuard, QosTraffic, WlanStreamingGuard},
-    CamFrameHeader, UdpVideoFecAssembler, VideoCtrlPacket, CAM_FLAG_KEYFRAME, CAM_HEADER_SIZE,
+    CamFrameHeader, ReceiverFeedbackPacket, UdpVideoFecAssembler, VideoCtrlPacket,
+    CAM_FLAG_KEYFRAME, CAM_HEADER_SIZE, PLI_REASON_DECODER_ERROR, PLI_REASON_NONE,
+    PLI_REASON_QUEUE_OVERFLOW, PLI_REASON_SHARD_LOSS, PLI_REASON_STALE_TIMEOUT,
     VCTRL_FLAG_INTERLEAVED, VCTRL_FLAG_MTU_1392, VCTRL_FLAG_WIFI, VIDEO_SHARD_HEADER_SIZE,
-    VIDEO_SHARD_MAX_PAYLOAD_LAN, VKIND_BYE, VKIND_HELLO, VKIND_PLI,
+    VIDEO_SHARD_MAX_PAYLOAD_LAN, VKIND_BYE, VKIND_HELLO, VKIND_PING, VKIND_PLI,
+    VSTAT_FLAG_HW_DECODE, VSTAT_FLAG_PING_ECHO, VSTAT_FLAG_WIFI,
 };
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
@@ -41,6 +44,7 @@ struct DecodedInputPacket {
     width: u16,
     height: u16,
     fps: u16,
+    enqueued_at: Instant,
     payload: Vec<u8>,
 }
 
@@ -311,6 +315,23 @@ fn recycle_buf(q_pair: &(Mutex<DecodeQueue>, Condvar), mut b: Vec<u8>) {
 struct AdapterSend(Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter1>);
 unsafe impl Send for AdapterSend {}
 
+#[inline]
+fn next_pli_backoff_ms(
+    current_ms: u64,
+    base_ms: u64,
+    max_ms: u64,
+    sent_pli: bool,
+    clean_keyframe: bool,
+) -> u64 {
+    if sent_pli {
+        current_ms.saturating_mul(2).min(max_ms)
+    } else if clean_keyframe {
+        base_ms
+    } else {
+        current_ms
+    }
+}
+
 fn run_rx_thread(
     shared: Arc<CamShared>,
     q_pair: Arc<(Mutex<DecodeQueue>, Condvar)>,
@@ -401,7 +422,8 @@ fn run_rx_thread(
         let udp_sock = if use_udp {
             UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| {
                 let _ = s.set_read_timeout(Some(Duration::from_millis(8)));
-                tune_video_udp_socket(&s, 256 * 1024, 1024 * 1024);
+                // Smaller 512 KB RCVBUF on Wi-Fi prevents bufferbloat backlog while fitting 300+ shards.
+                tune_video_udp_socket(&s, 256 * 1024, if obs_wifi { 512 * 1024 } else { 1024 * 1024 });
                 let p = s.local_addr().ok()?.port();
                 Some((s, p))
             })
@@ -500,6 +522,14 @@ fn run_rx_thread(
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
         let mut last_tcp_probe = Instant::now();
         let mut last_udp_rx = Instant::now();
+        let mut last_stats_sent = Instant::now();
+        let mut stats_seq: u32 = 0;
+        let mut stats_win_bytes: u64 = 0;
+        let mut stats_win_frames: u32 = 0;
+        let mut last_rx_inst: Option<Instant> = None;
+        let mut last_frame_gap_us: Option<f64> = None;
+        let mut jitter_us_est: f64 = 0.0;
+        let mut pending_pli_reason: u8 = PLI_REASON_NONE;
         let mut rx_fps_win = Instant::now();
         let mut rx_fps_frames = 0u32;
         let udp_start = Instant::now();
@@ -510,19 +540,83 @@ fn run_rx_thread(
         let pli_max_ms = if obs_wifi { 1200u64 } else { 880u64 };
         let mut pli_backoff_ms = pli_base_ms;
 
-        let send_pli = |usock: &UdpSocket, ctrl_addr: SocketAddr, last: &mut Instant, backoff_ms: &mut u64, fid: u32| {
+        let send_pli = |usock: &UdpSocket, ctrl_addr: SocketAddr, last: &mut Instant, backoff_ms: &mut u64, fid: u32, reason: u8| {
             if last.elapsed() >= Duration::from_millis(*backoff_ms) {
                 let pli = VideoCtrlPacket {
                     kind: VKIND_PLI,
-                    flags: 0,
+                    flags: reason as u16,
                     last_frame_id: fid,
                     ts_us: (uptime_ms() & 0xFFFF_FFFF) as u32,
                 };
                 let _ = usock.send_to(&pli.encode(), ctrl_addr);
                 *last = Instant::now();
-                *backoff_ms = (*backoff_ms).saturating_mul(2).min(pli_max_ms);
+                *backoff_ms = next_pli_backoff_ms(*backoff_ms, pli_base_ms, pli_max_ms, true, false);
                 shared.metrics.pli_sent.fetch_add(1, Ordering::Relaxed);
+                shared.metrics.last_pli_reason.store(reason as u32, Ordering::Relaxed);
             }
+        };
+
+        let send_stats = |usock: &UdpSocket,
+                          ctrl_addr: SocketAddr,
+                          asm: &mut UdpVideoFecAssembler,
+                          seq: &mut u32,
+                          win_dt_s: f64,
+                          win_bytes: u64,
+                          win_frames: u32,
+                          jit_us: u32,
+                          pli_reason: u8,
+                          echo_ts_us: Option<u32>| {
+            let ws = asm.take_window_stats();
+            let denom = ws.shards_rx.saturating_add(ws.shards_lost);
+            let loss_ppm = if denom > 0 {
+                ((ws.shards_lost as u64 * 1_000_000) / denom as u64).min(1_000_000) as u32
+            } else {
+                0
+            };
+            let rx_kbps = if win_dt_s > 0.05 {
+                ((win_bytes as f64 * 8.0) / 1000.0 / win_dt_s).round() as u32
+            } else {
+                shared.metrics.bitrate_kbps.load(Ordering::Relaxed)
+            };
+            let rx_fps_x10 = if win_dt_s > 0.05 {
+                ((win_frames as f64 / win_dt_s) * 10.0).round().min(u16::MAX as f64) as u16
+            } else {
+                shared.metrics.rx_fps_x10.load(Ordering::Relaxed).min(u16::MAX as u32) as u16
+            };
+            let dec_fps_x10 = shared.metrics.fps_x10.load(Ordering::Relaxed).min(u16::MAX as u32) as u16;
+            let qdelay_us = shared.metrics.decode_queue_delay_us.load(Ordering::Relaxed);
+            let rtt_us = shared.metrics.rtt_us.load(Ordering::Relaxed);
+            let eff_reason = if pli_reason != PLI_REASON_NONE { pli_reason } else { ws.pli_reason };
+            let mut flags = 0u16;
+            if obs_wifi { flags |= VSTAT_FLAG_WIFI; }
+            if shared.metrics.is_hw_decoder.load(Ordering::Relaxed) { flags |= VSTAT_FLAG_HW_DECODE; }
+            if echo_ts_us.is_some() { flags |= VSTAT_FLAG_PING_ECHO; }
+            *seq = seq.wrapping_add(1);
+            let pkt = ReceiverFeedbackPacket {
+                pli_reason: eff_reason,
+                flags,
+                rx_kbps,
+                rx_fps_x10,
+                decode_fps_x10: dec_fps_x10,
+                loss_ppm,
+                burst_loss: ws.max_burst_loss,
+                ooo_packets: ws.shards_ooo,
+                jitter_us: jit_us,
+                rtt_us,
+                fec_recovered: ws.fec_recovered,
+                fec_unrecoverable: ws.unrecoverable,
+                incomplete_frames: ws.incomplete_frames,
+                decode_queue_delay_us: qdelay_us,
+                echo_ts_us: echo_ts_us.unwrap_or(0),
+                seq: *seq,
+            };
+            let _ = usock.send_to(&pkt.encode(), ctrl_addr);
+            shared.metrics.loss_ppm.store(loss_ppm, Ordering::Relaxed);
+            shared.metrics.burst_loss.store(ws.max_burst_loss, Ordering::Relaxed);
+            shared.metrics.ooo_packets.store(asm.shards_ooo, Ordering::Relaxed);
+            shared.metrics.jitter_us.store(jit_us, Ordering::Relaxed);
+            shared.metrics.fec_unrecoverable.store(asm.frames_unrecoverable, Ordering::Relaxed);
+            shared.metrics.incomplete_frames.store(ws.incomplete_frames, Ordering::Relaxed);
         };
 
         while !shared.stop.load(Ordering::Relaxed)
@@ -531,7 +625,8 @@ fn run_rx_thread(
         {
             if let Some((ref usock, ctrl_addr)) = udp_active {
                 if pli_req.swap(false, Ordering::AcqRel) {
-                    send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0);
+                    pending_pli_reason = PLI_REASON_DECODER_ERROR;
+                    send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0, PLI_REASON_DECODER_ERROR);
                 }
                 if last_tcp_probe.elapsed() >= Duration::from_millis(250) {
                     last_tcp_probe = Instant::now();
@@ -563,16 +658,45 @@ fn run_rx_thread(
                 }
                 if udp_asm.expire_stale(stale_limit) > 0 {
                     shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
-                    clear_decode_queue(&q_pair);
-                    send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0);
+                    // Request IDR without flushing queued frames; avoids dead-freeze when PLI is in backoff.
+                    pending_pli_reason = PLI_REASON_STALE_TIMEOUT;
+                    send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0, PLI_REASON_STALE_TIMEOUT);
                 }
                 let mut tmp = pop_free_buf(&q_pair);
                 let mut err_break: Option<String> = None;
                 for _ in 0..1024 {
                     match usock.recv_from(&mut udp_pkt_buf) {
+                        Ok((n, src)) if src.ip() == sock_addr.ip() && n >= pulselink_proto::VIDEO_CTRL_SIZE && udp_pkt_buf[0..4] == pulselink_proto::MAGIC_VIDEO_CTRL => {
+                            if let Some(ctrl) = VideoCtrlPacket::decode(&udp_pkt_buf[..n]) {
+                                if ctrl.kind == VKIND_PING {
+                                    // Echo Sender ping timestamp immediately via PLKS for exact live video RTT.
+                                    let dt = last_stats_sent.elapsed().as_secs_f64();
+                                    send_stats(
+                                        usock,
+                                        ctrl_addr,
+                                        &mut udp_asm,
+                                        &mut stats_seq,
+                                        dt,
+                                        stats_win_bytes,
+                                        stats_win_frames,
+                                        jitter_us_est as u32,
+                                        pending_pli_reason,
+                                        Some(ctrl.ts_us),
+                                    );
+                                    if dt >= 0.25 {
+                                        last_stats_sent = Instant::now();
+                                        stats_win_bytes = 0;
+                                        stats_win_frames = 0;
+                                        pending_pli_reason = PLI_REASON_NONE;
+                                    }
+                                }
+                            }
+                        }
                         Ok((n, src)) if src.ip() == sock_addr.ip() && n >= VIDEO_SHARD_HEADER_SIZE => {
                             got_any_udp = true;
-                            last_udp_rx = Instant::now();
+                            let now_pkt = Instant::now();
+                            last_udp_rx = now_pkt;
+                            stats_win_bytes = stats_win_bytes.saturating_add(n as u64);
                             if let Some(done) = udp_asm.push_shard(&udp_pkt_buf[..n], &mut tmp) {
                                 if (done.cam_flags & pulselink_proto::CAM_FLAG_PRIVACY_MUTED) != 0 {
                                     let _ = udp_asm.take_pli();
@@ -584,9 +708,19 @@ fn run_rx_thread(
                                         // Suppress bogus PLI when completing keyframe evicted an incomplete older frame!
                                         let _ = udp_asm.take_pli();
                                     }
+                                    if let Some(prev) = last_rx_inst {
+                                        let gap = now_pkt.duration_since(prev).as_micros() as f64;
+                                        if let Some(pg) = last_frame_gap_us {
+                                            let d = (gap - pg).abs().min(50_000.0);
+                                            jitter_us_est += (d - jitter_us_est) / 16.0;
+                                        }
+                                        last_frame_gap_us = Some(gap);
+                                    }
+                                    last_rx_inst = Some(now_pkt);
                                     let next_tmp = pop_free_buf(&q_pair);
                                     let payload = std::mem::replace(&mut tmp, next_tmp);
                                     rx_fps_frames += 1;
+                                    stats_win_frames += 1;
                                     let overflow = push_decode_packet(
                                         &q_pair,
                                         DecodedInputPacket {
@@ -594,14 +728,16 @@ fn run_rx_thread(
                                             width: done.width,
                                             height: done.height,
                                             fps: done.fps,
+                                            enqueued_at: now_pkt,
                                             payload,
                                         },
                                         is_kf,
                                     );
                                     if overflow {
-                                        send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, done.frame_id);
-                                    } else {
-                                        pli_backoff_ms = pli_base_ms;
+                                        pending_pli_reason = PLI_REASON_QUEUE_OVERFLOW;
+                                        send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, done.frame_id, PLI_REASON_QUEUE_OVERFLOW);
+                                    } else if is_kf {
+                                        pli_backoff_ms = next_pli_backoff_ms(pli_backoff_ms, pli_base_ms, pli_max_ms, false, true);
                                     }
                                     let dt_rx = rx_fps_win.elapsed().as_secs_f32();
                                     if dt_rx >= 1.0 {
@@ -613,8 +749,11 @@ fn run_rx_thread(
                                 }
                             }
                             if udp_asm.take_pli() {
-                                clear_decode_queue(&q_pair);
-                                send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0);
+                                // Keep decoding until the requested IDR arrives (`push_decode_packet` clears on `is_kf`);
+                                // decoder errors still flush + await_keyframe explicitly.
+                                let r = if udp_asm.last_pli_reason != PLI_REASON_NONE { udp_asm.last_pli_reason } else { PLI_REASON_SHARD_LOSS };
+                                pending_pli_reason = r;
+                                send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, 0, r);
                             }
                             shared.metrics.udp_fec_recovered.store(udp_asm.shards_recovered, Ordering::Relaxed);
                             shared.metrics.dropped_frames.store(udp_asm.frames_dropped, Ordering::Relaxed);
@@ -634,6 +773,25 @@ fn run_rx_thread(
                     }
                 }
                 recycle_buf(&q_pair, tmp);
+                if last_stats_sent.elapsed() >= Duration::from_millis(250) {
+                    let dt = last_stats_sent.elapsed().as_secs_f64();
+                    send_stats(
+                        usock,
+                        ctrl_addr,
+                        &mut udp_asm,
+                        &mut stats_seq,
+                        dt,
+                        stats_win_bytes,
+                        stats_win_frames,
+                        jitter_us_est as u32,
+                        pending_pli_reason,
+                        None,
+                    );
+                    last_stats_sent = Instant::now();
+                    stats_win_bytes = 0;
+                    stats_win_frames = 0;
+                    pending_pli_reason = PLI_REASON_NONE;
+                }
                 if let Some(r) = err_break {
                     disconnect_reason = r;
                     break;
@@ -686,6 +844,7 @@ fn run_rx_thread(
                         width: h.width,
                         height: h.height,
                         fps: h.fps,
+                        enqueued_at: Instant::now(),
                         payload,
                     },
                     is_kf,
@@ -854,6 +1013,8 @@ fn run_decode_thread(
             }
             continue;
         };
+        let qdelay_us = pkt.enqueued_at.elapsed().as_micros().min(u32::MAX as u128) as u32;
+        shared.metrics.decode_queue_delay_us.store(qdelay_us, Ordering::Relaxed);
         idle_since = None;
 
         let hdr_cam = CamFrameHeader {
@@ -1649,5 +1810,16 @@ mod tests {
         let (f, mask) = fifo.tick(100_500_000);
         assert!(f.is_some());
         assert_ne!(mask, 0);
+    }
+
+    #[test]
+    fn pli_backoff_only_resets_on_clean_keyframe() {
+        assert_eq!(next_pli_backoff_ms(350, 350, 1200, true, false), 700);
+        assert_eq!(next_pli_backoff_ms(700, 350, 1200, true, false), 1200);
+        assert_eq!(next_pli_backoff_ms(1200, 350, 1200, true, false), 1200);
+        // Normal P-frame must NOT reset backoff.
+        assert_eq!(next_pli_backoff_ms(700, 350, 1200, false, false), 700);
+        // Clean IDR resets to base backoff.
+        assert_eq!(next_pli_backoff_ms(1200, 350, 1200, false, true), 350);
     }
 }

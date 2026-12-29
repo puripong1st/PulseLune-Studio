@@ -940,6 +940,82 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     "Content-Disposition: attachment; filename=PulseLune-Sender.jsonl\r\n"),
                 Err(_) => send(&mut stream,"500 Internal Server Error","text/plain",b"Log unavailable",false,keep_alive),
             },
+            ("GET", "/api/logs/network") => {
+                let data = crate::net_bench::export_network_jsonl();
+                if data.is_empty() {
+                    send(&mut stream, "204 No Content", "text/plain", b"", false, keep_alive)
+                } else {
+                    send_with_headers(
+                        &mut stream,
+                        "200 OK",
+                        "application/x-ndjson",
+                        &data,
+                        false,
+                        keep_alive,
+                        "Content-Disposition: attachment; filename=PulseLune-Network.jsonl\r\n",
+                    )
+                }
+            }
+            ("GET", "/api/net/metrics") => {
+                let (streaming, is_wifi, is_hevc) = {
+                    let c = state.config.lock().unwrap_or_else(|e| e.into_inner());
+                    let s = screen::status();
+                    let w = c.network_mode == "wifi"
+                        || state.companion.lock().map(|m| m.detected_link_type == "wifi").unwrap_or(false);
+                    (s["active"].as_bool().unwrap_or(false), w, c.screen.codec == "hevc")
+                };
+                let v = crate::net_bench::net_metrics_json(streaming, is_wifi, is_hevc);
+                send(&mut stream, "200 OK", "application/json", v.to_string().as_bytes(), false, keep_alive)
+            }
+            ("GET", "/api/net/recommend") => {
+                let (is_wifi, is_hevc) = {
+                    let c = state.config.lock().unwrap_or_else(|e| e.into_inner());
+                    let w = c.network_mode == "wifi"
+                        || state.companion.lock().map(|m| m.detected_link_type == "wifi").unwrap_or(false);
+                    (w, c.screen.codec == "hevc")
+                };
+                let v = serde_json::to_value(crate::net_bench::current_recommend(is_wifi, is_hevc)).unwrap_or_default();
+                send(&mut stream, "200 OK", "application/json", v.to_string().as_bytes(), false, keep_alive)
+            }
+            ("GET", "/api/net/bench/status") => {
+                let v = crate::net_bench::bench_status_json();
+                send(&mut stream, "200 OK", "application/json", v.to_string().as_bytes(), false, keep_alive)
+            }
+            ("POST", "/api/net/bench/cancel") => {
+                crate::net_bench::cancel_network_benchmark();
+                send(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#, false, keep_alive)
+            }
+            ("POST", "/api/net/bench/start") => {
+                #[derive(Deserialize, Default)]
+                struct BenchReq {
+                    duration_ms: Option<u64>,
+                    target_mbps: Option<u32>,
+                    confirm_during_live: Option<bool>,
+                }
+                let req: BenchReq = serde_json::from_str(&body).unwrap_or_default();
+                if screen::status()["active"].as_bool().unwrap_or(false) && !req.confirm_during_live.unwrap_or(false) {
+                    send(
+                        &mut stream,
+                        "409 Conflict",
+                        "application/json",
+                        br#"{"ok":false,"error":"Streaming is active; confirm_during_live required before bandwidth stress test"}"#,
+                        false,
+                        keep_alive,
+                    )
+                } else {
+                    let (b_host, b_port, b_tok) = resolve_obs_bridge_target(&state);
+                    match crate::net_bench::start_network_benchmark(
+                        b_host,
+                        b_port,
+                        b_tok,
+                        req.duration_ms.unwrap_or(3000),
+                        req.target_mbps.unwrap_or(40),
+                    ) {
+                        Ok(()) => send(&mut stream, "200 OK", "application/json", br#"{"ok":true,"started":true}"#, false, keep_alive),
+                        Err(e) => send_bad_request(&mut stream, &e, keep_alive),
+                    }
+                }
+            }
             ("GET", "/api/identity") => send(
                 &mut stream, "200 OK", "application/json",
                 br#"{"product":"pulselune-studio","api":1}"#, false, keep_alive,

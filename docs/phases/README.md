@@ -82,3 +82,5 @@
 [3.30 แก้ DXGI Cadence 120 FPS & Telemetry](3.30-dxgi-cadence-and-120fps-telemetry.md) — `implemented / tested` ในเครื่อง (167 tests, libobs 4/4, JSONL ใหม่ผ่าน · รวมปล่อยใน `v4.1.4`)
 
 [3.31 ปล่อย `v4.1.4` & คู่มือแยกเครื่องพร้อมรูปภาพ](3.31-release-4.1.4-and-setup-guides.md) — **Released `v4.1.4`** (167 tests, libobs 4/4, 6 assets verified, 20 screenshots, 26 links OK · รอติดตั้งจริงและทดสอบเกม 15 นาทีสองเครื่อง)
+
+[3.32 P0 Network Optimization (`v4.1.5` draft)](3.32-wifi-pacing-and-pli-freeze-fix.md) — `implemented / tested` ในเครื่อง (173 tests, 0 warnings, `libobs 33.0.3` 4/4, live API & Wi-Fi `685 Mbps` OK · **ยังไม่ bump / ยังไม่เผยแพร่** รอทดสอบสองเครื่องจริง)

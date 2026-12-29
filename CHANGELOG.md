@@ -5,6 +5,16 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.1.5` — 2026-12-29 ([Phase 3.32](docs/phases/3.32-wifi-pacing-and-pli-freeze-fix.md))
+
+- **P0 Network Optimization แก้อาการกระตุกหนักจาก Logs `v4.1.4`:**
+  - **OBS `screen_zerocopy.rs`:** หยุดล้าง `DecodeQueue` แบบเดาล่วงหน้าบน `expire_stale()` / `take_pli()` (ไม่ค้าง `0.35–4.0 s` ตอน PLI อยู่ใน backoff), รีเซ็ต `pli_backoff_ms` เฉพาะ clean keyframe, ปรับ `SO_RCVBUF = 512 KB` บน Wi-Fi
+  - **Receiver Feedback (`PLKS` 64 B) & `VKIND_PING`:** ส่งสถิติ `rx_kbps`, `rx_fps`, `decode_fps`, `loss_ppm`, `burst_loss`, `ooo_packets`, `jitter_us`, `rtt_us`, `fec_recovered`, `fec_unrecoverable`, `incomplete_frames`, `decode_queue_delay_us`, `pli_reason` จาก OBS → Sender ทุก `250 ms`
+  - **Smart ABR (`screen.rs`):** ห้ามลด bitrate จาก PLI เดี่ยว / `decoder_error` / `startup`, อิง `measured_capacity_bps()` ลบ audio `2.5 Mbps` + FEC + headroom, ฟื้นตัวเร็ว `3–5 s` พร้อม hysteresis, รักษา FPS ก่อนลดความละเอียด, เคารพ manual bitrate & `adaptive=false`
+  - **Wi-Fi Micro-Burst Pacing & Adaptive FEC:** Wi-Fi pace ตั้งแต่ `n > 8` (`pace_every = 4`, P-frame `<= 25%` slot `80..220 µs`, IDR `75%` slot `150..450 µs`), `SO_SNDBUF = 512 KB`, `pli_cd` `300/200 ms`, `adaptive_fec_k()` ลด overhead บน Wi-Fi เสถียรจาก ~33% (`k=4`) → ~12.5% (`k=8`)
+  - **Real LAN UDP Benchmark & Network Dashboard (`net_bench.rs`, `control_bridge.rs`, `ui/index.html`, `l10n.js`):** เพิ่มปุ่มทดสอบความเร็วภายใน LAN (ยกเลิกได้, ห้ามรันอัตโนมัติขณะไลฟ์, แยกจาก Internet Upload), `iphlpapi` fallback อ่าน `link_speed_mbps` บน Win11 25H2, กราฟ 60 วินาที `<canvas>`, ปุ่มเลือกค่าแนะนำอัตโนมัติ, ส่งออก Network Logs (`/api/logs/network`), และขยาย OBS Tools UI แสดง `RX/Decode FPS`, `Loss/Jitter`, `FEC Rec/Unrec`, `PLI/Reason`, `hevc_probe_reason`
+- ยังต้องทดสอบสองเครื่องจริง (`192.168.1.39 ↔ 192.168.1.41`) เพื่อยืนยันเกณฑ์ 15 นาที (`>=114 FPS`, `A/V <=40 ms`, `P95 <=100 ms`)
+
 ## `v4.1.4` — 2026-12-29 ([Phase 3.29](docs/phases/3.29-wizard-step-reset-fix.md), [Phase 3.30](docs/phases/3.30-dxgi-cadence-and-120fps-telemetry.md))
 
 - **แก้ตัวช่วยตั้งค่า (First-Run Wizard) เด้งกลับขั้น 1:** เรียก `showWizard(1)` เฉพาะตอนเปิดหน้าครั้งแรก (`firstInit`) ไม่รีเซ็ตกลับขั้น 1 เมื่อ `refresh(true)` หรือ `/api/meters` ตรวจพบการเปลี่ยน `config_version` ระหว่างกดถัดไปที่ขั้น 2/3/4

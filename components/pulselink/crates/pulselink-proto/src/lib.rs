@@ -937,9 +937,195 @@ pub fn vshard_max_payload_for_flags(flags: u8) -> usize {
     }
 }
 
+pub const MAGIC_VIDEO_STATS: [u8; 4] = *b"PLKS";
+pub const MAGIC_NET_BENCH: [u8; 4] = *b"PLKB";
+pub const VIDEO_STATS_SIZE: usize = 64;
+pub const NET_BENCH_HEADER_SIZE: usize = 24;
+
 pub const VKIND_HELLO: u8 = 1;
 pub const VKIND_PLI: u8 = 2;
 pub const VKIND_BYE: u8 = 3;
+pub const VKIND_PING: u8 = 4;
+
+pub const PLI_REASON_NONE: u8 = 0;
+pub const PLI_REASON_SHARD_LOSS: u8 = 1;
+pub const PLI_REASON_STALE_TIMEOUT: u8 = 2;
+pub const PLI_REASON_QUEUE_OVERFLOW: u8 = 3;
+pub const PLI_REASON_DECODER_ERROR: u8 = 4;
+pub const PLI_REASON_STARTUP: u8 = 5;
+
+pub const VSTAT_FLAG_WIFI: u16 = 1 << 0;
+pub const VSTAT_FLAG_HW_DECODE: u16 = 1 << 1;
+pub const VSTAT_FLAG_PING_ECHO: u16 = 1 << 2;
+
+pub const BENCH_KIND_DATA: u8 = 1;
+pub const BENCH_KIND_PING: u8 = 2;
+pub const BENCH_KIND_PONG: u8 = 3;
+pub const BENCH_KIND_END: u8 = 4;
+
+pub fn pli_reason_name(reason: u8) -> &'static str {
+    match reason {
+        PLI_REASON_SHARD_LOSS => "shard_loss",
+        PLI_REASON_STALE_TIMEOUT => "stale_timeout",
+        PLI_REASON_QUEUE_OVERFLOW => "queue_overflow",
+        PLI_REASON_DECODER_ERROR => "decoder_error",
+        PLI_REASON_STARTUP => "startup",
+        _ => "none",
+    }
+}
+
+/// 64-byte OBS -> Sender receiver feedback packet (`PLKS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReceiverFeedbackPacket {
+    pub pli_reason: u8,
+    pub flags: u16,
+    pub rx_kbps: u32,
+    pub rx_fps_x10: u16,
+    pub decode_fps_x10: u16,
+    pub loss_ppm: u32,
+    pub burst_loss: u32,
+    pub ooo_packets: u32,
+    pub jitter_us: u32,
+    pub rtt_us: u32,
+    pub fec_recovered: u32,
+    pub fec_unrecoverable: u32,
+    pub incomplete_frames: u32,
+    pub decode_queue_delay_us: u32,
+    pub echo_ts_us: u32,
+    pub seq: u32,
+}
+
+impl ReceiverFeedbackPacket {
+    #[inline]
+    pub fn encode(&self) -> [u8; VIDEO_STATS_SIZE] {
+        let mut b = [0u8; VIDEO_STATS_SIZE];
+        b[0..4].copy_from_slice(&MAGIC_VIDEO_STATS);
+        b[4] = 1;
+        b[5] = self.pli_reason;
+        b[6..8].copy_from_slice(&self.flags.to_le_bytes());
+        b[8..12].copy_from_slice(&self.rx_kbps.to_le_bytes());
+        b[12..14].copy_from_slice(&self.rx_fps_x10.to_le_bytes());
+        b[14..16].copy_from_slice(&self.decode_fps_x10.to_le_bytes());
+        b[16..20].copy_from_slice(&self.loss_ppm.to_le_bytes());
+        b[20..24].copy_from_slice(&self.burst_loss.to_le_bytes());
+        b[24..28].copy_from_slice(&self.ooo_packets.to_le_bytes());
+        b[28..32].copy_from_slice(&self.jitter_us.to_le_bytes());
+        b[32..36].copy_from_slice(&self.rtt_us.to_le_bytes());
+        b[36..40].copy_from_slice(&self.fec_recovered.to_le_bytes());
+        b[40..44].copy_from_slice(&self.fec_unrecoverable.to_le_bytes());
+        b[44..48].copy_from_slice(&self.incomplete_frames.to_le_bytes());
+        b[48..52].copy_from_slice(&self.decode_queue_delay_us.to_le_bytes());
+        b[52..56].copy_from_slice(&self.echo_ts_us.to_le_bytes());
+        b[56..60].copy_from_slice(&self.seq.to_le_bytes());
+        b
+    }
+
+    #[inline]
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < VIDEO_STATS_SIZE || buf[0..4] != MAGIC_VIDEO_STATS || buf[4] != 1 {
+            return None;
+        }
+        let u32_at = |i: usize| u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]);
+        let u16_at = |i: usize| u16::from_le_bytes([buf[i], buf[i + 1]]);
+        Some(Self {
+            pli_reason: buf[5],
+            flags: u16_at(6),
+            rx_kbps: u32_at(8),
+            rx_fps_x10: u16_at(12),
+            decode_fps_x10: u16_at(14),
+            loss_ppm: u32_at(16),
+            burst_loss: u32_at(20),
+            ooo_packets: u32_at(24),
+            jitter_us: u32_at(28),
+            rtt_us: u32_at(32),
+            fec_recovered: u32_at(36),
+            fec_unrecoverable: u32_at(40),
+            incomplete_frames: u32_at(44),
+            decode_queue_delay_us: u32_at(48),
+            echo_ts_us: u32_at(52),
+            seq: u32_at(56),
+        })
+    }
+
+    #[inline]
+    pub fn loss_pct(&self) -> f32 {
+        (self.loss_ppm as f32) / 10_000.0
+    }
+}
+
+/// 24-byte bounded LAN UDP benchmark header (`PLKB`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetBenchHeader {
+    pub kind: u8,
+    pub session_id: u32,
+    pub seq: u32,
+    pub ts_us: u64,
+    pub payload_len: u16,
+}
+
+impl NetBenchHeader {
+    #[inline]
+    pub fn encode(&self) -> [u8; NET_BENCH_HEADER_SIZE] {
+        let mut b = [0u8; NET_BENCH_HEADER_SIZE];
+        b[0..4].copy_from_slice(&MAGIC_NET_BENCH);
+        b[4] = self.kind;
+        b[5] = 1;
+        b[6..8].copy_from_slice(&self.payload_len.to_le_bytes());
+        b[8..12].copy_from_slice(&self.session_id.to_le_bytes());
+        b[12..16].copy_from_slice(&self.seq.to_le_bytes());
+        b[16..24].copy_from_slice(&self.ts_us.to_le_bytes());
+        b
+    }
+
+    #[inline]
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < NET_BENCH_HEADER_SIZE || buf[0..4] != MAGIC_NET_BENCH || buf[5] != 1 {
+            return None;
+        }
+        let kind = buf[4];
+        if !matches!(kind, BENCH_KIND_DATA | BENCH_KIND_PING | BENCH_KIND_PONG | BENCH_KIND_END) {
+            return None;
+        }
+        Some(Self {
+            kind,
+            payload_len: u16::from_le_bytes([buf[6], buf[7]]),
+            session_id: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+            seq: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+            ts_us: u64::from_le_bytes([
+                buf[16], buf[17], buf[18], buf[19], buf[20], buf[21], buf[22], buf[23],
+            ]),
+        })
+    }
+}
+
+/// Choose adaptive FEC group size `k` (1 XOR parity shard per `k` data shards).
+/// Clean Wi-Fi drops from ~33% overhead (`k=4`) to ~12.5% (`k=8`); congested links
+/// avoid ramping FEC down unless loss is genuinely high, preventing FEC amplification spirals.
+#[inline]
+pub fn adaptive_fec_k(any_wifi: bool, loss_pct: f32, burst_loss: u32, congested: bool) -> u8 {
+    if any_wifi {
+        if loss_pct >= 1.5 || burst_loss >= 2 {
+            4
+        } else if loss_pct >= 0.25 {
+            if congested && loss_pct < 0.8 { 8 } else { 6 }
+        } else {
+            8
+        }
+    } else if loss_pct >= 1.5 || burst_loss >= 3 {
+        4
+    } else if loss_pct >= 0.25 || burst_loss >= 2 {
+        8
+    } else {
+        16
+    }
+}
+
+/// Approximate wire overhead multiplier for a given FEC group size (parity + header margin).
+#[inline]
+pub fn fec_overhead_ratio(k: u8) -> f32 {
+    let kf = k.clamp(2, 32) as f32;
+    (1.0 + (1.0 / kf)) * 1.03
+}
 
 /// Convert `CAM_FLAG_*` bits to matching `VSHARD_FLAG_*` bits.
 #[inline]
@@ -1086,7 +1272,7 @@ impl VideoCtrlPacket {
             return None;
         }
         let kind = buf[4];
-        if !matches!(kind, VKIND_HELLO | VKIND_PLI | VKIND_BYE) {
+        if !matches!(kind, VKIND_HELLO | VKIND_PLI | VKIND_BYE | VKIND_PING) {
             return None;
         }
         Some(Self {
@@ -1332,10 +1518,36 @@ pub struct UdpVideoFecAssembler {
     frames: Vec<InFlightFrame>,
     shard_pool: Vec<Vec<u8>>,
     last_completed_id: Option<u32>,
+    last_seen_frame_id: Option<u32>,
+    last_seen_shard_idx: u16,
     pub frames_completed: u64,
     pub shards_recovered: u64,
     pub frames_dropped: u64,
+    pub shards_received: u64,
+    pub shards_ooo: u64,
+    pub frames_unrecoverable: u64,
+    pub max_burst_loss: u32,
+    pub last_pli_reason: u8,
+    win_shards_rx: u32,
+    win_shards_lost: u32,
+    win_shards_ooo: u32,
+    win_fec_recovered: u32,
+    win_unrecoverable: u32,
+    win_burst_loss: u32,
+    win_pli_reason: u8,
     pub needs_pli: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FecWindowStats {
+    pub shards_rx: u32,
+    pub shards_lost: u32,
+    pub shards_ooo: u32,
+    pub fec_recovered: u32,
+    pub unrecoverable: u32,
+    pub max_burst_loss: u32,
+    pub incomplete_frames: u32,
+    pub pli_reason: u8,
 }
 
 struct InFlightFrame {
@@ -1482,6 +1694,26 @@ impl InFlightFrame {
         *shards_recovered += 1;
     }
 
+    fn max_consecutive_missing(&self) -> u32 {
+        let mut cur = 0u32;
+        let mut best = 0u32;
+        for slot in &self.data {
+            if slot.is_none() {
+                cur += 1;
+                if cur > best {
+                    best = cur;
+                }
+            } else {
+                cur = 0;
+            }
+        }
+        best
+    }
+
+    fn missing_count(&self) -> u32 {
+        self.data_shards.saturating_sub(self.present_data) as u32
+    }
+
     fn recycle_into(&mut self, pool: &mut Vec<Vec<u8>>) {
         const MAX_POOL: usize = 2048;
         for slot in &mut self.data {
@@ -1536,11 +1768,68 @@ impl UdpVideoFecAssembler {
             frames: Vec::with_capacity(4),
             shard_pool: Vec::with_capacity(256),
             last_completed_id: None,
+            last_seen_frame_id: None,
+            last_seen_shard_idx: 0,
             frames_completed: 0,
             shards_recovered: 0,
             frames_dropped: 0,
+            shards_received: 0,
+            shards_ooo: 0,
+            frames_unrecoverable: 0,
+            max_burst_loss: 0,
+            last_pli_reason: PLI_REASON_NONE,
+            win_shards_rx: 0,
+            win_shards_lost: 0,
+            win_shards_ooo: 0,
+            win_fec_recovered: 0,
+            win_unrecoverable: 0,
+            win_burst_loss: 0,
+            win_pli_reason: PLI_REASON_NONE,
             needs_pli: false,
         }
+    }
+
+    pub fn in_flight_incomplete(&self) -> u32 {
+        self.frames.len() as u32
+    }
+
+    pub fn take_window_stats(&mut self) -> FecWindowStats {
+        let s = FecWindowStats {
+            shards_rx: self.win_shards_rx,
+            shards_lost: self.win_shards_lost,
+            shards_ooo: self.win_shards_ooo,
+            fec_recovered: self.win_fec_recovered,
+            unrecoverable: self.win_unrecoverable,
+            max_burst_loss: self.win_burst_loss,
+            incomplete_frames: self.frames.len() as u32,
+            pli_reason: self.win_pli_reason,
+        };
+        self.win_shards_rx = 0;
+        self.win_shards_lost = 0;
+        self.win_shards_ooo = 0;
+        self.win_fec_recovered = 0;
+        self.win_unrecoverable = 0;
+        self.win_burst_loss = 0;
+        self.win_pli_reason = PLI_REASON_NONE;
+        s
+    }
+
+    fn note_dropped_frame(&mut self, frame: &InFlightFrame, reason: u8) {
+        let miss = frame.missing_count();
+        let burst = frame.max_consecutive_missing();
+        self.frames_dropped += 1;
+        self.frames_unrecoverable += 1;
+        self.win_unrecoverable = self.win_unrecoverable.saturating_add(1);
+        self.win_shards_lost = self.win_shards_lost.saturating_add(miss);
+        if burst > self.max_burst_loss {
+            self.max_burst_loss = burst;
+        }
+        if burst > self.win_burst_loss {
+            self.win_burst_loss = burst;
+        }
+        self.last_pli_reason = reason;
+        self.win_pli_reason = reason;
+        self.needs_pli = true;
     }
 
     pub fn take_pli(&mut self) -> bool {
@@ -1552,6 +1841,8 @@ impl UdpVideoFecAssembler {
         self.shard_pool.clear();
         self.shard_pool.shrink_to_fit();
         self.last_completed_id = None;
+        self.last_seen_frame_id = None;
+        self.last_seen_shard_idx = 0;
     }
 
     /// Expire stalled incomplete frames (e.g. static screen after a double-loss) and flag PLI.
@@ -1560,20 +1851,17 @@ impl UdpVideoFecAssembler {
             return 0;
         }
         let now = std::time::Instant::now();
-        let before = self.frames.len();
-        let pool = &mut self.shard_pool;
-        self.frames.retain_mut(|f| {
-            if now.duration_since(f.created_at) <= max_age {
-                true
+        let mut dropped = 0usize;
+        let mut i = 0;
+        while i < self.frames.len() {
+            if now.duration_since(self.frames[i].created_at) > max_age {
+                let mut old = self.frames.swap_remove(i);
+                self.note_dropped_frame(&old, PLI_REASON_STALE_TIMEOUT);
+                old.recycle_into(&mut self.shard_pool);
+                dropped += 1;
             } else {
-                f.recycle_into(pool);
-                false
+                i += 1;
             }
-        });
-        let dropped = before.saturating_sub(self.frames.len());
-        if dropped > 0 {
-            self.frames_dropped += dropped as u64;
-            self.needs_pli = true;
         }
         dropped
     }
@@ -1624,6 +1912,24 @@ impl UdpVideoFecAssembler {
             });
         }
 
+        self.shards_received += 1;
+        self.win_shards_rx = self.win_shards_rx.saturating_add(1);
+        if let Some(prev_fid) = self.last_seen_frame_id {
+            let fdiff = hdr.frame_id.wrapping_sub(prev_fid) as i32;
+            if fdiff < 0 || (fdiff == 0 && !hdr.is_parity() && hdr.shard_idx < self.last_seen_shard_idx) {
+                self.shards_ooo += 1;
+                self.win_shards_ooo = self.win_shards_ooo.saturating_add(1);
+            } else if fdiff > 0 {
+                self.last_seen_frame_id = Some(hdr.frame_id);
+                self.last_seen_shard_idx = if hdr.is_parity() { 0 } else { hdr.shard_idx };
+            } else if !hdr.is_parity() {
+                self.last_seen_shard_idx = hdr.shard_idx;
+            }
+        } else {
+            self.last_seen_frame_id = Some(hdr.frame_id);
+            self.last_seen_shard_idx = if hdr.is_parity() { 0 } else { hdr.shard_idx };
+        }
+
         // Guard memory against malicious/corrupted shard_total (8192 * 1392 ~= 11.4 MB max frame)
         if hdr.data_shards as usize > 8_192 {
             return None;
@@ -1653,9 +1959,8 @@ impl UdpVideoFecAssembler {
                         .min_by_key(|(_, f)| f.frame_id.wrapping_sub(hdr.frame_id) as i32)
                     {
                         let mut old = self.frames.remove(min_i);
+                        self.note_dropped_frame(&old, PLI_REASON_SHARD_LOSS);
                         old.recycle_into(&mut self.shard_pool);
-                        self.frames_dropped += 1;
-                        self.needs_pli = true;
                     }
                 }
                 self.frames.push(InFlightFrame::new(&hdr));
@@ -1664,6 +1969,7 @@ impl UdpVideoFecAssembler {
         };
 
         let frame = &mut self.frames[pos];
+        let rec_before = self.shards_recovered;
         if hdr.is_parity() {
             let g = hdr.shard_idx as usize;
             if g >= frame.parity.len() {
@@ -1695,24 +2001,24 @@ impl UdpVideoFecAssembler {
                 frame.try_recover_group(g, &mut self.shards_recovered, &mut self.shard_pool);
             }
         }
+        let rec_delta = self.shards_recovered.saturating_sub(rec_before);
+        if rec_delta > 0 {
+            self.win_fec_recovered = self.win_fec_recovered.saturating_add(rec_delta as u32);
+            self.win_shards_lost = self.win_shards_lost.saturating_add(rec_delta as u32);
+        }
 
         if frame.present_data == frame.data_shards {
             let mut done = self.frames.swap_remove(pos);
             // Drop any older incomplete frames immediately (zero HoL blocking!).
-            let before = self.frames.len();
-            let pool = &mut self.shard_pool;
-            self.frames.retain_mut(|f| {
-                if (f.frame_id.wrapping_sub(done.frame_id) as i32) > 0 {
-                    true
+            let mut i = 0;
+            while i < self.frames.len() {
+                if (self.frames[i].frame_id.wrapping_sub(done.frame_id) as i32) <= 0 {
+                    let mut old = self.frames.swap_remove(i);
+                    self.note_dropped_frame(&old, PLI_REASON_SHARD_LOSS);
+                    old.recycle_into(&mut self.shard_pool);
                 } else {
-                    f.recycle_into(pool);
-                    false
+                    i += 1;
                 }
-            });
-            let dropped = before.saturating_sub(self.frames.len());
-            if dropped > 0 {
-                self.frames_dropped += dropped as u64;
-                self.needs_pli = true;
             }
             done.assemble_into(out_payload);
             done.recycle_into(&mut self.shard_pool);
@@ -2121,6 +2427,49 @@ mod tests {
         assert!(seq_is_newer(10, Some(9)));
         assert!(!seq_is_newer(8, Some(9)));
         assert!(seq_is_newer(1, Some(u32::MAX - 2)));
+    }
+
+    #[test]
+    fn receiver_feedback_bench_and_adaptive_fec_roundtrip() {
+        let fb = ReceiverFeedbackPacket {
+            pli_reason: PLI_REASON_SHARD_LOSS,
+            flags: VSTAT_FLAG_WIFI | VSTAT_FLAG_HW_DECODE,
+            rx_kbps: 14_250,
+            rx_fps_x10: 1185,
+            decode_fps_x10: 1180,
+            loss_ppm: 7_500,
+            burst_loss: 2,
+            ooo_packets: 3,
+            jitter_us: 4_100,
+            rtt_us: 6_200,
+            fec_recovered: 9,
+            fec_unrecoverable: 1,
+            incomplete_frames: 1,
+            decode_queue_delay_us: 8_400,
+            echo_ts_us: 99_123,
+            seq: 42,
+        };
+        let dec = ReceiverFeedbackPacket::decode(&fb.encode()).unwrap();
+        assert_eq!(dec, fb);
+        assert!((dec.loss_pct() - 0.75).abs() < 0.001);
+        assert_eq!(pli_reason_name(dec.pli_reason), "shard_loss");
+
+        let bh = NetBenchHeader {
+            kind: BENCH_KIND_DATA,
+            session_id: 77,
+            seq: 1234,
+            ts_us: 55_667_788,
+            payload_len: 1200,
+        };
+        assert_eq!(NetBenchHeader::decode(&bh.encode()), Some(bh));
+
+        assert_eq!(adaptive_fec_k(true, 0.0, 0, false), 8);
+        assert_eq!(adaptive_fec_k(true, 0.5, 1, false), 6);
+        assert_eq!(adaptive_fec_k(true, 0.5, 1, true), 8);
+        assert_eq!(adaptive_fec_k(true, 2.0, 1, true), 4);
+        assert_eq!(adaptive_fec_k(false, 0.0, 0, false), 16);
+        assert_eq!(adaptive_fec_k(false, 0.8, 1, false), 8);
+        assert!(fec_overhead_ratio(8) < fec_overhead_ratio(4));
     }
 
     #[test]

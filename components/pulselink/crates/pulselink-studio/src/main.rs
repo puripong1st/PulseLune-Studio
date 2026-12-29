@@ -13,6 +13,7 @@ mod h264_mf;
 mod icons;
 mod launcher;
 mod mixer;
+mod net_bench;
 mod nvenc;
 mod obs_bridge;
 mod privacy_shield;
