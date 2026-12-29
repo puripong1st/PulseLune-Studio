@@ -255,7 +255,16 @@ dialog .btn{min-height:44px;padding:8px 16px}
     </div>
    </div>
    <div id="chatFrameBox" class="chat-frame-box" hidden>
-    <iframe id="chatIframe" title="Stream Chat" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+    <div id="chatLanNotice" class="empty-deck" hidden style="border:0;border-radius:0;height:100%">
+     <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>
+     <b id="chatLanTitle">Twitch บล็อกการฝังแชทผ่าน HTTP บน LAN</b>
+     <p id="chatLanDesc">เบราว์เซอร์มือถือเปิดหน้านี้ผ่าน http:// จึงฝังกรอบ Twitch โดยตรงไม่ได้ — กดปุ่มด้านล่างเพื่อเปิดหน้าต่างแชทแยกทันที (ใช้ได้ 100%)</p>
+     <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px">
+      <a id="chatLanPopout" class="chat-link accent" href="#" target="_blank" rel="noopener noreferrer"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-external"/></svg><span id="chatLanPopoutTxt">เปิดแชท Twitch แบบเต็มจอ</span></a>
+      <button type="button" id="chatLanPcBtn" class="chat-link"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-monitor"/></svg><span id="chatLanPcTxt">เปิดบนคอมสตรีม</span></button>
+     </div>
+    </div>
+    <iframe id="chatIframe" title="Stream Chat" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>
     <div class="chat-note">
      <span id="chatNoteTxt">หากบางเว็บไม่แสดงในกรอบ (CSP/X-Frame-Options) กด "เปิดแท็บใหม่" หรือ "เปิดบนคอมสตรีม"</span>
      <span id="chatHostLabel" data-no-i18n></span>
@@ -555,23 +564,45 @@ function renderApps(){
  applyCustomGrid(g,activePg,buttons.length);
 }
 
-function safeChatEmbedUrl(raw){
+function extractTwitchChannel(raw){
  try{
   const u=new URL(raw);
-  if(u.protocol!=="https:"&&u.protocol!=="http:")return "";
   const host=u.hostname.toLowerCase();
-  if((host==="www.twitch.tv"||host==="twitch.tv")&&u.pathname.includes("/embed/")&&!u.searchParams.has("parent")){
-   u.searchParams.append("parent",location.hostname||"localhost");
-  }
-  return u.toString();
+  if(host!=="www.twitch.tv"&&host!=="twitch.tv"&&host!=="m.twitch.tv")return "";
+  const parts=u.pathname.split("/").filter(Boolean);
+  if(parts[0]==="embed"&&parts[1])return parts[1].replace(/[^a-zA-Z0-9_]/g,"");
+  if(parts[0]==="popout"&&parts[1])return parts[1].replace(/[^a-zA-Z0-9_]/g,"");
+  if(parts[0]&&!["directory","settings","downloads","jobs","p","videos"].includes(parts[0].toLowerCase()))return parts[0].replace(/[^a-zA-Z0-9_]/g,"");
+  return "";
  }catch(_){return ""}
+}
+function isTwitchHostAllowed(){
+ const h=(location.hostname||"").toLowerCase();
+ return location.protocol==="https:"||h==="localhost"||h==="127.0.0.1"||h==="::1";
+}
+function safeChatUrls(raw){
+ try{
+  const u=new URL(raw);
+  if(u.protocol!=="https:"&&u.protocol!=="http:")return {embed:"",popout:"",isTwitch:false};
+  const twCh=extractTwitchChannel(raw);
+  if(twCh){
+   const parent=encodeURIComponent(location.hostname||"localhost");
+   return {
+    embed:`https://www.twitch.tv/embed/${twCh}/chat?darkpopout&parent=${parent}`,
+    popout:`https://www.twitch.tv/popout/${twCh}/chat?darkpopout`,
+    isTwitch:true,
+   };
+  }
+  return {embed:u.toString(),popout:u.toString(),isTwitch:false};
+ }catch(_){return {embed:"",popout:"",isTwitch:false}}
 }
 function renderChat(){
  const pills=$("chatPills"),box=$("chatFrameBox"),empty=$("chatEmpty"),acts=$("chatActions");
+ const notice=$("chatLanNotice"),iframe=$("chatIframe");
  const channels=Array.isArray(layout?.chat_channels)?layout.chat_channels:[];
  if(!channels.length){
   pills.replaceChildren();box.hidden=true;acts.hidden=true;empty.hidden=false;
-  if(activeChatUrl){$("chatIframe").src="about:blank";activeChatUrl=""}
+  if(activeChatUrl){iframe.src="about:blank";activeChatUrl=""}
   return;
  }
  empty.hidden=true;box.hidden=false;acts.hidden=false;
@@ -586,12 +617,25 @@ function renderChat(){
   p.onclick=()=>{buzz();selectedChatId=ch.id;lastChatSig="";renderChat()};
   pills.append(p);
  }
- const embedUrl=safeChatEmbedUrl(cur.url);
- $("chatOpenNewTab").href=cur.url;
+ const urls=safeChatUrls(cur.url);
+ $("chatOpenNewTab").href=urls.popout||cur.url;
  $("chatHostLabel").textContent=cur.platform||"";
  $("chatOpenPcBtn").onclick=()=>sendCmd("open_chat_pc:"+cur.id,false,cur.label);
- if(embedUrl&&embedUrl!==activeChatUrl){
-  activeChatUrl=embedUrl;$("chatIframe").src=embedUrl;
+ const blockedByHttp=urls.isTwitch&&!isTwitchHostAllowed();
+ if(blockedByHttp){
+  iframe.hidden=true;if(activeChatUrl){iframe.src="about:blank";activeChatUrl=""}
+  notice.hidden=false;
+  $("chatLanTitle").textContent=lang==="en"?"Twitch blocks embedded chat on HTTP LAN":"Twitch บล็อกการฝังแชทในกรอบผ่าน HTTP บน LAN";
+  $("chatLanDesc").textContent=lang==="en"?"Twitch requires HTTPS or localhost for inline iframes. Tap below to open the live popout chat directly on your phone or PC.":"Twitch ไม่อนุญาตให้ฝังแชทในกรอบจาก http://<LAN-IP> — กดปุ่มด้านล่างเพื่อเปิดแชทแบบ Popout บนมือถือหรือบนคอมสตรีมได้ทันที";
+  $("chatLanPopout").href=urls.popout;
+  $("chatLanPopoutTxt").textContent=lang==="en"?"Open Twitch Chat":"เปิดแชท Twitch แบบเต็มจอ";
+  $("chatLanPcTxt").textContent=lang==="en"?"Open on OBS PC":"เปิดบนคอมสตรีม";
+  $("chatLanPcBtn").onclick=()=>sendCmd("open_chat_pc:"+cur.id,false,cur.label);
+ }else{
+  notice.hidden=true;iframe.hidden=false;
+  if(urls.embed&&urls.embed!==activeChatUrl){
+   activeChatUrl=urls.embed;iframe.src=urls.embed;
+  }
  }
 }
 

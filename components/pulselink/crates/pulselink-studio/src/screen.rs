@@ -875,6 +875,18 @@ struct Capture {
     cursor: crate::cursor::CursorState,
     last_gpu_tex: Option<ID3D11Texture2D>,
     last_gpu_size: (u32, u32),
+    last_gpu_valid: bool,
+    last_cursor_drawn: bool,
+}
+
+#[inline]
+fn should_emit_cursor_only_frame(
+    last_gpu_valid: bool,
+    mouse_changed: bool,
+    cursor_visible_now: bool,
+    cursor_was_drawn: bool,
+) -> bool {
+    last_gpu_valid && mouse_changed && (cursor_visible_now || cursor_was_drawn)
 }
 
 enum FrameResult {
@@ -960,6 +972,8 @@ impl Capture {
                 cursor: crate::cursor::CursorState::default(),
                 last_gpu_tex: None,
                 last_gpu_size: (0, 0),
+                last_gpu_valid: false,
+                last_cursor_drawn: false,
             })
         }
     }
@@ -1002,11 +1016,20 @@ impl Capture {
                 }
             }
             let mouse_changed = self.cursor.update_from_dxgi(&self.duplication, &info);
-            // Cursor-only DXGI wakes: keep cursor responsive over static desktops using cached GPU frame.
+            let cursor_visible_now = self.cursor.has_visible_cursor();
+            // Cursor-only DXGI wakes: emit strictly from a FRESH cached GPU frame and ONLY while
+            // cursor is visible on this monitor (or once on exit to erase the old cursor cleanly).
             let is_cursor_only = info.LastPresentTime == 0 && info.AccumulatedFrames == 0;
             if is_cursor_only {
                 if let Some(t) = monitor { inc(&t.stats.idle, 1); }
-                if !mouse_changed || self.last_gpu_tex.is_none() {
+                if self.last_gpu_tex.is_none()
+                    || !should_emit_cursor_only_frame(
+                        self.last_gpu_valid,
+                        mouse_changed,
+                        cursor_visible_now,
+                        self.last_cursor_drawn,
+                    )
+                {
                     let _ = self.duplication.ReleaseFrame();
                     return Ok(FrameResult::NoDesktopUpdate);
                 }
@@ -1027,6 +1050,7 @@ impl Capture {
                 }
                 if !is_cursor_only {
                     if self.last_gpu_size != (desc.Width, desc.Height) {
+                        self.last_gpu_valid = false;
                         let cache_desc = D3D11_TEXTURE2D_DESC {
                             Width: desc.Width,
                             Height: desc.Height,
@@ -1045,10 +1069,16 @@ impl Capture {
                             self.last_gpu_size = (desc.Width, desc.Height);
                         }
                     }
-                    if let Some(ref cached) = self.last_gpu_tex {
-                        if self.cursor.has_visible_cursor() {
+                    // Only snapshot into `last_gpu_tex` while the cursor is actually visible on this
+                    // monitor; when the cursor is hidden (fullscreen gaming / moved to Monitor 2),
+                    // skipping CopyResource keeps the gaming path TRUE 0-copy AND eliminates stale flicker!
+                    if cursor_visible_now {
+                        if let Some(ref cached) = self.last_gpu_tex {
                             self.context.CopyResource(cached, &texture);
+                            self.last_gpu_valid = true;
                         }
+                    } else {
+                        self.last_gpu_valid = false;
                     }
                 }
                 let (source_rect, eff_w, eff_h) = if let Some(cr) = crop {
@@ -1117,6 +1147,12 @@ impl Capture {
                     out_nal,
                 );
                 trace.stats.encode.add(begin);
+                if is_cursor_only && !cursor_visible_now {
+                    // Cursor exited Monitor 1 — we just sent one erase frame; invalidate cache so
+                    // no stale frame can ever be re-emitted while the cursor stays on Monitor 2.
+                    self.last_gpu_valid = false;
+                }
+                self.last_cursor_drawn = cursor_visible_now;
                 if output? && !out_nal.is_empty()
                 {
                     Ok(FrameResult::Frame(ow as u16, oh as u16))
@@ -1133,7 +1169,7 @@ impl Capture {
     fn refresh_privacy_rects(&mut self, studio_cfg: &StudioConfig) {
         let need_refresh = self
             .private_rects_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(500));
         if need_refresh {
             let bounds = (
                 self.display.left,
@@ -3626,6 +3662,21 @@ mod tests {
         assert!(packet.is_privacy_muted());
         assert_eq!(packet.payload_len, 0);
     }
+    #[test]
+    fn cursor_only_emit_prevents_stale_alt_tab_flicker() {
+        // Never emit if cache has no valid frame yet.
+        assert!(!should_emit_cursor_only_frame(false, true, true, false));
+        // Cursor moving on monitor 1 emits from fresh cache.
+        assert!(should_emit_cursor_only_frame(true, true, true, true));
+        // Cursor leaving monitor 1 -> monitor 2 emits ONCE to erase old cursor.
+        assert!(should_emit_cursor_only_frame(true, true, false, true));
+        // While cursor stays on monitor 2, never emit cursor-only frames (zero stale flicker!).
+        assert!(!should_emit_cursor_only_frame(true, true, false, false));
+        assert!(!should_emit_cursor_only_frame(true, false, false, false));
+        // Cursor returning to monitor 1 emits once from always-fresh cache.
+        assert!(should_emit_cursor_only_frame(true, true, true, false));
+    }
+
     #[test]
     fn scales_without_upscaling() {
         assert_eq!(scaled_size(3840, 2160, 1920), (1920, 1080));

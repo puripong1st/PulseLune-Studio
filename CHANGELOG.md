@@ -5,6 +5,16 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.1.2` — 2026-12-29 (Phase 3.27 — Alt-Tab Flicker, Gaming FPS Drop, Audio Latency & Twitch Chat Fix)
+
+- **Fix Primary Monitor Flicker on Alt-Tab to Monitor 2 (`screen.rs`):** Guarded `last_gpu_tex` with `last_gpu_valid` + `last_cursor_drawn` (`should_emit_cursor_only_frame`) so leaving Monitor 1 emits at most one clean erase frame and invalidates cache — zero stale frames re-emitted.
+- **Cut Gaming PC GPU/UI Overhead (`screen.rs`, `audio.rs`, `ui/index.html`):** Skips full-frame `CopyResource` while cursor is hidden (true 0-copy during fullscreen gaming), relaxes `refresh_privacy_rects` (`250 → 500 ms`) and `enumerate_audio_apps()` while streaming (`1500 → 3500 ms`), and throttles `/api/meters` polling (`overview: 45 → 150 ms`, `audio: 45 → 80 ms`, other/lite: `→ 250 ms`).
+- **Lower Audio Delay & Explicit Loopback Errors (`audio.rs`):** Lowers WASAPI process loopback buffer from `20 ms → 10 ms` (with `20 ms` fallback), allows `PerAppRouted` mode to drain up to `4` queued frames on backlog, and reports `IncludePid` failures into `state.last_error`.
+- **Twitch Chat URL Normalization & HTTP LAN Fallback (`ui/deck.html`, `ui/index.html`):** Accepts plain usernames, `twitch.tv/<user>` (with or without `https://`), `/popout/<user>/chat`, or `/embed/<user>/chat`; sets `referrerpolicy="strict-origin-when-cross-origin"`; detects plain-HTTP LAN hosts where Twitch CSP blocks inline iframes and renders a 1-tap **Open Twitch Chat (Popout)** + **Open on OBS PC** card.
+- **Verification:** `check_ui_v410.py` PASS, `TWITCH_URL_TESTS_OK`, `cargo test --workspace --offline` `161 passed, 0 failed, 4 ignored, 0 warnings`, Inno `6.7.3` `6.094 s`, `libobs 33.0.3` 4/4 `v4.1.2` `Clean shutdown`. See [phase 3.27](docs/phases/3.27-alt-tab-flicker-and-audio-latency-fix.md).
+
+---
+
 ## `v4.1.1` — 2026-12-29 (Phase 3.26 — OBS Control Center Speed & Smoothness)
 
 - **Non-Blocking Cached `SceneHealthSnapshot` (`tools_panel.rs`):** `/api/state` returns cached scene health immediately and refreshes asynchronously every `4 s` off OBS's Qt UI thread (pre-warmed on open; invalidated immediately after `Auto-Setup`, `Cleanup`, or `Panic BRB`).

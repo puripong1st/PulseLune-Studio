@@ -749,6 +749,7 @@ fn spawn_loopback_worker(
     let ring = Arc::new(Mutex::new(CaptureRing::new(gain)));
     let stop_c = stop.clone();
     let ring_c = ring.clone();
+    let exe_label = exe_key.clone();
 
     let handle = thread::spawn(move || {
         let _com = ComGuard::new();
@@ -777,7 +778,14 @@ fn spawn_loopback_worker(
                     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
                 ) {
                     Ok(c) => (c, true),
-                    Err(_) => return,
+                    Err(e) => {
+                        if let Ok(mut err) = state.last_error.lock() {
+                            if err.is_empty() {
+                                *err = format!("Per-app audio loopback unavailable for '{exe_label}' (PID {pid}): {e}");
+                            }
+                        }
+                        return;
+                    }
                 }
             }
         };
@@ -795,7 +803,15 @@ fn spawn_loopback_worker(
 
             let init_ok = if is_process_loopback {
                 let f1 = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+                // Prefer 10 ms buffer to keep audio tightly synced with low-latency NVENC video;
+                // fall back to 20 ms / polling if the driver rejects it.
                 if client
+                    .Initialize(AUDCLNT_SHAREMODE_SHARED, f1, 100_000, 0, &wfex_48k, None)
+                    .is_ok()
+                {
+                    use_event = true;
+                    true
+                } else if client
                     .Initialize(AUDCLNT_SHAREMODE_SHARED, f1, 200_000, 0, &wfex_48k, None)
                     .is_ok()
                 {
@@ -806,12 +822,22 @@ fn spawn_loopback_worker(
                         .Initialize(
                             AUDCLNT_SHAREMODE_SHARED,
                             AUDCLNT_STREAMFLAGS_LOOPBACK,
-                            200_000,
+                            100_000,
                             0,
                             &wfex_48k,
                             None,
                         )
                         .is_ok()
+                        || client
+                            .Initialize(
+                                AUDCLNT_SHAREMODE_SHARED,
+                                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                200_000,
+                                0,
+                                &wfex_48k,
+                                None,
+                            )
+                            .is_ok()
                 }
             } else {
                 // Standard Render Loopback: ALWAYS polling mode (works on 100% of Windows drivers!)
@@ -1342,7 +1368,7 @@ pub fn start_audio_engine(state: Arc<SharedState>) {
                         if changed { st.bump_config_version(); }
                     }
                 }
-                thread::sleep(Duration::from_millis(if ui_active { 1500 } else { 4000 }));
+                thread::sleep(Duration::from_millis(if st.streaming.load(Ordering::Relaxed) { 3500 } else if ui_active { 1500 } else { 4000 }));
             }
         });
     }
@@ -2008,7 +2034,8 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
             }
         }
 
-        // For event-driven single worker, flush every complete 5 ms MTU-safe frame immediately (e.g. 2x5 ms per 10 ms wake).
+        // Flush ready frames immediately so neither single-bus nor multi-bus Per-App routing
+        // accumulates a 20-30 ms CaptureRing backlog behind low-latency NVENC video.
         let max_drain_iters: usize = if single_worker_event {
             let avail_len = workers[0]
                 .ring
@@ -2017,7 +2044,16 @@ fn run_desktop_buses_loop(state: Arc<SharedState>) {
                 .unwrap_or(0);
             (avail_len / frame_stereo).clamp(1, 6)
         } else {
-            1
+            let max_avail = workers
+                .iter()
+                .filter_map(|w| w.ring.lock().ok().map(|r| r.samples.len()))
+                .max()
+                .unwrap_or(0);
+            if max_avail >= frame_stereo * 2 {
+                (max_avail / frame_stereo).clamp(1, 4)
+            } else {
+                1
+            }
         };
 
         for _drain_i in 0..max_drain_iters {
