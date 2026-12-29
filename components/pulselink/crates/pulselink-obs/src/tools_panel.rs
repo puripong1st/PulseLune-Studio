@@ -120,7 +120,52 @@ struct PanelState {
     token: String,
     prefs: Mutex<UiPrefs>,
     last_diag: Mutex<Option<telemetry::DiagnosticsReport>>,
+    cached_health: Mutex<(Option<telemetry::SceneHealthSnapshot>, u64)>,
+    health_refreshing: AtomicBool,
     worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+const SCENE_HEALTH_TTL_MS: u64 = 4_000;
+const STATIC_CACHE: &str = "private, max-age=86400, immutable";
+const PANEL_WINDOW_TITLE: &str = "PulseLune Studio \u{2014} OBS Control Center\0";
+
+fn get_cached_scene_health(st: &Arc<PanelState>) -> telemetry::SceneHealthSnapshot {
+    let now = telemetry::uptime_ms().max(1);
+    let (snap_opt, ts) = st
+        .cached_health
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or((None, 0));
+    let stale = ts == 0 || now.saturating_sub(ts) >= SCENE_HEALTH_TTL_MS;
+    if stale
+        && st
+            .health_refreshing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    {
+        let st_bg = st.clone();
+        thread::spawn(move || {
+            struct Guard(Arc<PanelState>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.health_refreshing.store(false, Ordering::Release);
+                }
+            }
+            let _g = Guard(st_bg.clone());
+            let fresh = crate::inspect_obs_scene_health();
+            let done_ms = telemetry::uptime_ms().max(1);
+            if let Ok(mut slot) = st_bg.cached_health.lock() {
+                *slot = (Some(fresh), done_ms);
+            }
+        });
+    }
+    snap_opt.unwrap_or_default()
+}
+
+fn invalidate_scene_health(st: &PanelState) {
+    if let Ok(mut slot) = st.cached_health.lock() {
+        slot.1 = 0;
+    }
 }
 
 static PANEL: OnceLock<Mutex<Option<Arc<PanelState>>>> = OnceLock::new();
@@ -200,8 +245,12 @@ fn spawn_server() -> Result<(Arc<PanelState>, u16), String> {
         token: random_hex_token(),
         prefs: Mutex::new(loaded_prefs),
         last_diag: Mutex::new(None),
+        cached_health: Mutex::new((None, 0)),
+        health_refreshing: AtomicBool::new(false),
         worker: Mutex::new(None),
     });
+    // Pre-warm scene health snapshot off the caller thread so the first `/api/state` returns instantly.
+    let _ = get_cached_scene_health(&st);
     let st_run = st.clone();
     let handle = thread::spawn(move || server_loop(listener, st_run));
     *st.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
@@ -223,13 +272,14 @@ fn server_loop(listener: TcpListener, st: Arc<PanelState>) {
         match listener.accept() {
             Ok((stream, _)) => {
                 let st_c = st.clone();
+                let _ = stream.set_nodelay(true);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-                // Spawn a short-lived worker so slow `/api/diagnostics` probes never stall `/api/state` or `/api/close`.
+                // Persistent keep-alive worker eliminates repeated TCP/thread spawns for fonts and 1s polls.
                 thread::spawn(move || handle_client(stream, &st_c));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(2));
             }
             Err(_) => {
                 thread::sleep(Duration::from_millis(120));
@@ -263,7 +313,7 @@ fn apply_app_window_icon_once() {
             FindWindowW, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
             LR_LOADFROMFILE, WM_SETICON,
         };
-        let title: Vec<u16> = "PulseLune Studio \u{2014} OBS Control Center\0".encode_utf16().collect();
+        let title: Vec<u16> = PANEL_WINDOW_TITLE.encode_utf16().collect();
         let wpath: Vec<u16> = ico_path
             .as_os_str()
             .to_string_lossy()
@@ -276,7 +326,7 @@ fn apply_app_window_icon_once() {
             if h_sm == 0 && h_lg == 0 {
                 return;
             }
-            for _ in 0..20 {
+            for _ in 0..60 {
                 let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
                 if hwnd != 0 {
                     if h_sm != 0 {
@@ -287,13 +337,32 @@ fn apply_app_window_icon_once() {
                     }
                     break;
                 }
-                thread::sleep(Duration::from_millis(200));
+                thread::sleep(Duration::from_millis(50));
             }
         }
     });
 }
 
+fn focus_existing_panel_window() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+    let title: Vec<u16> = PANEL_WINDOW_TITLE.encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+            return true;
+        }
+    }
+    false
+}
+
 fn launch_app_window(url: &str) {
+    if focus_existing_panel_window() {
+        return;
+    }
     let profile_dir = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir())
@@ -316,8 +385,12 @@ fn launch_app_window(url: &str) {
                     "--window-size=1140,800",
                     profile_arg.as_str(),
                     "--no-first-run",
+                    "--no-default-browser-check",
                     "--disable-extensions",
                     "--disable-background-mode",
+                    "--disable-background-networking",
+                    "--disable-component-update",
+                    "--disable-sync",
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
@@ -332,30 +405,37 @@ fn launch_app_window(url: &str) {
     let _ = Command::new("cmd.exe").args(["/c", "start", "", url]).creation_flags(CREATE_NO_WINDOW).spawn();
 }
 
-fn send_resp(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) {
+fn send_resp_ext(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8], cache: &str, keep_alive: bool) {
+    let conn = if keep_alive { "keep-alive" } else { "close" };
     let hdr = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nConnection: {conn}\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(hdr.as_bytes());
     let _ = stream.write_all(body);
 }
 
-fn send_json(stream: &mut TcpStream, status: &str, val: serde_json::Value) {
-    let body = val.to_string();
-    send_resp(stream, status, "application/json; charset=utf-8", body.as_bytes());
+fn send_resp(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8], keep_alive: bool) {
+    send_resp_ext(stream, status, ctype, body, "no-store", keep_alive);
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, String, String, String)> {
-    let mut buf = Vec::with_capacity(4096);
+fn send_static(stream: &mut TcpStream, ctype: &str, body: &[u8], keep_alive: bool) {
+    send_resp_ext(stream, "200 OK", ctype, body, STATIC_CACHE, keep_alive);
+}
+
+fn send_json(stream: &mut TcpStream, status: &str, val: serde_json::Value, keep_alive: bool) {
+    let body = val.to_string();
+    send_resp(stream, status, "application/json; charset=utf-8", body.as_bytes(), keep_alive);
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+    leftover: &mut Vec<u8>,
+) -> Option<(String, String, String, String, String, String, bool)> {
+    let mut buf = std::mem::take(leftover);
     let mut chunk = [0u8; 2048];
     let header_end;
     loop {
-        let n = stream.read(&mut chunk).ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             header_end = pos + 4;
             break;
@@ -363,6 +443,11 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, 
         if buf.len() > 32 * 1024 {
             return None;
         }
+        let n = stream.read(&mut chunk).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
     }
     let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
     let mut lines = head.lines();
@@ -370,6 +455,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, 
     let mut parts = req_line.split_whitespace();
     let method = parts.next()?.to_uppercase();
     let full_path = parts.next()?.to_string();
+    let version = parts.next().unwrap_or("HTTP/1.1");
     let (path, query) = match full_path.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (full_path, String::new()),
@@ -379,6 +465,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, 
     let mut origin = String::new();
     let mut token = String::new();
     let mut content_len = 0usize;
+    let mut conn_hdr = String::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let kl = k.trim().to_ascii_lowercase();
@@ -388,12 +475,18 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, 
                 "origin" => origin = val.to_string(),
                 "x-pl-token" => token = val.to_string(),
                 "content-length" => content_len = val.parse().unwrap_or(0).min(128 * 1024),
+                "connection" => conn_hdr = val.to_ascii_lowercase(),
                 _ => {}
             }
         }
     }
+    let keep_alive = if version == "HTTP/1.0" {
+        conn_hdr.contains("keep-alive")
+    } else {
+        !conn_hdr.contains("close")
+    };
 
-    let mut body = buf[header_end..].to_vec();
+    let mut body = buf.split_off(header_end);
     while body.len() < content_len {
         let to_read = (content_len - body.len()).min(chunk.len());
         let n = stream.read(&mut chunk[..to_read]).ok()?;
@@ -402,8 +495,11 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, 
         }
         body.extend_from_slice(&chunk[..n]);
     }
+    if body.len() > content_len {
+        *leftover = body.split_off(content_len);
+    }
     let body_str = String::from_utf8_lossy(&body[..body.len().min(content_len)]).into_owned();
-    Some((method, path, query, host, origin, format!("{token}\0{body_str}")))
+    Some((method, path, query, host, origin, format!("{token}\0{body_str}"), keep_alive))
 }
 
 fn valid_loopback_host(host: &str, port: u16) -> bool {
@@ -430,49 +526,77 @@ fn query_token(query: &str) -> Option<&str> {
     None
 }
 
-fn handle_client(mut stream: TcpStream, st: &PanelState) {
-    let Some((method, path, query, host, origin, tok_body)) = read_http_request(&mut stream) else {
-        return;
-    };
+fn handle_client(mut stream: TcpStream, st: &Arc<PanelState>) {
+    let mut leftover = Vec::new();
+    for _ in 0..128 {
+        if st.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Some((method, path, query, host, origin, tok_body, keep_alive)) =
+            read_http_request(&mut stream, &mut leftover)
+        else {
+            return;
+        };
+        let keep = keep_alive && !st.stop.load(Ordering::Acquire);
+        if !handle_single_request(&mut stream, st, &method, &path, &query, &host, &origin, &tok_body, keep)
+            || !keep
+        {
+            return;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_single_request(
+    stream: &mut TcpStream,
+    st: &Arc<PanelState>,
+    method: &str,
+    path: &str,
+    query: &str,
+    host: &str,
+    origin: &str,
+    tok_body: &str,
+    keep_alive: bool,
+) -> bool {
     let port = st.port.load(Ordering::Acquire);
-    if !valid_loopback_host(&host, port) || !valid_loopback_origin(&origin, port) {
-        send_json(&mut stream, "403 Forbidden", json!({"ok": false, "error": "Forbidden host/origin"}));
-        return;
+    if !valid_loopback_host(host, port) || !valid_loopback_origin(origin, port) {
+        send_json(stream, "403 Forbidden", json!({"ok": false, "error": "Forbidden host/origin"}), false);
+        return false;
     }
     let (hdr_token, body) = tok_body.split_once('\0').unwrap_or(("", ""));
     let supplied_tok = if !hdr_token.is_empty() {
         hdr_token
     } else {
-        query_token(&query).unwrap_or("")
+        query_token(query).unwrap_or("")
     };
 
     // Static assets (GET only, no token required for font loads)
     if method == "GET" {
-        match path.as_str() {
+        match path {
             "/" => {
                 st.last_ping_ms.store(telemetry::uptime_ms().max(1), Ordering::Relaxed);
                 st.close_requested_ms.store(0, Ordering::Relaxed);
                 let html = UI_HTML.replace("__PL_TOKEN__", &st.token);
-                send_resp(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
-                return;
+                send_resp(stream, "200 OK", "text/html; charset=utf-8", html.as_bytes(), keep_alive);
+                return keep_alive;
             }
-            "/favicon.ico" => return send_resp(&mut stream, "200 OK", "image/x-icon", APP_ICO),
-            "/icon.png" => return send_resp(&mut stream, "200 OK", "image/png", APP_ICON_PNG),
-            "/manifest.webmanifest" => return send_resp(&mut stream, "200 OK", "application/manifest+json", WEB_MANIFEST),
-            "/fonts/sarabun-400-thai.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_400_TH),
-            "/fonts/sarabun-400-latin.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_400_LA),
-            "/fonts/sarabun-600-thai.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_600_TH),
-            "/fonts/sarabun-600-latin.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_600_LA),
-            "/fonts/sarabun-700-thai.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_700_TH),
-            "/fonts/sarabun-700-latin.woff2" => return send_resp(&mut stream, "200 OK", "font/woff2", F_700_LA),
+            "/favicon.ico" => { send_static(stream, "image/x-icon", APP_ICO, keep_alive); return keep_alive; }
+            "/icon.png" => { send_static(stream, "image/png", APP_ICON_PNG, keep_alive); return keep_alive; }
+            "/manifest.webmanifest" => { send_static(stream, "application/manifest+json", WEB_MANIFEST, keep_alive); return keep_alive; }
+            "/fonts/sarabun-400-thai.woff2" => { send_static(stream, "font/woff2", F_400_TH, keep_alive); return keep_alive; }
+            "/fonts/sarabun-400-latin.woff2" => { send_static(stream, "font/woff2", F_400_LA, keep_alive); return keep_alive; }
+            "/fonts/sarabun-600-thai.woff2" => { send_static(stream, "font/woff2", F_600_TH, keep_alive); return keep_alive; }
+            "/fonts/sarabun-600-latin.woff2" => { send_static(stream, "font/woff2", F_600_LA, keep_alive); return keep_alive; }
+            "/fonts/sarabun-700-thai.woff2" => { send_static(stream, "font/woff2", F_700_TH, keep_alive); return keep_alive; }
+            "/fonts/sarabun-700-latin.woff2" => { send_static(stream, "font/woff2", F_700_LA, keep_alive); return keep_alive; }
             _ => {}
         }
     }
 
     // All API routes require the CSPRNG session token!
     if supplied_tok != st.token {
-        send_json(&mut stream, "403 Forbidden", json!({"ok": false, "error": "Invalid session token"}));
-        return;
+        send_json(stream, "403 Forbidden", json!({"ok": false, "error": "Invalid session token"}), false);
+        return false;
     }
 
     st.last_ping_ms.store(telemetry::uptime_ms().max(1), Ordering::Relaxed);
@@ -480,13 +604,14 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
         st.close_requested_ms.store(0, Ordering::Relaxed);
     }
 
-    match (method.as_str(), path.as_str()) {
+    match (method, path) {
         ("GET", "/api/state") => {
             let (audio, video) = telemetry::snapshot_sources();
             let returns = telemetry::snapshot_return_filters();
             let disc = telemetry::get_discovered_sender();
             let bridge = control_bridge::bridge_ui_snapshot();
-            let scene_h = crate::inspect_obs_scene_health();
+            // Zero-stall cached snapshot (refreshed asynchronously off the HTTP thread).
+            let scene_h = get_cached_scene_health(st);
             let preflight: Vec<_> = crate::run_obs_preflight_summary_with_health(Some(scene_h.clone()))
                 .into_iter()
                 .map(|c| json!({"label": c.name, "status": c.severity, "detail": c.detail}))
@@ -508,7 +633,7 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                 u64::MAX
             };
             send_json(
-                &mut stream,
+                stream,
                 "200 OK",
                 json!({
                     "ok": true,
@@ -520,7 +645,7 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                     "discovery_error": telemetry::get_discovery_error(),
                     "obs_exe_path": telemetry::host_exe_path().map(|p| p.display().to_string()).unwrap_or_default(),
                     "web_port": if disc.web_port > 0 { disc.web_port } else { pulselink_proto::DEFAULT_WEB_PORT },
-                    "link_type": telemetry::detect_obs_link_type(),
+                    "link_type": telemetry::cached_obs_link_type(),
                     "moonlight_conflict": scene_h.moonlight_found && scene_h.moonlight_audio_enabled,
                     "moonlight_video_risk": scene_h.moonlight_video_possible && video.iter().any(|v|
                         v.is_screen && v.connected && v.frames_total > 0 &&
@@ -550,12 +675,14 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                     },
                     "prefs": prefs,
                 }),
+                keep_alive,
             );
         }
-        ("POST", "/api/ping") => send_json(&mut stream, "200 OK", json!({"ok": true})),
+        ("POST", "/api/ping") => send_json(stream, "200 OK", json!({"ok": true}), keep_alive),
         ("POST", "/api/close") => {
             st.close_requested_ms.store(telemetry::uptime_ms().max(1), Ordering::Relaxed);
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), false);
+            return false;
         }
         ("POST", "/api/prefs") => {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
@@ -579,7 +706,7 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                 }
                 save_prefs(&p);
             }
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), keep_alive);
         }
         ("POST", "/api/manual_ip") => {
             let ip = serde_json::from_str::<serde_json::Value>(body)
@@ -587,8 +714,8 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                 .and_then(|v| v["ip"].as_str().map(|s| s.trim().to_string()))
                 .unwrap_or_default();
             if !ip.is_empty() && !ip.eq_ignore_ascii_case("auto") && ip.parse::<std::net::Ipv4Addr>().is_err() {
-                send_json(&mut stream, "400 Bad Request", json!({"ok": false, "error": "Invalid IPv4 address"}));
-                return;
+                send_json(stream, "400 Bad Request", json!({"ok": false, "error": "Invalid IPv4 address"}), keep_alive);
+                return keep_alive;
             }
             let norm = if ip.eq_ignore_ascii_case("auto") { String::new() } else { ip };
             // Unified override: actually drives OBS audio/video sources without poisoning LAN discovery age!
@@ -598,7 +725,7 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                 p.manual_ip = norm.clone();
                 save_prefs(&p);
             }
-            send_json(&mut stream, "200 OK", json!({"ok": true, "manual_ip": norm}));
+            send_json(stream, "200 OK", json!({"ok": true, "manual_ip": norm}), keep_alive);
         }
         ("POST", "/api/setup") => {
             let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -614,29 +741,33 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
             }
             match crate::run_one_click_auto_setup(inc_m, inc_c, vod_t2) {
                 Ok(rep) => {
+                    invalidate_scene_health(st);
                     let summary = format!("Created {} · Skipped {}", rep.created.len(), rep.skipped.len());
-                    send_json(&mut stream, "200 OK", json!({"ok": true, "summary": summary, "created": rep.created, "skipped": rep.skipped}));
+                    send_json(stream, "200 OK", json!({"ok": true, "summary": summary, "created": rep.created, "skipped": rep.skipped}), keep_alive);
                 }
-                Err(e) => send_json(&mut stream, "500 Internal Server Error", json!({"ok": false, "error": e})),
+                Err(e) => send_json(stream, "500 Internal Server Error", json!({"ok": false, "error": e}), keep_alive),
             }
         }
         ("POST", "/api/cleanup") => match crate::cleanup_duplicate_pulselune_sources() {
-            Ok(n) => send_json(&mut stream, "200 OK", json!({"ok": true, "removed": n, "summary": format!("Removed {n} duplicate source(s)")})),
-            Err(e) => send_json(&mut stream, "500 Internal Server Error", json!({"ok": false, "error": e})),
+            Ok(n) => {
+                invalidate_scene_health(st);
+                send_json(stream, "200 OK", json!({"ok": true, "removed": n, "summary": format!("Removed {n} duplicate source(s)")}), keep_alive);
+            }
+            Err(e) => send_json(stream, "500 Internal Server Error", json!({"ok": false, "error": e}), keep_alive),
         },
         ("POST", "/api/test_tone") => {
             let id = serde_json::from_str::<serde_json::Value>(body)
                 .ok()
                 .and_then(|v| v["id"].as_u64());
             let count = telemetry::trigger_test_tone(id);
-            send_json(&mut stream, "200 OK", json!({"ok": true, "count": count}));
+            send_json(stream, "200 OK", json!({"ok": true, "count": count}), keep_alive);
         }
         ("POST", "/api/sync") => {
             let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
             let id = v["id"].as_u64();
             let ms = v["offset_ms"].as_i64().unwrap_or(0).clamp(-500, 500);
             let n = crate::apply_sync_offset_ms(id, ms);
-            send_json(&mut stream, "200 OK", json!({"ok": true, "updated": n}));
+            send_json(stream, "200 OK", json!({"ok": true, "updated": n}), keep_alive);
         }
         ("POST", "/api/voicefx") => {
             let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -647,18 +778,18 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
             if let Some(b) = v["hpf_enabled"].as_bool() { cfg.hpf_enabled = b; }
             if let Some(b) = v["comp_enabled"].as_bool() { cfg.comp_enabled = b; }
             crate::set_stream_voice_fx_config(cfg);
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), keep_alive);
         }
         ("POST", "/api/bridge/pin") => match control_bridge::generate_pairing_pin() {
-            Ok(pin) => send_json(&mut stream, "200 OK", json!({"ok": true, "pin": pin})),
+            Ok(pin) => send_json(stream, "200 OK", json!({"ok": true, "pin": pin}), keep_alive),
             Err(e) if e.contains("not listening") || e.contains("bind failed") => {
-                send_json(&mut stream, "503 Service Unavailable", json!({"ok": false, "error": e}))
+                send_json(stream, "503 Service Unavailable", json!({"ok": false, "error": e}), keep_alive)
             }
-            Err(e) => send_json(&mut stream, "429 Too Many Requests", json!({"ok": false, "error": e})),
+            Err(e) => send_json(stream, "429 Too Many Requests", json!({"ok": false, "error": e}), keep_alive),
         },
         ("POST", "/api/bridge/revoke") => {
             control_bridge::revoke_pairing();
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), keep_alive);
         }
         ("POST", "/api/diagnostics") => {
             let full = serde_json::from_str::<serde_json::Value>(body)
@@ -669,10 +800,10 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
             telemetry::record_diagnostic_history(&rep);
             let txt = format_diag_report(&rep, full);
             *st.last_diag.lock().unwrap_or_else(|e| e.into_inner()) = Some(rep.clone());
-            send_json(&mut stream, "200 OK", json!({"ok": true, "report": rep, "report_text": txt}));
+            send_json(stream, "200 OK", json!({"ok": true, "report": rep, "report_text": txt}), keep_alive);
         }
         ("GET", "/api/timeline") => {
-            send_json(&mut stream, "200 OK", json!({"ok": true, "json": telemetry::export_timeline_json()}));
+            send_json(stream, "200 OK", json!({"ok": true, "json": telemetry::export_timeline_json()}), keep_alive);
         }
         ("POST", "/api/history/toggle") => {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
@@ -683,30 +814,34 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                     let _ = telemetry::set_diagnostic_loss_warning_threshold(th as f32);
                 }
             }
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), keep_alive);
         }
         ("POST", "/api/history/clear") => {
             let _ = telemetry::clear_diagnostic_history();
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), keep_alive);
         }
         ("POST", "/api/update/check") => {
             updater::check_for_updates_async();
-            send_json(&mut stream, "200 OK", json!({"ok": true}));
+            send_json(stream, "200 OK", json!({"ok": true}), keep_alive);
         }
         ("POST", "/api/update/apply") => match updater::download_and_apply_update_async() {
-            Ok(()) => send_json(&mut stream, "200 OK", json!({"ok": true})),
-            Err(e) => send_json(&mut stream, "400 Bad Request", json!({"ok": false, "error": e})),
+            Ok(()) => send_json(stream, "200 OK", json!({"ok": true}), keep_alive),
+            Err(e) => send_json(stream, "400 Bad Request", json!({"ok": false, "error": e}), keep_alive),
         },
         ("POST", "/api/replay_save") => match crate::trigger_save_replay() {
-            Ok(msg) => send_json(&mut stream, "200 OK", json!({"ok": true, "message": msg})),
-            Err(e) => send_json(&mut stream, "400 Bad Request", json!({"ok": false, "error": e})),
+            Ok(msg) => send_json(stream, "200 OK", json!({"ok": true, "message": msg}), keep_alive),
+            Err(e) => send_json(stream, "400 Bad Request", json!({"ok": false, "error": e}), keep_alive),
         },
         ("POST", "/api/panic_brb") => match crate::trigger_panic_brb() {
-            Ok(o) => send_json(&mut stream, "200 OK", json!({"ok": true, "outcome": o})),
-            Err(e) => send_json(&mut stream, "500 Internal Server Error", json!({"ok": false, "error": e})),
+            Ok(o) => {
+                invalidate_scene_health(st);
+                send_json(stream, "200 OK", json!({"ok": true, "outcome": o}), keep_alive);
+            }
+            Err(e) => send_json(stream, "500 Internal Server Error", json!({"ok": false, "error": e}), keep_alive),
         },
-        _ => send_json(&mut stream, "404 Not Found", json!({"ok": false, "error": "Not found"})),
+        _ => send_json(stream, "404 Not Found", json!({"ok": false, "error": "Not found"}), keep_alive),
     }
+    keep_alive
 }
 
 fn format_diag_report(rep: &telemetry::DiagnosticsReport, full: bool) -> String {
@@ -790,6 +925,8 @@ mod tests {
             token: "deadbeef01234567".into(),
             prefs: Mutex::new(UiPrefs::default()),
             last_diag: Mutex::new(None),
+            cached_health: Mutex::new((None, 0)),
+            health_refreshing: AtomicBool::new(false),
             worker: Mutex::new(None),
         });
         let st_run = st.clone();
@@ -830,7 +967,21 @@ mod tests {
             port,
             &format!("GET /manifest.webmanifest HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
         );
-        assert!(r_mf.starts_with("HTTP/1.1 200") && r_mf.contains("PulseLune OBS"), "manifest route failed");
+        assert!(r_mf.starts_with("HTTP/1.1 200") && r_mf.contains("PulseLune OBS") && r_mf.contains("max-age=86400"), "manifest route failed");
+
+        // Verify HTTP/1.1 keep-alive serves multiple requests over a single TCP socket.
+        {
+            let mut ka = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            ka.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let req1 = format!("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-PL-Token: deadbeef01234567\r\n\r\n");
+            let req2 = format!("POST /api/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-PL-Token: deadbeef01234567\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+            ka.write_all(req1.as_bytes()).unwrap();
+            ka.write_all(req2.as_bytes()).unwrap();
+            let mut both = String::new();
+            ka.read_to_string(&mut both).unwrap();
+            assert_eq!(both.matches("HTTP/1.1 200 OK").count(), 2, "expected 2 keep-alive responses: {both}");
+            assert!(both.contains("Connection: keep-alive"));
+        }
 
         st.stop.store(true, Ordering::Release);
         let _ = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(80));

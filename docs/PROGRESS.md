@@ -714,3 +714,14 @@
 - ผลตรวจจริง (stream PC i5-12500H / Intel UHD / Win11 Build 26200): `check_ui_v410.py` PASS (`index.html` 45, `deck.html` 30, `tools_ui.html` 10 symbols), `cargo test --workspace --offline` PASS (0 failed, 0 warnings), `scripts/build.ps1` + Inno Setup `6.7.3` PASS (`3.453 s`, 0 warnings), `test-obs.py` PASS (`libobs 33.0.3`, 4/4 `v4.1.0`, `Clean shutdown`), `test-stream-smoothness.py --preview --ui --logs --check-update` PASS (`js_errors: []`, `gpu_path: true`, `idle 0.0% CPU`)
 - ข้อจำกัด: ยังไม่ได้ทดสอบมือถือจริงบน LAN และยังไม่ได้ทดสอบเปิดโปรแกรม/Twitch chat ข้าม 2 เครื่องจริง; Rollback ใช้ `v4.0.12`
 - ขั้นต่อไป: commit + tag `v4.1.0` + push + publish GitHub Release และเสนออัปเดต DLL ฝั่ง OBS ในเครื่องผ่าน UAC
+
+## 2026-12-29 · 3.25 · อัปเดตปลั๊กอิน OBS ในเครื่องเป็น `v4.1.0` ผ่าน UAC · เสร็จสมบูรณ์
+- สำรอง `v4.0.12` (`95a03167501553de8ed4a35a61683f8d7b942ea8c499718fc343e27b15313e66`) ไว้ที่ `dist/backups/phase-3.25-obs-plugin/pulselune-obs.dll`
+- ติดตั้ง `dist/stage/obs/pulselune-obs.dll` → `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`EXIT_CODE=0`, `MATCH=True`, SHA-256 `49aa433986ac0f8db2bd85a4c32668bae5d62ca6d06e4d06988d7800b2a93880`)
+- หมายเหตุ: `obs64.exe` ไม่ได้รันอยู่ขณะอัปเดต · พร้อมเปิด OBS Studio ใช้งาน `v4.1.0` ได้ทันที
+
+## 2026-12-29 · 3.26 · เร่งความเร็วและความลื่นหน้าต่างปลั๊กอิน OBS (`v4.1.1`) · implemented / tested ในเครื่อง
+- ปัญหาที่แก้: `/api/state` บล็อก Qt UI thread (`inspect_obs_scene_health`), เรียก Win32 `detect_obs_link_type` ทุกรอบ, `Connection: close` + `no-store` บนฟอนต์/ไอคอน 8 ไฟล์, `WouldBlock` sleep `10 ms`, เปิด Edge ซ้ำเมื่อกดเมนูซ้ำ, DOM thrashing ใน `tools_ui.html`
+- ไฟล์ที่เปลี่ยน: `telemetry.rs`, `tools_panel.rs`, `tools_ui.html`, `ui/index.html`, 4 `Cargo.toml`s, `Cargo.lock`, `installer/PulseLune.iss`
+- ผลตรวจจริง: `check_ui_v410.py` PASS, `cargo test -p pulselink-obs --offline` 42 passed / 0 failed / 1 ignored / 0 warnings, `scripts/build.ps1` + Inno `6.7.3` PASS (`3.485 s`, 0 warnings)
+- Rollback: ใช้ `v4.1.0`

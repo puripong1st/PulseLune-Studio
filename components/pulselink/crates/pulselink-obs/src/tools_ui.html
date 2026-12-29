@@ -416,7 +416,7 @@ pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(
 const TOKEN = document.querySelector('meta[name="pl-token"]')?.content || "";
 const $ = id => document.getElementById(id);
 let lang = "th", activeTab = "overview", lastState = null, pollTimer = null, busy = false;
-let pinText = "", lastReport = "";
+let pinText = "", lastReport = "", lastPreflightSig = "", lastVideoSig = "", lastAudioSig = "", lastSparkSig = "";
 
 const I18N = {
   th: {
@@ -484,6 +484,7 @@ function applyLang() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-t]").forEach(el => { el.textContent = tr(el.dataset.t); });
   $("langBtn").textContent = lang === "th" ? "TH | EN" : "EN | TH";
+  lastPreflightSig = lastVideoSig = lastAudioSig = lastSparkSig = "";
 }
 
 function setStatus(msg, kind = "") {
@@ -662,20 +663,24 @@ function render(s) {
   const liveAudio = (s.audio || []).filter(a => a.active).length;
   $("srcCountBadge").textContent = `${totalSrc} ${lang === "th" ? "sources" : "sources"} (${liveAudio} live)`;
 
-  const pl = $("preflightList");
-  pl.replaceChildren();
   const checks = s.preflight || [];
-  if (!checks.length) {
-    const d = document.createElement("div"); d.className = "hint"; d.textContent = "—"; pl.append(d);
-  } else {
-    for (const c of checks) {
-      const row = document.createElement("div"); row.className = "check-item";
-      const sp = document.createElement("span");
-      sp.textContent = (PREFLIGHT_LABELS[c.label] && PREFLIGHT_LABELS[c.label][lang]) || c.label;
-      const b = document.createElement("span");
-      b.className = "badge " + (c.status === "ok" ? "ok" : c.status === "warn" ? "warn" : "err");
-      b.textContent = c.detail;
-      row.append(sp, b); pl.append(row);
+  const pfSig = JSON.stringify([lang, checks]);
+  if (pfSig !== lastPreflightSig) {
+    lastPreflightSig = pfSig;
+    const pl = $("preflightList");
+    pl.replaceChildren();
+    if (!checks.length) {
+      const d = document.createElement("div"); d.className = "hint"; d.textContent = "—"; pl.append(d);
+    } else {
+      for (const c of checks) {
+        const row = document.createElement("div"); row.className = "check-item";
+        const sp = document.createElement("span");
+        sp.textContent = (PREFLIGHT_LABELS[c.label] && PREFLIGHT_LABELS[c.label][lang]) || c.label;
+        const b = document.createElement("span");
+        b.className = "badge " + (c.status === "ok" ? "ok" : c.status === "warn" ? "warn" : "err");
+        b.textContent = c.detail;
+        row.append(sp, b); pl.append(row);
+      }
     }
   }
 
@@ -693,52 +698,63 @@ function render(s) {
     hp.hidden = true;
   }
 
-  // Video cards (Screen & Camera strictly separated!)
-  const vc = $("videoCards");
-  vc.replaceChildren();
-  if (!vids.length) {
-    const p = document.createElement("div"); p.className = "panel hint";
-    p.textContent = lang === "th" ? "ยังไม่มี PulseLune Screen / Camera Receiver ใน OBS — กด Auto-Setup ในหน้าภาพรวม" : "No PulseLune Screen / Camera Receiver in OBS yet — click Auto-Setup on Overview";
-    vc.append(p);
-  } else {
-    for (const v of vids) {
-      const card = document.createElement("div"); card.className = "panel stack";
-      const name = v.is_screen ? "PulseLune Screen Receiver" : "PulseLune Camera Receiver";
-      const stCls = v.connected ? "ok" : v.visible ? "warn" : "";
-      const stTxt = v.connected ? "LIVE" : v.visible ? (lang === "th" ? "รอภาพ" : "Waiting") : (lang === "th" ? "ซ่อน (LED OFF)" : "Hidden (LED OFF)");
-      const decBadge = v.is_hw_decoder ? `<span class="badge ok">HW GPU</span>` : `<span class="badge warn">SW CPU</span>`;
-      const avgMs = ((v.frame_interval_avg_us || 0) / 1000).toFixed(1);
-      const maxNum = (v.frame_interval_max_us || 0) / 1000;
-      const maxMs = maxNum.toFixed(1);
-      const decMs = ((v.decode_us || 0) / 1000).toFixed(2);
-      const targetMs = v.fps > 1 ? 1000 / v.fps : 16.7;
-      const isJpeg = String(v.codec || "").toUpperCase() === "JPEG";
-      const paceBadge = !v.connected ? "" : (isJpeg || !v.is_hw_decoder) ? `<span class="badge err">${lang === "th" ? "ช้า (SW)" : "Slow (SW)"}</span>` : (v.fps || 0) < 28 ? `<span class="badge warn">${lang === "th" ? "FPS ต่ำ" : "Low FPS"}</span>` : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
-      const errLine = v.last_error ? `<p class="hint" style="color:var(--warn-text)">${esc(v.last_error)}</p>` : "";
-      card.innerHTML = `<div class="panel-head"><h2>${esc(name)}</h2><div class="row">${paceBadge}<span class="badge sky">${esc(v.transport)}</span><span class="badge">${esc(v.codec)}</span>${decBadge}<span class="badge ${stCls}">${esc(stTxt)}</span></div></div>
-      ${errLine}
-      <div class="grid-4">
-        <div class="stat-tile"><span>Resolution</span><b class="num">${v.width || 0}×${v.height || 0}</b></div>
-        <div class="stat-tile"><span>FPS</span><b class="num">${(v.fps || 0).toFixed(1)} fps</b></div>
-        <div class="stat-tile"><span>Bitrate</span><b class="num">${((v.bitrate_kbps || 0)/1000).toFixed(1)} Mbps</b></div>
-        <div class="stat-tile"><span>Decode Time</span><b class="num">${decMs} ms</b></div>
-        <div class="stat-tile"><span>Frame Gap (Avg / Max)</span><b class="num">${avgMs} / ${maxMs} ms</b></div>
-        <div class="stat-tile"><span>FEC Recovered</span><b class="num">${v.udp_fec_recovered || 0}</b></div>
-        <div class="stat-tile"><span>PLI Sent</span><b class="num">${v.pli_sent || 0}</b></div>
-        <div class="stat-tile"><span>Dropped / Drain</span><b class="num">${v.dropped_frames || 0} / ${v.drain_dropped || 0}</b></div>
-      </div>`;
-      vc.append(card);
+  // Video cards (Screen & Camera strictly separated! Skip DOM rebuild when unchanged.)
+  const vidSig = JSON.stringify([lang, vids]);
+  if (vidSig !== lastVideoSig) {
+    lastVideoSig = vidSig;
+    const vc = $("videoCards");
+    vc.replaceChildren();
+    if (!vids.length) {
+      const p = document.createElement("div"); p.className = "panel hint";
+      p.textContent = lang === "th" ? "ยังไม่มี PulseLune Screen / Camera Receiver ใน OBS — กด Auto-Setup ในหน้าภาพรวม" : "No PulseLune Screen / Camera Receiver in OBS yet — click Auto-Setup on Overview";
+      vc.append(p);
+    } else {
+      for (const v of vids) {
+        const card = document.createElement("div"); card.className = "panel stack";
+        const name = v.is_screen ? "PulseLune Screen Receiver" : "PulseLune Camera Receiver";
+        const stCls = v.connected ? "ok" : v.visible ? "warn" : "";
+        const stTxt = v.connected ? "LIVE" : v.visible ? (lang === "th" ? "รอภาพ" : "Waiting") : (lang === "th" ? "ซ่อน (LED OFF)" : "Hidden (LED OFF)");
+        const decBadge = v.is_hw_decoder ? `<span class="badge ok">HW GPU</span>` : `<span class="badge warn">SW CPU</span>`;
+        const avgMs = ((v.frame_interval_avg_us || 0) / 1000).toFixed(1);
+        const maxNum = (v.frame_interval_max_us || 0) / 1000;
+        const maxMs = maxNum.toFixed(1);
+        const decMs = ((v.decode_us || 0) / 1000).toFixed(2);
+        const targetMs = v.fps > 1 ? 1000 / v.fps : 16.7;
+        const isJpeg = String(v.codec || "").toUpperCase() === "JPEG";
+        const paceBadge = !v.connected ? "" : (isJpeg || !v.is_hw_decoder) ? `<span class="badge err">${lang === "th" ? "ช้า (SW)" : "Slow (SW)"}</span>` : (v.fps || 0) < 28 ? `<span class="badge warn">${lang === "th" ? "FPS ต่ำ" : "Low FPS"}</span>` : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
+        const errLine = v.last_error ? `<p class="hint" style="color:var(--warn-text)">${esc(v.last_error)}</p>` : "";
+        card.innerHTML = `<div class="panel-head"><h2>${esc(name)}</h2><div class="row">${paceBadge}<span class="badge sky">${esc(v.transport)}</span><span class="badge">${esc(v.codec)}</span>${decBadge}<span class="badge ${stCls}">${esc(stTxt)}</span></div></div>
+        ${errLine}
+        <div class="grid-4">
+          <div class="stat-tile"><span>Resolution</span><b class="num">${v.width || 0}×${v.height || 0}</b></div>
+          <div class="stat-tile"><span>FPS</span><b class="num">${(v.fps || 0).toFixed(1)} fps</b></div>
+          <div class="stat-tile"><span>Bitrate</span><b class="num">${((v.bitrate_kbps || 0)/1000).toFixed(1)} Mbps</b></div>
+          <div class="stat-tile"><span>Decode Time</span><b class="num">${decMs} ms</b></div>
+          <div class="stat-tile"><span>Frame Gap (Avg / Max)</span><b class="num">${avgMs} / ${maxMs} ms</b></div>
+          <div class="stat-tile"><span>FEC Recovered</span><b class="num">${v.udp_fec_recovered || 0}</b></div>
+          <div class="stat-tile"><span>PLI Sent</span><b class="num">${v.pli_sent || 0}</b></div>
+          <div class="stat-tile"><span>Dropped / Drain</span><b class="num">${v.dropped_frames || 0} / ${v.drain_dropped || 0}</b></div>
+        </div>`;
+        vc.append(card);
+      }
     }
   }
-  if (activeTab === "video") drawSpark(s.video_history || []);
+  if (activeTab === "video") {
+    const vh = s.video_history || [];
+    const lastPt = vh.length ? vh[vh.length - 1] : null;
+    const spSig = `${lang}|${vh.length}|${lastPt ? `${lastPt.fps}|${lastPt.decode_ms}|${lastPt.max_gap_ms}` : ""}`;
+    if (spSig !== lastSparkSig) { lastSparkSig = spSig; drawSpark(vh); }
+  }
 
-  // Audio buses (ALL sources shown — skip DOM replacement while user is editing a Sync Offset input!)
+  // Audio buses (ALL sources shown — skip DOM replacement when unchanged or editing Sync Offset!)
   const editingSync = !!document.activeElement?.closest("#audioList .sync-in");
-  if (!editingSync) {
+  const auds = s.audio || [];
+  const rets = s.returns || [];
+  const audSig = JSON.stringify([lang, auds, rets]);
+  if (!editingSync && audSig !== lastAudioSig) {
+    lastAudioSig = audSig;
     const al = $("audioList");
     al.replaceChildren();
-    const auds = s.audio || [];
-    const rets = s.returns || [];
     if (!auds.length && !rets.length) {
       const p = document.createElement("div"); p.className = "panel hint";
       p.textContent = lang === "th" ? "ยังไม่มี PulseLune Audio Receiver ใน OBS — กด Auto-Setup ในหน้าภาพรวม" : "No PulseLune Audio Receiver in OBS yet — click Auto-Setup on Overview";

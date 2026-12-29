@@ -69,4 +69,6 @@
 
 [3.24 OBS FPS Sync & Badge Fix](3.24-obs-fps-sync-and-badge-fix.md) — `v4.0.12` Released & local OBS DLL updated (`95a03167...`)
 
-[3.25 Deck 4-Tab, 3-Col Visual Editor, Apps & Chat](3.25-deck-editor-apps-and-chat.md) — `v4.1.0` ผ่านในเครื่อง (JS/SVG, tests, Inno `6.7.3`, `libobs 33.0.3` 4/4, live E2E) · กำลังเผยแพร่ Release
+[3.25 Deck 4-Tab, 3-Col Visual Editor, Apps & Chat](3.25-deck-editor-apps-and-chat.md) — `v4.1.0` Released & local OBS DLL updated (`49aa4339...`)
+
+[3.26 OBS Control Center Speed & Smoothness](3.26-obs-panel-snappiness.md) — `v4.1.1` ผ่านในเครื่อง (async health cache, HTTP/1.1 keep-alive, static font cache, window refocus, diffed DOM) · กำลังเผยแพร่ Release

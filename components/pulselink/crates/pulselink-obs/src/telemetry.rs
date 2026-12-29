@@ -46,17 +46,43 @@ pub fn detect_obs_link_type() -> &'static str {
 }
 
 static OBS_IS_WIFI_CACHE: AtomicBool = AtomicBool::new(false);
+static OBS_LINK_TYPE_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // 0=unknown, 1=lan, 2=wifi
 static OBS_LINK_LAST_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+
+fn refresh_obs_link_cache(now: u64) -> u8 {
+    OBS_LINK_LAST_CHECK_MS.store(now.max(1), Ordering::Relaxed);
+    let code = match detect_obs_link_type() {
+        "wifi" => 2,
+        "lan" => 1,
+        _ => 0,
+    };
+    OBS_LINK_TYPE_CACHE.store(code, Ordering::Relaxed);
+    OBS_IS_WIFI_CACHE.store(code == 2, Ordering::Relaxed);
+    code
+}
+
+/// Cached link type (`"wifi"`, `"lan"`, `"unknown"`), refreshed at most every 30s.
+pub fn cached_obs_link_type() -> &'static str {
+    let now = uptime_ms();
+    let last = OBS_LINK_LAST_CHECK_MS.load(Ordering::Relaxed);
+    let code = if last == 0 || now.saturating_sub(last) >= 30_000 {
+        refresh_obs_link_cache(now)
+    } else {
+        OBS_LINK_TYPE_CACHE.load(Ordering::Relaxed)
+    };
+    match code {
+        2 => "wifi",
+        1 => "lan",
+        _ => "unknown",
+    }
+}
 
 /// Cached check (refreshes at most every 30s -> 0% CPU in hot paths).
 pub fn is_obs_on_wifi() -> bool {
     let now = uptime_ms();
     let last = OBS_LINK_LAST_CHECK_MS.load(Ordering::Relaxed);
     if last == 0 || now.saturating_sub(last) >= 30_000 {
-        OBS_LINK_LAST_CHECK_MS.store(now.max(1), Ordering::Relaxed);
-        let wifi = detect_obs_link_type() == "wifi";
-        OBS_IS_WIFI_CACHE.store(wifi, Ordering::Relaxed);
-        return wifi;
+        return refresh_obs_link_cache(now) == 2;
     }
     OBS_IS_WIFI_CACHE.load(Ordering::Relaxed)
 }
