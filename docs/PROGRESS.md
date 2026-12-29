@@ -691,3 +691,10 @@
 - แก้ `win_rt.rs` (`WlanStreamingGuard` ปิด/คืน `background_scan_enabled = 2`), `nvenc.rs` (`vbvBufferSize` 1.5 เฟรม), `screen.rs` (Wi-Fi cap `18 Mbps`, ABR `0.80/0.45/+0.05@6`, dynamic keyframe pacing `75%`, PLI cooldown `500/250 ms`, accurate `over_budget`), `screen_zerocopy.rs` + `lib.rs` (exponential PLI backoff `350→1200 / 220→880 ms`, Wi-Fi `stale_limit 320 ms`, ลบ duplicate PLI spam).
 - ผลตรวจ (i5-12500H / Intel UHD / Win11 26200 / libobs 33.0.3): `cargo test --workspace --offline --locked --quiet` **154 passed, 0 failed, 4 ignored, 0 warnings**, Inno `6.7.3` `7.250 s`, `test-obs.py` **4/4 `v4.0.10`**, `test-stream-smoothness.py` **PASS** (`gpu_path=true, js_errors=[], idle 0.0324% CPU`).
 - Rollback: `v4.0.9`. รอทดสอบจริงสองเครื่อง 10–15 นาที.
+- **2026-12-29 (UAC install `v4.0.10` OBS plugin):** สำรอง `4.0.9` (`dist/backups/phase-3.22-obs-plugin/pulselune-obs.dll`), ติดตั้ง `4.0.10` ไปที่ `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`EXIT_CODE=0`, `MATCH=True`, SHA-256 `c6ef147f39e299da55cd1eb8205109fa270fc5e607fc5163d97ef55f246dbd70`).
+
+## 2026-12-29 — เฟส 3.23 (`v4.0.11`): GPU Zero-Copy Mouse Cursor Compositor
+- เพิ่ม `components/pulselink/crates/pulselink-studio/src/cursor.rs` (DXGI `GetFramePointerShape` ครบ `MONOCHROME`/`COLOR`/`MASKED_COLOR`, `GpuCursorRenderer` HLSL quad ผ่าน `d3dcompiler_47.dll`, CPU blend fallback).
+- เชื่อมเข้า `h264_mf.rs`, `nvenc.rs`, `screen.rs` (รวม cache `last_gpu_tex` ให้เมาส์ขยับลื่นแม้เดสก์ท็อปนิ่ง).
+- ผลตรวจ (i5-12500H / Intel UHD / Win11 26200 / libobs 33.0.3): `cargo test --workspace --offline --locked --quiet` **157 passed, 0 failed, 4 ignored, 0 warnings** (รวม real GPU blend test), Inno `6.7.3` `3.735 s`, `test-obs.py` **4/4 `v4.0.11`**, `test-stream-smoothness.py` **PASS** (`packets=2648, gpu_path=true, js_errors=[], idle 0.0% CPU`).
+- Rollback: `v4.0.10`.

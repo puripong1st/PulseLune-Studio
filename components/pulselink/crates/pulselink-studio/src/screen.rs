@@ -872,6 +872,9 @@ struct Capture {
     last_shield_count: u64,
     last_source_size: (u32, u32),
     video_support: bool,
+    cursor: crate::cursor::CursorState,
+    last_gpu_tex: Option<ID3D11Texture2D>,
+    last_gpu_size: (u32, u32),
 }
 
 enum FrameResult {
@@ -954,6 +957,9 @@ impl Capture {
                 last_shield_count: 0,
                 last_source_size: (0, 0),
                 video_support,
+                cursor: crate::cursor::CursorState::default(),
+                last_gpu_tex: None,
+                last_gpu_size: (0, 0),
             })
         }
     }
@@ -995,21 +1001,55 @@ impl Capture {
                     inc(&t.stats.merged, info.AccumulatedFrames.saturating_sub(1) as u64);
                 }
             }
-            // Skip cursor-only DXGI wakes (no desktop pixel change).
-            if info.LastPresentTime == 0 && info.AccumulatedFrames == 0 {
+            let mouse_changed = self.cursor.update_from_dxgi(&self.duplication, &info);
+            // Cursor-only DXGI wakes: keep cursor responsive over static desktops using cached GPU frame.
+            let is_cursor_only = info.LastPresentTime == 0 && info.AccumulatedFrames == 0;
+            if is_cursor_only {
                 if let Some(t) = monitor { inc(&t.stats.idle, 1); }
-                let _ = self.duplication.ReleaseFrame();
-                return Ok(FrameResult::NoDesktopUpdate);
+                if !mouse_changed || self.last_gpu_tex.is_none() {
+                    let _ = self.duplication.ReleaseFrame();
+                    return Ok(FrameResult::NoDesktopUpdate);
+                }
             }
             let res = (|| -> Result<FrameResult, String> {
-                let texture: ID3D11Texture2D = resource
-                    .ok_or("Empty desktop texture")?
-                    .cast()
-                    .map_err(|e| e.to_string())?;
+                let texture: ID3D11Texture2D = if is_cursor_only {
+                    self.last_gpu_tex.as_ref().ok_or("Missing cached desktop texture")?.clone()
+                } else {
+                    resource
+                        .ok_or("Empty desktop texture")?
+                        .cast()
+                        .map_err(|e| e.to_string())?
+                };
                 let mut desc = D3D11_TEXTURE2D_DESC::default();
                 texture.GetDesc(&mut desc);
                 if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
                     return Err("Non-BGRA DXGI texture".into());
+                }
+                if !is_cursor_only {
+                    if self.last_gpu_size != (desc.Width, desc.Height) {
+                        let cache_desc = D3D11_TEXTURE2D_DESC {
+                            Width: desc.Width,
+                            Height: desc.Height,
+                            MipLevels: 1,
+                            ArraySize: 1,
+                            Format: desc.Format,
+                            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                            Usage: D3D11_USAGE_DEFAULT,
+                            BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+                            CPUAccessFlags: 0,
+                            MiscFlags: 0,
+                        };
+                        let mut cached = None;
+                        if self.device.CreateTexture2D(&cache_desc, None, Some(&mut cached)).is_ok() {
+                            self.last_gpu_tex = cached;
+                            self.last_gpu_size = (desc.Width, desc.Height);
+                        }
+                    }
+                    if let Some(ref cached) = self.last_gpu_tex {
+                        if self.cursor.has_visible_cursor() {
+                            self.context.CopyResource(cached, &texture);
+                        }
+                    }
                 }
                 let (source_rect, eff_w, eff_h) = if let Some(cr) = crop {
                     let max_w = desc.Width.max(16);
@@ -1066,12 +1106,14 @@ impl Capture {
                 let (ow, oh) = scaled_size(eff_w as usize, eff_h as usize, cfg.max_width as usize);
                 trace.stage(vl::ENCODE);
                 let begin = Instant::now();
+                let cursor_ov = self.cursor.overlay();
                 let output = enc.encode_d3d11_texture_rect_masked(
                     &texture,
                     desc.Width,
                     desc.Height,
                     source_rect,
                     &self.mask_rects_scratch,
+                    cursor_ov.as_ref(),
                     out_nal,
                 );
                 trace.stats.encode.add(begin);
@@ -1174,6 +1216,7 @@ impl Capture {
                     inc(&t.stats.merged, info.AccumulatedFrames.saturating_sub(1) as u64);
                 }
             }
+            let _ = self.cursor.update_from_dxgi(&self.duplication, &info);
             // Skip cursor-only / uninitialized first-frame DXGI wakes (all-zero black surface).
             if info.LastPresentTime == 0 && info.AccumulatedFrames == 0 {
                 if let Some(t) = monitor { inc(&t.stats.idle, 1); }
@@ -1226,7 +1269,8 @@ impl Capture {
                     && w == cw
                     && h == ch
                     && cfg.privacy_masks.is_empty()
-                    && private_rects.is_empty();
+                    && private_rects.is_empty()
+                    && !self.cursor.has_visible_cursor();
                 let result: Result<(), String> = if mapped.pData.is_null()
                     || (mapped.RowPitch as usize) < sw * 4
                     || w > 3840
@@ -1322,6 +1366,11 @@ impl Capture {
                     }
                     if masks_hit > 0 {
                         PRIVACY_MASKS_APPLIED.fetch_add(masks_hit, Ordering::Relaxed);
+                    }
+                    if let Some(cur) = self.cursor.overlay() {
+                        if w as usize == cw && h as usize == ch {
+                            crate::cursor::blend_cursor_bgra(&mut self.pixels, fw, fh, cx as i32, cy as i32, &cur);
+                        }
                     }
                 }
 

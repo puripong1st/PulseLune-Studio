@@ -63,4 +63,6 @@
 
 [3.21 Direct NVENC & Stable FPS](3.21-nvenc-direct-and-stable-fps.md) — `v4.0.9` Released & RTX 3060 ยืนยัน `nvenc_d3d11` สำเร็จ (`enc 1.86–1.93 ms`, `60 FPS 59.7–60.6`)
 
-[3.22 Anti-Stall Wi-Fi & PLI Backoff](3.22-anti-stall-wifi-pli-backoff.md) — `v4.0.10` ผ่านในเครื่อง (154 tests, build, libobs 4/4, E2E/live) · กำลังเผยแพร่ Release และรอทดสอบสองเครื่อง 10–15 นาที
+[3.22 Anti-Stall Wi-Fi & PLI Backoff](3.22-anti-stall-wifi-pli-backoff.md) — `v4.0.10` Released & local OBS DLL updated
+
+[3.23 GPU Cursor Compositor](3.23-gpu-cursor-compositor.md) — `v4.0.11` ผ่านในเครื่อง (157 tests, build, libobs 4/4, E2E/live) · กำลังเผยแพร่ Release และรอทดสอบสองเครื่อง RTX 3060

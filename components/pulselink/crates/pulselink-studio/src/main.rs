@@ -6,6 +6,7 @@ mod audio_simulation;
 mod camera;
 mod companion;
 mod config;
+mod cursor;
 mod deck;
 mod encoder;
 mod h264_mf;

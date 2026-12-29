@@ -562,6 +562,7 @@ impl NvencEncoder {
         in_h: u32,
         source_rect: Option<RECT>,
         mask_rects: &[RECT],
+        cursor: Option<&crate::cursor::CursorOverlay<'_>>,
         out_nal: &mut Vec<u8>,
     ) -> Result<bool, String> {
         if self
@@ -583,7 +584,12 @@ impl NvencEncoder {
         }
         let conv = self.gpu_conv.as_mut().unwrap();
         conv.set_source_rect(source_rect);
-        let (nv12_tex, slot) = conv.convert_ex(bgra_tex, mask_rects, !mask_rects.is_empty())?;
+        let (nv12_tex, slot) = conv.convert_ex(
+            bgra_tex,
+            mask_rects,
+            cursor,
+            !mask_rects.is_empty() || cursor.is_some(),
+        )?;
 
         out_nal.clear();
         unsafe {

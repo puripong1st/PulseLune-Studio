@@ -1,7 +1,10 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## [สถานะล่าสุด 3.22](docs/phases/3.22-anti-stall-wifi-pli-backoff.md)
-2026-12-29 `v4.0.10` แก้กระตุกทุก 2–4 นาทีและ PLI/FEC storm: `WlanStreamingGuard` ปิด/คืน `wlan_intf_opcode_background_scan_enabled = 2`, OBS `screen_zerocopy.rs`+`lib.rs` เพิ่ม exponential PLI backoff (`350→700→1200 ms` Wi-Fi / `220→440→880 ms` LAN) + `stale_limit 320 ms` + ลบ PLI spam ระหว่างรอ IDR, Sender ลด Wi-Fi auto cap `28→18 Mbps` + ABR ไต่กลับช้า (`+0.05` / 6 clean windows) + dynamic keyframe pacing `75%` + PLI cooldown `500 ms` Wi-Fi + `vbvBufferSize` 1.5 เฟรม + แก้ false `over_budget`. ผ่านครบในเครื่อง (`154 passed, 0 failed, 4 ignored, 0 warnings`, Inno `6.7.3`, `libobs 33.0.3` 4/4 `v4.0.10`, live E2E `gpu_path: true, js_errors: [], idle 0.0324% CPU`). Setup SHA-256 `f46be9eeefdf7ce484059b82ba1916bb4105ade3cef60bd0302672aed56a395f`.
+## [สถานะล่าสุด 3.23](docs/phases/3.23-gpu-cursor-compositor.md)
+2026-12-29 `v4.0.11` คืนเมาส์ Cursor แบบ GPU zero-copy (`cursor.rs` — ดึง `GetFramePointerShape` ครบ `MONOCHROME`/`COLOR`/`MASKED_COLOR`, แคช `last_gpu_tex` ให้เมาส์ขยับลื่นแม้เดสก์ท็อปนิ่ง, HLSL quad 20 บรรทัด via `d3dcompiler_47.dll`, 0 deps ใหม่, CPU blend fallback). ผ่านครบในเครื่อง (`157 passed, 0 failed, 4 ignored, 0 warnings` รวม real GPU cursor pixel-blend test บน Intel UHD, Inno `6.7.3`, `libobs 33.0.3` 4/4 `v4.0.11`, live E2E `packets=2648, gpu_path=true, js_errors=[], idle 0.0% CPU`). Setup SHA-256 `a782ab0d1a0e20fe76f5f56050add4abac817593c332b6b2f5c6e71bf44567ed`.
+
+## [ประวัติ 3.22](docs/phases/3.22-anti-stall-wifi-pli-backoff.md)
+2026-12-29 `v4.0.10` แก้กระตุกทุก 2–4 นาทีและ PLI/FEC storm: `WlanStreamingGuard` ปิด/คืน `wlan_intf_opcode_background_scan_enabled = 2`, OBS `screen_zerocopy.rs`+`lib.rs` เพิ่ม exponential PLI backoff (`350→700→1200 ms` Wi-Fi / `220→440→880 ms` LAN) + `stale_limit 320 ms` + ลบ PLI spam ระหว่างรอ IDR, Sender ลด Wi-Fi auto cap `28→18 Mbps` + ABR ไต่กลับช้า (`+0.05` / 6 clean windows) + dynamic keyframe pacing `75%` + PLI cooldown `500 ms` Wi-Fi + `vbvBufferSize` 1.5 เฟรม + แก้ false `over_budget`. Released & local OBS DLL updated (`c6ef147f...`).
 
 ## [ประวัติ 3.21](docs/phases/3.21-nvenc-direct-and-stable-fps.md)
 2026-12-29 `v4.0.9` เพิ่ม Direct NVENC backend (`nvenc.rs`, dynamic load `nvEncodeAPI64.dll` ไม่ผ่าน MF/GRL เพื่อเลี่ยง `0xC00D715F` บน RTX 3060; ยืนยันบน RTX 3060 จริง `encoder_backend: "nvenc_d3d11", gpu_path: true, 60fps 59.7–60.6, enc 1.86–1.93 ms`).

@@ -259,6 +259,8 @@ pub(crate) struct GpuColorConverter {
     vp: ID3D11VideoProcessor,
     bgra_copy_ring: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView, Option<ID3D11RenderTargetView>)>,
     bgra_ring_idx: usize,
+    cursor_renderer: Option<crate::cursor::GpuCursorRenderer>,
+    cursor_init_failed: bool,
     nv12_ring: [ID3D11Texture2D; 8],
     ov_ring: [ID3D11VideoProcessorOutputView; 8],
     ring_idx: usize,
@@ -370,6 +372,8 @@ impl GpuColorConverter {
                 vp,
                 bgra_copy_ring: Vec::with_capacity(3),
                 bgra_ring_idx: 0,
+                cursor_renderer: None,
+                cursor_init_failed: false,
                 nv12_ring,
                 ov_ring,
                 ring_idx: 0,
@@ -414,6 +418,7 @@ impl GpuColorConverter {
         &mut self,
         bgra_tex: &ID3D11Texture2D,
         mask_rects: &[RECT],
+        cursor: Option<&crate::cursor::CursorOverlay<'_>>,
         force_copy: bool,
     ) -> Result<(ID3D11Texture2D, usize), String> {
         unsafe {
@@ -430,9 +435,10 @@ impl GpuColorConverter {
             let mut src_desc = D3D11_TEXTURE2D_DESC::default();
             bgra_tex.GetDesc(&mut src_desc);
 
-            // Transient direct input view when unmasked and caller owns the texture (never cached across frames!).
+            // Transient direct input view when unmasked and no cursor overlay (never cached across frames!).
             let direct_view: Option<ID3D11VideoProcessorInputView> = if !force_copy
                 && mask_rects.is_empty()
+                && cursor.is_none()
                 && (src_desc.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32) != 0
             {
                 let mut v = None;
@@ -500,6 +506,17 @@ impl GpuColorConverter {
                         .ok_or_else(|| "Missing RTV for GPU mask".to_string())?;
                     let obsidian: [f32; 4] = [7.0 / 255.0, 11.0 / 255.0, 18.0 / 255.0, 1.0];
                     ctx1.ClearView(rtv, &obsidian, Some(mask_rects));
+                }
+                if let (Some(cur), Some(rtv)) = (cursor, rtv_opt.as_ref()) {
+                    if self.cursor_renderer.is_none() && !self.cursor_init_failed {
+                        self.cursor_renderer = crate::cursor::GpuCursorRenderer::new(&self.device);
+                        if self.cursor_renderer.is_none() {
+                            self.cursor_init_failed = true;
+                        }
+                    }
+                    if let Some(ref mut cr) = self.cursor_renderer {
+                        cr.draw(&self.device, &self.context, rtv, cur);
+                    }
                 }
                 view.clone()
             };
@@ -1271,7 +1288,7 @@ impl HwH264Encoder {
         in_h: u32,
         out_nal: &mut Vec<u8>,
     ) -> Result<bool, String> {
-        self.encode_d3d11_texture_rect_masked_ex(bgra_tex, in_w, in_h, None, &[], false, out_nal)
+        self.encode_d3d11_texture_rect_masked_ex(bgra_tex, in_w, in_h, None, &[], None, false, out_nal)
     }
 
     pub fn encode_d3d11_texture_rect_masked(
@@ -1281,17 +1298,18 @@ impl HwH264Encoder {
         in_h: u32,
         source_rect: Option<RECT>,
         mask_rects: &[RECT],
+        cursor: Option<&crate::cursor::CursorOverlay<'_>>,
         out_nal: &mut Vec<u8>,
     ) -> Result<bool, String> {
-        // Use transient non-cached direct input view when unmasked (2x-8x faster on Intel UHD than
-        // full-frame CopyResource!). Only copy into `bgra_copy_ring` when ClearView masks must mutate pixels.
+        // Use transient non-cached direct input view when unmasked & no cursor overlay.
         self.encode_d3d11_texture_rect_masked_ex(
             bgra_tex,
             in_w,
             in_h,
             source_rect,
             mask_rects,
-            !mask_rects.is_empty(),
+            cursor,
+            !mask_rects.is_empty() || cursor.is_some(),
             out_nal,
         )
     }
@@ -1303,11 +1321,12 @@ impl HwH264Encoder {
         in_h: u32,
         source_rect: Option<RECT>,
         mask_rects: &[RECT],
+        cursor: Option<&crate::cursor::CursorOverlay<'_>>,
         force_copy: bool,
         out_nal: &mut Vec<u8>,
     ) -> Result<bool, String> {
         if let Some(ref mut nv) = self.nvenc {
-            return nv.encode_d3d11_texture(bgra_tex, in_w, in_h, source_rect, mask_rects, out_nal);
+            return nv.encode_d3d11_texture(bgra_tex, in_w, in_h, source_rect, mask_rects, cursor, out_nal);
         }
         if !self.d3d_bound {
             return Err("D3D11 device manager not bound to encoder".into());
@@ -1332,7 +1351,7 @@ impl HwH264Encoder {
         }
         let conv = self.gpu_conv.as_mut().unwrap();
         conv.set_source_rect(source_rect);
-        let (nv12_tex, slot) = conv.convert_ex(bgra_tex, mask_rects, force_copy)?;
+        let (nv12_tex, slot) = conv.convert_ex(bgra_tex, mask_rects, cursor, force_copy)?;
 
         out_nal.clear();
         let dur_100ns = 10_000_000i64 / (self.fps.max(1) as i64);
@@ -1709,7 +1728,7 @@ pub fn probe_and_benchmark_h264() -> (bool, Option<f32>, Option<usize>, Option<S
                 if let Some(tex) = tex_opt {
                     let mut gpu_err: Option<String> = None;
                     for _ in 0..10u8 {
-                        match enc.encode_d3d11_texture_rect_masked(&tex, 640, 360, None, &[], &mut nal) {
+                        match enc.encode_d3d11_texture_rect_masked(&tex, 640, 360, None, &[], None, &mut nal) {
                             Ok(true) if !nal.is_empty() => {
                                 let ms = (t0.elapsed().as_secs_f32() * 10.0).round() / 10.0;
                                 return (true, Some(ms), Some(nal.len()), None);
@@ -1904,7 +1923,7 @@ mod tests {
                 let crop = Some(RECT { left: 2, top: 0, right: 1918, bottom: 1080 });
                 let mut emitted = 0usize;
                 for _ in 0..10 {
-                    if enc.encode_d3d11_texture_rect_masked(&tex, 1920, 1080, crop, &[], &mut nal).unwrap()
+                    if enc.encode_d3d11_texture_rect_masked(&tex, 1920, 1080, crop, &[], None, &mut nal).unwrap()
                         && !nal.is_empty()
                     {
                         emitted += 1;
@@ -2109,7 +2128,7 @@ mod tests {
                         let c = ((i * 7) % 255) as f32 / 255.0;
                         let col = [c * 0.8, ((i * 13) % 255) as f32 / 255.0 * 0.6, (1.0 - c) * 0.9, 1.0];
                         unsafe { ctx.ClearRenderTargetView(&rtv, &col); }
-                        match enc.encode_d3d11_texture_rect_masked_ex(&bgra_tex, w, h, None, &[], bench_copy, &mut nal) {
+                        match enc.encode_d3d11_texture_rect_masked_ex(&bgra_tex, w, h, None, &[], None, bench_copy, &mut nal) {
                             Ok(true) if !nal.is_empty() => {
                                 enc_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
                                 emitted += 1;

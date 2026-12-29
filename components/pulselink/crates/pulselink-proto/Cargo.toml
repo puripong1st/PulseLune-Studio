@@ -1,6 +1,6 @@
 [package]
 name = "pulselink-proto"
-version = "4.0.10"
+version = "4.0.11"
 edition = "2021"
 
 [dependencies]
