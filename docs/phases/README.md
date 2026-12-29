@@ -81,4 +81,4 @@
 
 [3.30 แก้ DXGI Cadence 120 FPS & Telemetry](3.30-dxgi-cadence-and-120fps-telemetry.md) — `implemented / tested` ในเครื่อง (167 tests, libobs 4/4, JSONL ใหม่ผ่าน · รวมปล่อยใน `v4.1.4`)
 
-[3.31 ปล่อย `v4.1.4` & คู่มือแยกเครื่องพร้อมรูปภาพ](3.31-release-4.1.4-and-setup-guides.md) — `tested` ในเครื่อง (167 tests, libobs 4/4, 20 screenshots, 26 links OK · กำลังเผยแพร่ GitHub Release)
+[3.31 ปล่อย `v4.1.4` & คู่มือแยกเครื่องพร้อมรูปภาพ](3.31-release-4.1.4-and-setup-guides.md) — **Released `v4.1.4`** (167 tests, libobs 4/4, 6 assets verified, 20 screenshots, 26 links OK · รอติดตั้งจริงและทดสอบเกม 15 นาทีสองเครื่อง)
