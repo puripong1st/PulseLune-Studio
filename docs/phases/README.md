@@ -65,4 +65,6 @@
 
 [3.22 Anti-Stall Wi-Fi & PLI Backoff](3.22-anti-stall-wifi-pli-backoff.md) — `v4.0.10` Released & local OBS DLL updated
 
-[3.23 GPU Cursor Compositor](3.23-gpu-cursor-compositor.md) — `v4.0.11` ผ่านในเครื่อง (157 tests, build, libobs 4/4, E2E/live) · กำลังเผยแพร่ Release และรอทดสอบสองเครื่อง RTX 3060
+[3.23 GPU Cursor Compositor](3.23-gpu-cursor-compositor.md) — `v4.0.11` Released (GPU HLSL cursor overlay verified)
+
+[3.24 OBS FPS Sync & Badge Fix](3.24-obs-fps-sync-and-badge-fix.md) — `v4.0.12` ผ่านในเครื่อง (`skip_output >= 3`, ป้าย `FPS ต่ำ`, auto-clear `Failed to fetch`) · กำลังเผยแพร่ Release

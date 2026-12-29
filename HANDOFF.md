@@ -1,7 +1,10 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## [สถานะล่าสุด 3.23](docs/phases/3.23-gpu-cursor-compositor.md)
-2026-12-29 `v4.0.11` คืนเมาส์ Cursor แบบ GPU zero-copy (`cursor.rs` — ดึง `GetFramePointerShape` ครบ `MONOCHROME`/`COLOR`/`MASKED_COLOR`, แคช `last_gpu_tex` ให้เมาส์ขยับลื่นแม้เดสก์ท็อปนิ่ง, HLSL quad 20 บรรทัด via `d3dcompiler_47.dll`, 0 deps ใหม่, CPU blend fallback). ผ่านครบในเครื่อง (`157 passed, 0 failed, 4 ignored, 0 warnings` รวม real GPU cursor pixel-blend test บน Intel UHD, Inno `6.7.3`, `libobs 33.0.3` 4/4 `v4.0.11`, live E2E `packets=2648, gpu_path=true, js_errors=[], idle 0.0% CPU`). Setup SHA-256 `a782ab0d1a0e20fe76f5f56050add4abac817593c332b6b2f5c6e71bf44567ed`.
+## [สถานะล่าสุด 3.24](docs/phases/3.24-obs-fps-sync-and-badge-fix.md)
+2026-12-29 `v4.0.12` แก้ฝั่ง OBS `screen_zerocopy.rs` (`skip_output` จาก `!q.items.is_empty()` → `q.items.len() >= 3` กันตัด FPS เองครึ่งหนึ่งตอนแพ็กเก็ต Wi-Fi มาติดกัน), `tools_ui.html` (แยกป้าย `ช้า (SW)` ออกจาก `FPS ต่ำ` บน `HW GPU`, ล้าง `Failed to fetch` อัตโนมัติบน `#statusLine`). ผ่านในเครื่อง (`tools_ui.html` JS OK, `pulselink-obs` 41 passed, Inno `6.7.3` `3.422 s`, `libobs 33.0.3` 4/4 `v4.0.12`). Setup SHA-256 `1c8fc41e26ad9fba02f6d4036b12028b02923d15043b53a32e0f60a537d42f52`.
+
+## [ประวัติ 3.23](docs/phases/3.23-gpu-cursor-compositor.md)
+2026-12-29 `v4.0.11` คืนเมาส์ Cursor แบบ GPU zero-copy (`cursor.rs` — ดึง `GetFramePointerShape` ครบ `MONOCHROME`/`COLOR`/`MASKED_COLOR`, แคช `last_gpu_tex` ให้เมาส์ขยับลื่นแม้เดสก์ท็อปนิ่ง, HLSL quad 20 บรรทัด via `d3dcompiler_47.dll`, 0 deps ใหม่, CPU blend fallback). Released (`157 passed`, `libobs 33.0.3` 4/4, live E2E `gpu_path=true, idle 0.0% CPU`).
 
 ## [ประวัติ 3.22](docs/phases/3.22-anti-stall-wifi-pli-backoff.md)
 2026-12-29 `v4.0.10` แก้กระตุกทุก 2–4 นาทีและ PLI/FEC storm: `WlanStreamingGuard` ปิด/คืน `wlan_intf_opcode_background_scan_enabled = 2`, OBS `screen_zerocopy.rs`+`lib.rs` เพิ่ม exponential PLI backoff (`350→700→1200 ms` Wi-Fi / `220→440→880 ms` LAN) + `stale_limit 320 ms` + ลบ PLI spam ระหว่างรอ IDR, Sender ลด Wi-Fi auto cap `28→18 Mbps` + ABR ไต่กลับช้า (`+0.05` / 6 clean windows) + dynamic keyframe pacing `75%` + PLI cooldown `500 ms` Wi-Fi + `vbvBufferSize` 1.5 เฟรม + แก้ false `over_budget`. Released & local OBS DLL updated (`c6ef147f...`).

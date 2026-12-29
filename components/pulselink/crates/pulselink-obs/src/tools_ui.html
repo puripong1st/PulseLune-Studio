@@ -713,7 +713,7 @@ function render(s) {
       const decMs = ((v.decode_us || 0) / 1000).toFixed(2);
       const targetMs = v.fps > 1 ? 1000 / v.fps : 16.7;
       const isJpeg = String(v.codec || "").toUpperCase() === "JPEG";
-      const paceBadge = !v.connected ? "" : (isJpeg || !v.is_hw_decoder || (v.fps || 0) < 28) ? `<span class="badge err">${lang === "th" ? "ช้า (SW)" : "Slow (SW)"}</span>` : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
+      const paceBadge = !v.connected ? "" : (isJpeg || !v.is_hw_decoder) ? `<span class="badge err">${lang === "th" ? "ช้า (SW)" : "Slow (SW)"}</span>` : (v.fps || 0) < 28 ? `<span class="badge warn">${lang === "th" ? "FPS ต่ำ" : "Low FPS"}</span>` : maxNum > targetMs * 2.2 ? `<span class="badge err">${lang === "th" ? "กระตุก" : "Stutter"}</span>` : maxNum > targetMs * 1.45 ? `<span class="badge warn">${lang === "th" ? "มีแกว่ง" : "Jitter"}</span>` : `<span class="badge ok">${lang === "th" ? "ลื่น" : "Smooth"}</span>`;
       const errLine = v.last_error ? `<p class="hint" style="color:var(--warn-text)">${esc(v.last_error)}</p>` : "";
       card.innerHTML = `<div class="panel-head"><h2>${esc(name)}</h2><div class="row">${paceBadge}<span class="badge sky">${esc(v.transport)}</span><span class="badge">${esc(v.codec)}</span>${decBadge}<span class="badge ${stCls}">${esc(stTxt)}</span></div></div>
       ${errLine}
@@ -847,6 +847,8 @@ async function refresh() {
   try {
     const s = await api("/api/state");
     render(s);
+    const st = $("statusLine");
+    if (st && st.textContent === "Failed to fetch") setStatus("", "");
   } catch (e) {
     setStatus(e.message, "err");
   }

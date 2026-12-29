@@ -844,10 +844,12 @@ fn run_decode_thread(
         let decode_t0 = Instant::now();
         let payload_len = pkt.payload.len();
 
+        // Only drop decoded output when the queue genuinely backs up (>= 3 frames);
+        // 1-2 queued frames is normal Wi-Fi packet bunching and must NOT halve OBS FPS.
         let skip_output = q_pair
             .0
             .lock()
-            .map(|q| !q.items.is_empty())
+            .map(|q| q.items.len() >= 3)
             .unwrap_or(false);
 
         if hdr_cam.is_h264() || hdr_cam.is_hevc() {

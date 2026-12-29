@@ -698,3 +698,9 @@
 - เชื่อมเข้า `h264_mf.rs`, `nvenc.rs`, `screen.rs` (รวม cache `last_gpu_tex` ให้เมาส์ขยับลื่นแม้เดสก์ท็อปนิ่ง).
 - ผลตรวจ (i5-12500H / Intel UHD / Win11 26200 / libobs 33.0.3): `cargo test --workspace --offline --locked --quiet` **157 passed, 0 failed, 4 ignored, 0 warnings** (รวม real GPU blend test), Inno `6.7.3` `3.735 s`, `test-obs.py` **4/4 `v4.0.11`**, `test-stream-smoothness.py` **PASS** (`packets=2648, gpu_path=true, js_errors=[], idle 0.0% CPU`).
 - Rollback: `v4.0.10`.
+
+## 2026-12-29 — เฟส 3.24 (`v4.0.12`): OBS FPS Sync & Misleading Badge Fix
+- `screen_zerocopy.rs`: เปลี่ยน `skip_output` จาก `!q.items.is_empty()` → `q.items.len() >= 3` กันตัดเฟรมทิ้งเมื่อ Wi-Fi packet bunching 1–2 เฟรม
+- `tools_ui.html`: ป้าย `ช้า (SW)` เฉพาะเมื่อ `JPEG` หรือ `!is_hw_decoder` (ใช้ `FPS ต่ำ` บน `HW GPU` ที่ `fps < 28`), ล้าง `Failed to fetch` อัตโนมัติบน `#statusLine` เมื่อ `/api/state` กลับมาปกติ
+- ผลตรวจ: JS OK, `pulselink-obs` **41 passed, 0 failed, 1 ignored, 0 warnings**, Inno `6.7.3` `3.422 s`, `test-obs.py` **4/4 `v4.0.12`**.
+- Rollback: `v4.0.11`.
