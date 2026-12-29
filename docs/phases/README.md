@@ -59,4 +59,6 @@
 
 [3.19 บันทึกวิเคราะห์เครื่องเกม](3.19-sender-diagnostics.md)
 
-[3.20 GPU recovery](3.20-gpu-recovery.md) — `v4.0.8` ผ่านในเครื่อง (154 tests, build, libobs 4/4, E2E/SSE) · รออัปเดตสองเครื่อง RTX 3060
+[3.20 GPU recovery](3.20-gpu-recovery.md) — `v4.0.8` ผ่านในเครื่อง (154 tests, build, libobs 4/4, E2E/SSE) · Released & local OBS DLL updated
+
+[3.21 Direct NVENC & Stable FPS](3.21-nvenc-direct-and-stable-fps.md) — `v4.0.9` ผ่านในเครื่อง (154 tests, build, libobs 4/4, E2E/live) · กำลังเผยแพร่ Release และรอทดสอบสองเครื่อง RTX 3060

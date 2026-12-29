@@ -250,7 +250,7 @@ fn free_slot(start: usize, busy: u8) -> Option<usize> {
 
 /// Hardware D3D11 VideoProcessor converting & scaling BGRA -> NV12 (BT.709 limited) on the GPU.
 /// Eight slots, reused only after the MFT returns the corresponding tracked sample.
-struct GpuColorConverter {
+pub(crate) struct GpuColorConverter {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     video_dev: ID3D11VideoDevice,
@@ -536,6 +536,31 @@ const MFT_ENUM_ADAPTER_LUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x1d39518c_e220_4da8_a07f_ba172552d6b1);
 const MF_SA_D3D11_AWARE: windows::core::GUID =
     windows::core::GUID::from_u128(0x206b4fc8_fcf9_4c51_afe3_9764369e33a0);
+const MFT_FRIENDLY_NAME_ATTRIBUTE: windows::core::GUID =
+    windows::core::GUID::from_u128(0x314ffbae_5b41_4c95_9c19_4e7d586face3);
+
+unsafe fn mft_vendor_tag(act: &IMFActivate) -> &'static str {
+    let mut ptr = windows_core::PWSTR::null();
+    let mut len = 0u32;
+    if act.GetAllocatedString(&MFT_FRIENDLY_NAME_ATTRIBUTE, &mut ptr, &mut len).is_err() || ptr.is_null() {
+        return "na";
+    }
+    let s = ptr.to_string().unwrap_or_default().to_ascii_lowercase();
+    CoTaskMemFree(Some(ptr.0 as *const _));
+    if s.contains("nvidia") || s.contains("nvenc") {
+        "nv"
+    } else if s.contains("intel") || s.contains("qsv") || s.contains("quicksync") {
+        "intel"
+    } else if s.contains("amd") || s.contains("amf") || s.contains("radeon") {
+        "amd"
+    } else if s.contains("microsoft") {
+        "ms"
+    } else if s.is_empty() {
+        "na"
+    } else {
+        "other"
+    }
+}
 
 fn luid_to_u64(luid: windows::Win32::Foundation::LUID) -> u64 {
     ((luid.HighPart as u32 as u64) << 32) | (luid.LowPart as u64)
@@ -652,7 +677,9 @@ impl Drop for MfGuard {
 }
 
 pub struct HwH264Encoder {
-    mft: IMFTransform,
+    nvenc: Option<crate::nvenc::NvencEncoder>,
+    nvenc_failure: Option<String>,
+    mft: Option<IMFTransform>,
     codec_api: Option<ICodecAPI>,
     event_gen: Option<IMFMediaEventGenerator>,
     d3d_device: Option<ID3D11Device>,
@@ -685,13 +712,17 @@ pub struct HwH264Encoder {
 
 impl Drop for HwH264Encoder {
     fn drop(&mut self) {
-        unsafe {
-            // Safe cancel teardown for async/sync MFTs: flush queued work then end streaming.
-            // Do NOT send MFT_MESSAGE_NOTIFY_END_OF_STREAM without draining METransformDrainComplete,
-            // as Intel QSV async HEVC MFTs can stall/deadlock during release.
-            use windows::Win32::Media::MediaFoundation::MFT_MESSAGE_TYPE;
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_TYPE(0x1000_0001), 0); // END_STREAMING
+        // Release NVENC cleanly before any D3D/MF teardown.
+        self.nvenc = None;
+        if let Some(ref mft) = self.mft {
+            unsafe {
+                // Safe cancel teardown for async/sync MFTs: flush queued work then end streaming.
+                // Do NOT send MFT_MESSAGE_NOTIFY_END_OF_STREAM without draining METransformDrainComplete,
+                // as Intel QSV async HEVC MFTs can stall/deadlock during release.
+                use windows::Win32::Media::MediaFoundation::MFT_MESSAGE_TYPE;
+                let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+                let _ = mft.ProcessMessage(MFT_MESSAGE_TYPE(0x1000_0001), 0); // END_STREAMING
+            }
         }
     }
 }
@@ -896,6 +927,50 @@ impl HwH264Encoder {
         let w = (width & !1).max(16);
         let h = (height & !1).max(16);
         let fps = fps.max(1);
+        let mut nvenc_failure: Option<String> = None;
+        if let (Some(ref dev), Some(ref ctx)) = (d3d_device.as_ref(), d3d_context.as_ref()) {
+            match crate::nvenc::NvencEncoder::try_open(codec, dev, ctx, w, h, fps, bitrate_bps) {
+                Ok(nv) => {
+                    let (nw, nh) = nv.dimensions();
+                    return Ok(Self {
+                        nvenc: Some(nv),
+                        nvenc_failure: None,
+                        mft: None,
+                        codec_api: None,
+                        event_gen: None,
+                        d3d_device,
+                        d3d_context,
+                        _dxgi_mgr: None,
+                        gpu_conv: None,
+                        codec,
+                        d3d_bound: true,
+                        d3d_failure: None,
+                        requested_size_aligned: false,
+                        async_pipeline: false,
+                        width: nw,
+                        height: nh,
+                        fps,
+                        frame_idx: 0,
+                        out_sample: None,
+                        out_buf: None,
+                        out_buf_cap: 0,
+                        need_input_tokens: 0,
+                        consecutive_unfed: 0,
+                        pending_out: std::collections::VecDeque::new(),
+                        nal_pool: Vec::new(),
+                        last_clean_point: false,
+                        out_buf_size: 0,
+                        out_provides_samples: false,
+                        wait_timer: MfHiResTimer(None),
+                        _mf_guard: MfGuard(false),
+                    });
+                }
+                Err(reason) if reason != "not_nvidia" => {
+                    nvenc_failure = Some(reason);
+                }
+                Err(_) => {}
+            }
+        }
         let subtype = match codec {
             HwCodec::H264 => MFVideoFormat_H264,
             HwCodec::Hevc => MFVideoFormat_HEVC,
@@ -956,8 +1031,13 @@ impl HwH264Encoder {
             // Pass 1: try D3D11 zero-copy binding across ALL candidate MFTs at exact size (e.g. 1916x1080).
             // Pass 2: if non-16-aligned D3D11 failed, retry D3D11 aligned to 16 px (GPU VideoProcessor handles it).
             // Pass 3: fall back to unbound HW MFT (still far faster than CPU JPEG).
+            let mut activate_dead = vec![false; candidates.len()];
             for (try_d3d, try_w, try_h, was_aligned) in attempts {
                 for (idx, (act, is_async)) in candidates.iter().enumerate() {
+                    if activate_dead[idx] {
+                        continue;
+                    }
+                    let vendor = mft_vendor_tag(act);
                     let luid_tag = match (target_luid, act.GetUINT64(&MFT_ENUM_ADAPTER_LUID).ok()) {
                         (Some(dl), Some(ml)) if dl == ml => "luid=match",
                         (Some(_), Some(_)) => "luid=diff",
@@ -968,13 +1048,14 @@ impl HwH264Encoder {
                         let mft = match act.ActivateObject::<IMFTransform>() {
                             Ok(m) => m,
                             Err(e) => {
+                                activate_dead[idx] = true;
                                 if try_d3d {
                                     push_d3d_reason(
                                         &mut d3d_reasons,
-                                        format!("mft{idx}:a{}:{size_tag}:{luid_tag}:{}", *is_async as u8, stage_error("activate", e.clone())),
+                                        format!("mft{idx}:{vendor}:a{}:{size_tag}:{luid_tag}:{}", *is_async as u8, stage_error("activate", e.clone())),
                                     );
                                 }
-                                errors.push(format!("MFT#{idx}(async={is_async},{size_tag}) activate: {e}"));
+                                errors.push(format!("MFT#{idx}({vendor},async={is_async},{size_tag}) activate: {e}"));
                                 break;
                             }
                         };
@@ -993,11 +1074,11 @@ impl HwH264Encoder {
                             if let Some(ref mgr) = dxgi_mgr {
                                 // Bind DXGI device manager BEFORE setting MF_LOW_LATENCY so strict NVENC drivers accept it.
                                 if let Err(e) = mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize) {
-                                    errors.push(format!("MFT#{idx}({size_tag}) SetD3DManager: {e}"));
+                                    errors.push(format!("MFT#{idx}({vendor},{size_tag}) SetD3DManager: {e}"));
                                     push_d3d_reason(
                                         &mut d3d_reasons,
                                         format!(
-                                            "mft{idx}:a{}:aw{d3d_aware}:{size_tag}:{luid_tag}:{}",
+                                            "mft{idx}:{vendor}:a{}:aw{d3d_aware}:{size_tag}:{luid_tag}:{}",
                                             *is_async as u8,
                                             stage_error("set_manager", e)
                                         ),
@@ -1017,12 +1098,12 @@ impl HwH264Encoder {
                                 break;
                             }
                             Err(e) => {
-                                errors.push(format!("MFT#{idx}(d3d={d3d_bound},{size_tag},c={full_color},pre={pre_api}): {e}"));
+                                errors.push(format!("MFT#{idx}({vendor},d3d={d3d_bound},{size_tag},c={full_color},pre={pre_api}): {e}"));
                                 if d3d_bound {
                                     push_d3d_reason(
                                         &mut d3d_reasons,
                                         format!(
-                                            "mft{idx}:a{}:aw{d3d_aware}:{size_tag}:{luid_tag}:c{}:p{}:{e}",
+                                            "mft{idx}:{vendor}:a{}:aw{d3d_aware}:{size_tag}:{luid_tag}:c{}:p{}:{e}",
                                             *is_async as u8,
                                             full_color as u8,
                                             pre_api as u8,
@@ -1052,7 +1133,9 @@ impl HwH264Encoder {
                 let codec_api = mft.cast::<ICodecAPI>().ok();
                 let event_gen = mft.cast::<IMFMediaEventGenerator>().ok();
                 Ok(Self {
-                    mft,
+                    nvenc: None,
+                    nvenc_failure,
+                    mft: Some(mft),
                     codec_api,
                     event_gen,
                     d3d_device,
@@ -1101,17 +1184,26 @@ impl HwH264Encoder {
     }
 
     pub fn request_keyframe(&mut self) {
+        if let Some(ref mut nv) = self.nvenc {
+            nv.request_keyframe();
+            return;
+        }
         unsafe {
             if let Some(ref api) = self.codec_api {
                 if api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &windows_core::VARIANT::from(1u32)).is_ok() {
                     return;
                 }
             }
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+            if let Some(ref mft) = self.mft {
+                let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+            }
         }
     }
 
     pub fn set_bitrate(&mut self, bitrate_bps: u32) -> bool {
+        if let Some(ref mut nv) = self.nvenc {
+            return nv.set_bitrate(bitrate_bps);
+        }
         let Some(bps) = dynamic_bitrate_value(bitrate_bps) else { return false };
         unsafe {
             if let Some(ref api) = self.codec_api {
@@ -1133,7 +1225,23 @@ impl HwH264Encoder {
 
     #[inline]
     pub fn is_async_mft(&self) -> bool {
-        self.event_gen.is_some()
+        self.nvenc.is_none() && self.event_gen.is_some()
+    }
+
+    #[inline]
+    pub fn backend_name(&self) -> &'static str {
+        if self.nvenc.is_some() {
+            "nvenc_d3d11"
+        } else if self.d3d_bound {
+            "mf_d3d11"
+        } else {
+            "mf_sysmem"
+        }
+    }
+
+    #[inline]
+    pub fn nvenc_failure_code(&self) -> Option<&str> {
+        self.nvenc_failure.as_deref()
     }
 
     #[inline]
@@ -1148,7 +1256,11 @@ impl HwH264Encoder {
 
     #[inline]
     pub fn last_frame_is_keyframe(&self) -> bool {
-        self.last_clean_point
+        if let Some(ref nv) = self.nvenc {
+            nv.last_frame_is_keyframe()
+        } else {
+            self.last_clean_point
+        }
     }
 
     #[cfg(test)]
@@ -1194,6 +1306,9 @@ impl HwH264Encoder {
         force_copy: bool,
         out_nal: &mut Vec<u8>,
     ) -> Result<bool, String> {
+        if let Some(ref mut nv) = self.nvenc {
+            return nv.encode_d3d11_texture(bgra_tex, in_w, in_h, source_rect, mask_rects, out_nal);
+        }
         if !self.d3d_bound {
             return Err("D3D11 device manager not bound to encoder".into());
         }
@@ -1275,6 +1390,10 @@ impl HwH264Encoder {
     }
 
     pub fn poll_output(&mut self, out_nal: &mut Vec<u8>) -> Result<bool, String> {
+        if self.nvenc.is_some() {
+            out_nal.clear();
+            return Ok(false);
+        }
         out_nal.clear();
         if let Some((buf, kp)) = self.pending_out.pop_front() {
             out_nal.extend_from_slice(&buf);
@@ -1339,8 +1458,9 @@ impl HwH264Encoder {
             let mut fed_at: Option<Instant> = None;
             if self.need_input_tokens > 0 {
                 self.need_input_tokens -= 1;
+                let mft = self.mft.as_ref().ok_or("Missing MF transform")?;
                 on_encoder_input_ready(&mut fed, &mut self.need_input_tokens, || {
-                    self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))
+                    mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))
                 })?;
                 if fed {
                     fed_at = Some(Instant::now());
@@ -1367,8 +1487,9 @@ impl HwH264Encoder {
                         spins = 0;
                         let Ok(ev_type) = ev.GetType() else { continue };
                         if ev_type == METransformNeedInput.0 as u32 {
+                            let mft = self.mft.as_ref().ok_or("Missing MF transform")?;
                             on_encoder_input_ready(&mut fed, &mut self.need_input_tokens, || {
-                                self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))
+                                mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))
                             })?;
                             if fed && fed_at.is_none() {
                                 fed_at = Some(Instant::now());
@@ -1422,7 +1543,8 @@ impl HwH264Encoder {
             return classify_submission(fed, produced, &mut self.consecutive_unfed);
         }
 
-        self.mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
+        let mft = self.mft.as_ref().ok_or("Missing MF transform")?;
+        mft.ProcessInput(0, sample, 0).map_err(|e| format!("ProcessInput: {e}"))?;
         let mut kp = false;
         if !produced {
             produced = self.pull_output_ex(out_nal, &mut kp)?;
@@ -1475,7 +1597,8 @@ impl HwH264Encoder {
             false
         };
         let mut status = 0u32;
-        let hr = self.mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status);
+        let mft = self.mft.as_ref().ok_or("Missing MF transform")?;
+        let hr = mft.ProcessOutput(0, std::slice::from_mut(&mut odb), &mut status);
         let _events = std::mem::ManuallyDrop::into_inner(odb.pEvents);
         if let Err(e) = hr {
             if manual_sample {
@@ -1485,11 +1608,13 @@ impl HwH264Encoder {
                 return Ok(false);
             }
             if e.code() == MF_E_TRANSFORM_STREAM_CHANGE {
-                if let Ok(new_type) = self.mft.GetOutputAvailableType(0, 0) {
-                    let _ = self.mft.SetOutputType(0, &new_type, 0);
-                    if let Ok(info) = self.mft.GetOutputStreamInfo(0) {
-                        self.out_provides_samples = (info.dwFlags & 0x100) != 0;
-                        self.out_buf_size = info.cbSize.max(1024 * 1024);
+                if let Some(ref mft) = self.mft {
+                    if let Ok(new_type) = mft.GetOutputAvailableType(0, 0) {
+                        let _ = mft.SetOutputType(0, &new_type, 0);
+                        if let Ok(info) = mft.GetOutputStreamInfo(0) {
+                            self.out_provides_samples = (info.dwFlags & 0x100) != 0;
+                            self.out_buf_size = info.cbSize.max(1024 * 1024);
+                        }
                     }
                 }
                 return Ok(false);
@@ -1520,8 +1645,12 @@ impl HwH264Encoder {
     }
 
     pub fn drain(&mut self, out_nal: &mut Vec<u8>) {
+        if self.nvenc.is_some() {
+            return;
+        }
+        let Some(ref mft) = self.mft else { return };
         unsafe {
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+            let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
             if let Some(ev_gen) = self.event_gen.clone() {
                 let deadline = Instant::now() + std::time::Duration::from_millis(300);
                 while Instant::now() < deadline {

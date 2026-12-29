@@ -1226,9 +1226,7 @@ impl Capture {
                     && w == cw
                     && h == ch
                     && cfg.privacy_masks.is_empty()
-                    && private_rects.is_empty()
-                    && cx == 0
-                    && cy == 0;
+                    && private_rects.is_empty();
                 let result: Result<(), String> = if mapped.pData.is_null()
                     || (mapped.RowPitch as usize) < sw * 4
                     || w > 3840
@@ -1236,15 +1234,17 @@ impl Capture {
                 {
                     Err("Unsupported mapped desktop size".into())
                 } else if can_direct_hw {
-                    // Convert strided staging surface straight into MF buffer (skips 8.3 MB self.pixels copy!).
+                    // Convert strided staging surface (including Region/Window crop offset) straight
+                    // into MF buffer — skips the 8.3 MB self.pixels RAM copy!
                     let (enc, out_nal, out_res) = direct_enc.as_mut().unwrap();
                     if enc.dimensions() == (w, h) {
                         let pitch = mapped.RowPitch as usize;
                         let src_len = pitch.saturating_mul(sh);
+                        let off = cy.saturating_mul(pitch).saturating_add(cx.saturating_mul(4));
                         let src = std::slice::from_raw_parts(mapped.pData as *const u8, src_len);
                         if let Some(t) = monitor { t.stage(vl::ENCODE); }
                         let enc_start = Instant::now();
-                        let r = enc.encode_bgra_strided(src, pitch, out_nal);
+                        let r = enc.encode_bgra_strided(&src[off.min(src.len())..], pitch, out_nal);
                         if let Some(t) = monitor { t.stats.encode.add(enc_start); }
                         **out_res = Some(r);
                         Ok(())
@@ -2764,6 +2764,14 @@ pub fn serve_slot_ex(
                 match open_res {
                     Ok(mut enc) => {
                         enc.request_keyframe();
+                        if let Some(nv_err) = enc.nvenc_failure_code() {
+                            trace.emit("nvenc_fallback", serde_json::json!({
+                                "codec": if is_hevc { "hevc" } else { "h264" },
+                                "output_size": [dw, dh],
+                                "reason": nv_err,
+                                "backend": enc.backend_name(),
+                            }));
+                        }
                         let bound = enc.d3d_bound;
                         if bound || enc.is_async_mft() {
                             // Overlap HW encode of frame N with DXGI capture of frame N+1.
@@ -3325,13 +3333,14 @@ pub fn serve_slot_ex(
             }
             let (percent, step, reason) = adaptation.telemetry(cfg.adaptive);
             let codec = if hw_enc.is_none() { "jpeg" } else if hw_enc_size.3 == 1 { "hevc" } else { "h264" };
+            let encoder_backend = hw_enc.as_ref().map(|e| e.backend_name()).unwrap_or("jpeg");
             let dims = slots_map().lock().unwrap_or_else(|e| e.into_inner())
                 .get(&source_id).map(|m| [m.width,m.height]);
             let gpu_path = can_zero_copy && hw_enc.is_some() && !zc_d3d_unsupported;
             let mut row = serde_json::json!({
                 "window_ms":(elapsed*1000.0) as u64,"target_fps":cfg.fps,"fps":fps_x10 as f64/10.0,
                 "frames":sample_frames,"output_size":dims,"width_limit":cfg.max_width,
-                "codec":codec,"gpu_path":gpu_path,
+                "codec":codec,"encoder_backend":encoder_backend,"gpu_path":gpu_path,
                 "encoder_target_kbps":if hw_enc.is_some(){hw_enc_bps/1000}else{0},
                 "payload_kbps":kbps,"udp_kbps":(udp_bytes.get() as f64 * 0.008 / elapsed) as u32,
                 "udp":udp_tx.is_some(),"wifi":any_wifi,"fec_group":if any_wifi {4}else{8},
