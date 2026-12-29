@@ -1377,12 +1377,44 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
             ("POST", "/api/deck/layout") => {
                 let res = serde_json::from_str::<crate::deck::DeckLayout>(&body)
                     .map_err(|e| format!("Invalid layout JSON: {e}"))
-                    .and_then(|layout| {
-                        if layout.pages.is_empty() || layout.pages.len() > 8 {
-                            return Err("Layout must contain 1-8 pages".into());
+                    .and_then(|mut layout| {
+                        if layout.pages.is_empty() || layout.pages.len() > 16 {
+                            return Err("Layout must contain 1-16 pages".into());
                         }
                         if layout.pages.iter().any(|p| p.buttons.len() > 24) {
                             return Err("Maximum 24 buttons per page".into());
+                        }
+                        if layout.chat_channels.len() > 16 {
+                            return Err("Maximum 16 chat channels".into());
+                        }
+                        for ch in &mut layout.chat_channels {
+                            ch.id = ch.id.trim().chars().take(64).collect();
+                            ch.label = ch.label.trim().chars().take(48).collect();
+                            ch.platform = ch.platform.trim().chars().take(24).collect();
+                            ch.url = ch.url.trim().to_string();
+                            if ch.id.is_empty() || ch.label.is_empty() || !crate::deck::is_safe_http_url(&ch.url) {
+                                return Err("Each chat channel needs an ID, label, and valid http(s) URL".into());
+                            }
+                        }
+                        for p in &layout.pages {
+                            if p.columns > 6 || p.rows > 4 {
+                                return Err("Grid size must be at most 6 columns x 4 rows".into());
+                            }
+                            for b in &p.buttons {
+                                if b.param.contains('\0') {
+                                    return Err("Button parameter contains invalid null byte".into());
+                                }
+                                if b.action.starts_with("url:") {
+                                    let target = if !b.param.trim().is_empty() {
+                                        b.param.trim()
+                                    } else {
+                                        b.action["url:".len()..].trim()
+                                    };
+                                    if !crate::deck::is_safe_http_url(target) {
+                                        return Err(format!("Button '{}' has an invalid URL (http/https only)", b.id));
+                                    }
+                                }
+                            }
                         }
                         let serialized = serde_json::to_string(&layout).map_err(|e| e.to_string())?;
                         {
@@ -3132,6 +3164,52 @@ fn execute_single_deck_action(
         "obs_record_start" => (na(), obs_outcome("record_start", serde_json::json!({}))),
         "obs_record_stop" => (na(), obs_outcome("record_stop", serde_json::json!({"confirmed": confirmed}))),
         "live_start" | "live_stop" => (na(), obs_outcome(action, serde_json::json!({"confirmed": confirmed}))),
+        a if a.starts_with("sys:") => {
+            let key = &a["sys:".len()..];
+            match crate::launcher::execute_system_action(key) {
+                Ok(msg) => (crate::deck::TargetOutcome { ok: true, detail: msg }, na()),
+                Err(e) => (crate::deck::TargetOutcome { ok: false, detail: e }, na()),
+            }
+        }
+        a if a.starts_with("open_chat_pc:") => {
+            let cid = a["open_chat_pc:".len()..].trim();
+            let ch_opt = state.deck.lock().unwrap().layout.find_chat(cid).cloned();
+            let Some(ch) = ch_opt else {
+                return (na(), crate::deck::TargetOutcome { ok: false, detail: "Chat channel not found".into() });
+            };
+            if !crate::deck::is_safe_http_url(&ch.url) {
+                return (na(), crate::deck::TargetOutcome { ok: false, detail: "Invalid chat URL".into() });
+            }
+            (na(), obs_outcome("launch_local", serde_json::json!({"launch_kind": "url", "launch_target": ch.url})))
+        }
+        a if a.starts_with("launch_btn:") => {
+            let bid = a["launch_btn:".len()..].trim();
+            let btn_opt = state.deck.lock().unwrap().layout.find_button(bid).cloned();
+            let Some(btn) = btn_opt else {
+                return (crate::deck::TargetOutcome { ok: false, detail: "Button not found in PC allowlist".into() }, na());
+            };
+            let (kind, rest) = match btn.action.split_once(':') {
+                Some((k, r)) if matches!(k, "app" | "folder" | "url" | "sys") => (k, r.trim()),
+                _ => return (crate::deck::TargetOutcome { ok: false, detail: "Button is not a launch action".into() }, na()),
+            };
+            let target = if kind == "sys" {
+                if !rest.is_empty() { rest } else { btn.param.trim() }
+            } else if !btn.param.trim().is_empty() {
+                btn.param.trim()
+            } else {
+                rest
+            };
+            let run_sender = || match crate::launcher::launch_local_target(kind, target) {
+                Ok(msg) => crate::deck::TargetOutcome { ok: true, detail: msg },
+                Err(e) => crate::deck::TargetOutcome { ok: false, detail: e },
+            };
+            let run_obs = || obs_outcome("launch_local", serde_json::json!({"launch_kind": kind, "launch_target": target}));
+            match btn.target {
+                crate::deck::DeckTarget::Sender => (run_sender(), na()),
+                crate::deck::DeckTarget::Obs => (na(), run_obs()),
+                crate::deck::DeckTarget::Both => (run_sender(), run_obs()),
+            }
+        }
         _ => (
             crate::deck::TargetOutcome { ok: false, detail: "Unsupported action".into() },
             crate::deck::TargetOutcome { ok: false, detail: "Unsupported action".into() },

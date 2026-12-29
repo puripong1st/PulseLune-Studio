@@ -1,6 +1,9 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## [สถานะล่าสุด 3.24](docs/phases/3.24-obs-fps-sync-and-badge-fix.md)
+## [สถานะล่าสุด 3.25](docs/phases/3.25-deck-editor-apps-and-chat.md)
+2026-12-29 `v4.1.0` ยกระดับ PulseLune Deck ครบชุด: มือถือ 4 แท็บ (`PulseLune` | `มิกเซอร์` | `แอป` | `แชท` + `BRB`), Visual Deck Editor 3 คอลัมน์สไตล์ UR-DECK ใน Studio (Action Palette + live Phone Bezel Grid + Inspector & Stream Chat Manager + Export/Import JSON), ตัวเปิดโปรแกรม/โฟลเดอร์/URL/System Macro แบบ native Win32 (`launcher.rs` + OBS Bridge `"launch_local"`, zero shell spawn, PC-owned allowlist, `apps` permission ปิดเป็นค่าเริ่มต้น), และรองรับ Schema 2→3. ผ่านในเครื่อง (`index.html`/`deck.html`/`tools_ui.html` JS+SVG OK, `cargo test` 0 failed / 0 warnings, Inno `6.7.3` `3.453 s`, `libobs 33.0.3` 4/4 `v4.1.0`, live E2E `js_errors: []`, `idle 0.0% CPU`). Setup SHA-256 `2df79b9bbe80a9c70cc9b7bb24e53a1760cd50e5fd4497832f85ef8492239603`. ข้อจำกัด: รอทดสอบมือถือจริง + ข้าม 2 เครื่องจริง + UAC อัปเดต DLL ในเครื่อง.
+
+## [ประวัติ 3.24](docs/phases/3.24-obs-fps-sync-and-badge-fix.md)
 2026-12-29 `v4.0.12` แก้ฝั่ง OBS `screen_zerocopy.rs` (`skip_output` จาก `!q.items.is_empty()` → `q.items.len() >= 3` กันตัด FPS เองครึ่งหนึ่งตอนแพ็กเก็ต Wi-Fi มาติดกัน), `tools_ui.html` (แยกป้าย `ช้า (SW)` ออกจาก `FPS ต่ำ` บน `HW GPU`, ล้าง `Failed to fetch` อัตโนมัติบน `#statusLine`). ผ่านในเครื่อง (`tools_ui.html` JS OK, `pulselink-obs` 41 passed, Inno `6.7.3` `3.422 s`, `libobs 33.0.3` 4/4 `v4.0.12`). Setup SHA-256 `1c8fc41e26ad9fba02f6d4036b12028b02923d15043b53a32e0f60a537d42f52`.
 
 ## [ประวัติ 3.23](docs/phases/3.23-gpu-cursor-compositor.md)

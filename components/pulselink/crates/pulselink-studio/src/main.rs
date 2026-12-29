@@ -11,6 +11,7 @@ mod deck;
 mod encoder;
 mod h264_mf;
 mod icons;
+mod launcher;
 mod mixer;
 mod nvenc;
 mod obs_bridge;

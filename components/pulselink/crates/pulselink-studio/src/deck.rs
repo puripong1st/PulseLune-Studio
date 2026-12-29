@@ -61,6 +61,9 @@ pub struct DeckPermissions {
     pub obs_control: bool,
     #[serde(default)]
     pub layout: bool,
+    /// Launching PC-allowlisted apps, folders, URLs, and system macros is OFF by default.
+    #[serde(default)]
+    pub apps: bool,
     /// Broadcast (start/stop live stream) is always OFF by default for new paired devices.
     #[serde(default)]
     pub broadcast: bool,
@@ -77,6 +80,7 @@ impl Default for DeckPermissions {
             camera: false,
             obs_control: false,
             layout: false,
+            apps: false,
             broadcast: false,
         }
     }
@@ -132,6 +136,9 @@ pub struct DeckButton {
     pub required_perm: String,
     #[serde(default)]
     pub confirm_required: bool,
+    /// PC-owned allowlisted executable path, folder path, URL, or target page/folder ID.
+    #[serde(default)]
+    pub param: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,7 +146,24 @@ pub struct DeckPage {
     pub id: String,
     pub title_th: String,
     pub title_en: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub columns: u8,
+    #[serde(default)]
+    pub rows: u8,
     pub buttons: Vec<DeckButton>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeckChatChannel {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub platform: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,49 +171,94 @@ pub struct DeckLayout {
     pub schema: u32,
     pub name: String,
     pub pages: Vec<DeckPage>,
+    /// User-configured stream chat popout URLs (empty by default).
+    #[serde(default)]
+    pub chat_channels: Vec<DeckChatChannel>,
+}
+
+pub fn is_safe_http_url(url: &str) -> bool {
+    let t = url.trim();
+    if t.is_empty() || t.len() > 512 || t.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    (low.starts_with("https://") && t.len() > 8) || (low.starts_with("http://") && t.len() > 7)
+}
+
+pub fn is_valid_sys_action(key: &str) -> bool {
+    matches!(
+        key,
+        "media_play_pause"
+            | "media_next"
+            | "media_prev"
+            | "media_mute"
+            | "show_desktop"
+            | "task_manager"
+            | "screenshot"
+            | "emoji_panel"
+            | "clipboard_history"
+    )
+}
+
+impl DeckLayout {
+    pub fn find_button(&self, id: &str) -> Option<&DeckButton> {
+        self.pages
+            .iter()
+            .flat_map(|p| p.buttons.iter())
+            .find(|b| b.id == id)
+    }
+
+    pub fn find_chat(&self, id: &str) -> Option<&DeckChatChannel> {
+        self.chat_channels.iter().find(|c| c.id == id)
+    }
 }
 
 impl Default for DeckLayout {
     fn default() -> Self {
         Self {
-            schema: 2,
+            schema: 3,
             name: "PulseLune Smart Deck".into(),
+            chat_channels: Vec::new(),
             pages: vec![
                 DeckPage {
                     id: "control".into(),
                     title_th: "คุมสตรีม".into(),
                     title_en: "Controls".into(),
+                    kind: "pulselune".into(),
+                    folder: String::new(),
+                    columns: 0,
+                    rows: 0,
                     buttons: vec![
                         DeckButton {
                             id: "mic_mute_toggle".into(), label_th: "สลับไมค์".into(), label_en: "Mic Toggle".into(),
                             icon: "mic".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
-                            action: "toggle_mic_mute".into(), required_perm: "audio".into(), confirm_required: false,
+                            action: "toggle_mic_mute".into(), required_perm: "audio".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "cam_privacy_toggle".into(), label_th: "สลับกล้อง".into(), label_en: "Cam Privacy".into(),
                             icon: "cam".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
-                            action: "toggle_cam_privacy".into(), required_perm: "camera".into(), confirm_required: false,
+                            action: "toggle_cam_privacy".into(), required_perm: "camera".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "obs_replay_save".into(), label_th: "บันทึก Replay".into(), label_en: "Save Replay".into(),
                             icon: "replay".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
-                            action: "obs_replay_save".into(), required_perm: "obs_control".into(), confirm_required: false,
+                            action: "obs_replay_save".into(), required_perm: "obs_control".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "obs_rec_toggle".into(), label_th: "อัดคลิป".into(), label_en: "Record".into(),
                             icon: "rec".into(), color: "#f87171".into(), target: DeckTarget::Obs,
-                            action: "obs_record_toggle".into(), required_perm: "obs_control".into(), confirm_required: false,
+                            action: "obs_record_toggle".into(), required_perm: "obs_control".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "obs_brb_scene".into(), label_th: "ฉาก BRB".into(), label_en: "BRB Scene".into(),
                             icon: "layers".into(), color: "#f59e0b".into(), target: DeckTarget::Obs,
                             action: format!("obs_scene:{}", pulselink_proto::PANIC_BRB_SCENE_NAME),
-                            required_perm: "scene".into(), confirm_required: false,
+                            required_perm: "scene".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "obs_live_toggle".into(), label_th: "ไลฟ์สด".into(), label_en: "Go Live".into(),
                             icon: "radio".into(), color: "#22c55e".into(), target: DeckTarget::Obs,
-                            action: "live_toggle".into(), required_perm: "broadcast".into(), confirm_required: true,
+                            action: "live_toggle".into(), required_perm: "broadcast".into(), confirm_required: true, param: String::new(),
                         },
                     ],
                 },
@@ -197,26 +266,30 @@ impl Default for DeckLayout {
                     id: "presets".into(),
                     title_th: "โปรไฟล์".into(),
                     title_en: "Presets".into(),
+                    kind: "pulselune".into(),
+                    folder: String::new(),
+                    columns: 0,
+                    rows: 0,
                     buttons: vec![
                         DeckButton {
                             id: "prof_fps".into(), label_th: "โหมดเล่นเกม".into(), label_en: "Gaming".into(),
                             icon: "gamepad".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
-                            action: "profile:competitive".into(), required_perm: "mixer".into(), confirm_required: false,
+                            action: "profile:competitive".into(), required_perm: "mixer".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "prof_chat".into(), label_th: "โหมดคุยแชท".into(), label_en: "Chatting".into(),
                             icon: "chat".into(), color: "#38bdf8".into(), target: DeckTarget::Sender,
-                            action: "profile:chatting".into(), required_perm: "mixer".into(), confirm_required: false,
+                            action: "profile:chatting".into(), required_perm: "mixer".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "mute_game".into(), label_th: "ปิดเสียงเกม".into(), label_en: "Mute Game".into(),
                             icon: "volume-x".into(), color: "#f59e0b".into(), target: DeckTarget::Sender,
-                            action: "set_bus_muted:game:true".into(), required_perm: "mixer".into(), confirm_required: false,
+                            action: "set_bus_muted:game:true".into(), required_perm: "mixer".into(), confirm_required: false, param: String::new(),
                         },
                         DeckButton {
                             id: "stop_share".into(), label_th: "หยุดแชร์ภาพ".into(), label_en: "Stop Share".into(),
                             icon: "stop".into(), color: "#f87171".into(), target: DeckTarget::Sender,
-                            action: "stop_screen".into(), required_perm: "obs_control".into(), confirm_required: true,
+                            action: "stop_screen".into(), required_perm: "obs_control".into(), confirm_required: true, param: String::new(),
                         },
                     ],
                 },
@@ -365,6 +438,25 @@ fn validate_single_action(perms: &DeckPermissions, action: &str, confirmed: bool
             }
             if !confirmed {
                 return Err("Explicit confirmation required for live start/stop".into());
+            }
+            Ok(())
+        }
+        x if x.starts_with("launch_btn:") || x.starts_with("open_chat_pc:") => {
+            if !perms.apps {
+                return Err("Apps/launcher permission is disabled for this device".into());
+            }
+            let id = x.split_once(':').map(|(_, r)| r.trim()).unwrap_or("");
+            if id.is_empty() || id.len() > 80 {
+                return Err("Invalid button/chat ID".into());
+            }
+            Ok(())
+        }
+        x if x.starts_with("sys:") => {
+            if !perms.apps {
+                return Err("Apps/launcher permission is disabled for this device".into());
+            }
+            if !is_valid_sys_action(&x["sys:".len()..]) {
+                return Err("Unknown system action".into());
             }
             Ok(())
         }
@@ -690,5 +782,60 @@ mod tests {
         let mixer_only = DeckPermissions { audio: false, mixer: true, ..Default::default() };
         assert!(deck.validate_command(&mixer_only, &cmd("m5", "set_bus_muted:game:true"), now).is_ok());
         assert!(deck.validate_command(&mixer_only, &cmd("m6", "set_bus_muted:mic:true"), now).is_err());
+    }
+
+    #[test]
+    fn apps_permission_gates_launch_chat_and_sys_actions() {
+        let mut deck = DeckRuntime::default();
+        let def = DeckPermissions::default();
+        assert!(!def.apps);
+        let now = 70_000;
+        let cmd = |id: &str, action: &str| DeckCommandRequest {
+            request_id: id.into(), issued_at_ms: now, ttl_ms: 5_000,
+            action: action.into(), confirmed: false, value: None,
+        };
+        assert!(deck.validate_command(&def, &cmd("a1", "launch_btn:app1"), now).is_err());
+        assert!(deck.validate_command(&def, &cmd("a2", "open_chat_pc:ch1"), now).is_err());
+        assert!(deck.validate_command(&def, &cmd("a3", "sys:media_play_pause"), now).is_err());
+
+        let app_perm = DeckPermissions { apps: true, ..Default::default() };
+        assert!(deck.validate_command(&app_perm, &cmd("a4", "launch_btn:app1"), now).is_ok());
+        assert!(deck.validate_command(&app_perm, &cmd("a5", "open_chat_pc:ch1"), now).is_ok());
+        assert!(deck.validate_command(&app_perm, &cmd("a6", "sys:media_play_pause"), now).is_ok());
+        assert!(deck.validate_command(&app_perm, &cmd("a7", "sys:unknown_cmd"), now).is_err());
+        assert!(deck.validate_command(&app_perm, &cmd("a8", "launch_btn:  "), now).is_err());
+    }
+
+    #[test]
+    fn safe_http_url_and_schema_2_compat() {
+        assert!(is_safe_http_url("https://www.twitch.tv/embed/test/chat"));
+        assert!(is_safe_http_url("http://127.0.0.1:8080/chat"));
+        assert!(!is_safe_http_url(""));
+        assert!(!is_safe_http_url("javascript:alert(1)"));
+        assert!(!is_safe_http_url("file:///C:/secret.txt"));
+        assert!(!is_safe_http_url("https://bad url.com"));
+        assert!(!is_safe_http_url("https://"));
+
+        // Schema 2 JSON without apps/param/kind/folder/columns/rows/chat_channels must parse safely.
+        let v2_perm: DeckPermissions = serde_json::from_str(r#"{"audio":true,"mixer":true}"#).unwrap();
+        assert!(!v2_perm.apps);
+        let v2_layout: DeckLayout = serde_json::from_str(r##"{
+            "schema": 2,
+            "name": "Old Deck",
+            "pages": [{
+                "id": "main",
+                "title_th": "หลัก",
+                "title_en": "Main",
+                "buttons": [{
+                    "id": "b1", "label_th": "ไมค์", "label_en": "Mic",
+                    "icon": "mic", "color": "#38bdf8", "target": "sender",
+                    "action": "toggle_mic_mute", "required_perm": "audio"
+                }]
+            }]
+        }"##).unwrap();
+        assert!(v2_layout.chat_channels.is_empty());
+        assert_eq!(v2_layout.pages[0].columns, 0);
+        assert_eq!(v2_layout.pages[0].buttons[0].param, "");
+        assert!(v2_layout.find_button("b1").is_some());
     }
 }

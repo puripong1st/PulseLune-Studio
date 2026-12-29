@@ -704,3 +704,13 @@
 - `tools_ui.html`: ป้าย `ช้า (SW)` เฉพาะเมื่อ `JPEG` หรือ `!is_hw_decoder` (ใช้ `FPS ต่ำ` บน `HW GPU` ที่ `fps < 28`), ล้าง `Failed to fetch` อัตโนมัติบน `#statusLine` เมื่อ `/api/state` กลับมาปกติ
 - ผลตรวจ: JS OK, `pulselink-obs` **41 passed, 0 failed, 1 ignored, 0 warnings**, Inno `6.7.3` `3.422 s`, `test-obs.py` **4/4 `v4.0.12`**.
 - Rollback: `v4.0.11`.
+- **2026-12-29 (UAC install `v4.0.12` OBS plugin):** สำรอง `4.0.10` (`dist/backups/phase-3.24-obs-plugin/pulselune-obs.dll`), ติดตั้ง `4.0.12` ไปที่ `C:\ProgramData\obs-studio\plugins\pulselune-obs\pulselune-obs.dll` (`EXIT_CODE=0`, `MATCH=True`, SHA-256 `95a03167501553de8ed4a35a61683f8d7b942ea8c499718fc343e27b15313e66`).
+
+
+## 2026-12-29 · 3.25 · PulseLune Deck 4 แท็บ + Visual Editor 3 คอลัมน์ + Launcher & Stream Chat (`v4.1.0`) · implemented / tested ในเครื่อง
+- คำขอผู้ใช้ (`/grill-me` 5 ข้อ): 4 แท็บมือถือ (`PulseLune` | `มิกเซอร์` | `แอป` | `แชท` + `BRB`), Editor 3 คอลัมน์สไตล์ UR-DECK ใน Studio, เปิดโปรแกรม/โฟลเดอร์/URL/System Macro เลือกปลายทาง `Sender`/`OBS`/`Both` แบบ PC-owned allowlist, แท็บแชทสตรีมหลายช่อง (Twitch/YouTube/Kick + ปุ่มเปิดแท็บใหม่/เปิดบนคอมสตรีม), สิทธิ์ `apps` ปิดเป็นค่าเริ่มต้น
+- ไฟล์ที่เปลี่ยน: `launcher.rs` (ใหม่), `main.rs`, `deck.rs`, `control_bridge.rs` (`"launch_local"`), `server.rs` (`launch_btn:`, `open_chat_pc:`, `sys:`, max 16 pages & URL validation), `ui/index.html`, `ui/glass.css`, `ui/deck.html`, 4 `Cargo.toml`s, `Cargo.lock`, `installer/PulseLune.iss`
+- แก้ระหว่างทาง: แยก action นำทางโฟลเดอร์ Deck เป็น `nav_folder:` เพื่อไม่ชนกับ `folder:` เปิดโฟลเดอร์ Windows
+- ผลตรวจจริง (stream PC i5-12500H / Intel UHD / Win11 Build 26200): `check_ui_v410.py` PASS (`index.html` 45, `deck.html` 30, `tools_ui.html` 10 symbols), `cargo test --workspace --offline` PASS (0 failed, 0 warnings), `scripts/build.ps1` + Inno Setup `6.7.3` PASS (`3.453 s`, 0 warnings), `test-obs.py` PASS (`libobs 33.0.3`, 4/4 `v4.1.0`, `Clean shutdown`), `test-stream-smoothness.py --preview --ui --logs --check-update` PASS (`js_errors: []`, `gpu_path: true`, `idle 0.0% CPU`)
+- ข้อจำกัด: ยังไม่ได้ทดสอบมือถือจริงบน LAN และยังไม่ได้ทดสอบเปิดโปรแกรม/Twitch chat ข้าม 2 เครื่องจริง; Rollback ใช้ `v4.0.12`
+- ขั้นต่อไป: commit + tag `v4.1.0` + push + publish GitHub Release และเสนออัปเดต DLL ฝั่ง OBS ในเครื่องผ่าน UAC

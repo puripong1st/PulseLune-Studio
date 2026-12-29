@@ -67,4 +67,6 @@
 
 [3.23 GPU Cursor Compositor](3.23-gpu-cursor-compositor.md) — `v4.0.11` Released (GPU HLSL cursor overlay verified)
 
-[3.24 OBS FPS Sync & Badge Fix](3.24-obs-fps-sync-and-badge-fix.md) — `v4.0.12` ผ่านในเครื่อง (`skip_output >= 3`, ป้าย `FPS ต่ำ`, auto-clear `Failed to fetch`) · กำลังเผยแพร่ Release
+[3.24 OBS FPS Sync & Badge Fix](3.24-obs-fps-sync-and-badge-fix.md) — `v4.0.12` Released & local OBS DLL updated (`95a03167...`)
+
+[3.25 Deck 4-Tab, 3-Col Visual Editor, Apps & Chat](3.25-deck-editor-apps-and-chat.md) — `v4.1.0` ผ่านในเครื่อง (JS/SVG, tests, Inno `6.7.3`, `libobs 33.0.3` 4/4, live E2E) · กำลังเผยแพร่ Release

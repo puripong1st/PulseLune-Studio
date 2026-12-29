@@ -319,6 +319,150 @@ struct BridgeRequest {
     include_cam: bool,
     #[serde(default = "yes")]
     vod_exclude_track2: bool,
+    #[serde(default)]
+    launch_kind: String,
+    #[serde(default)]
+    launch_target: String,
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(
+        hwnd: *mut std::ffi::c_void,
+        lp_operation: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show_cmd: i32,
+    ) -> isize;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
+}
+
+const KEYEVENTF_KEYUP: u32 = 0x0002;
+const SW_SHOWNORMAL: i32 = 1;
+
+fn is_safe_http_url(url: &str) -> bool {
+    let t = url.trim();
+    if t.is_empty() || t.len() > 512 || t.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    (low.starts_with("https://") && t.len() > 8) || (low.starts_with("http://") && t.len() > 7)
+}
+
+fn tap_vk(vk: u8) {
+    unsafe {
+        keybd_event(vk, 0, 0, 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+fn chord_vk(mods: &[u8], key: u8) {
+    unsafe {
+        for &m in mods {
+            keybd_event(m, 0, 0, 0);
+        }
+        keybd_event(key, 0, 0, 0);
+        keybd_event(key, 0, KEYEVENTF_KEYUP, 0);
+        for &m in mods.iter().rev() {
+            keybd_event(m, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+fn exec_sys_key(key: &str) -> Result<String, String> {
+    match key {
+        "media_play_pause" => { tap_vk(0xB3); Ok("Play/Pause sent".into()) }
+        "media_next" => { tap_vk(0xB0); Ok("Next track sent".into()) }
+        "media_prev" => { tap_vk(0xB1); Ok("Previous track sent".into()) }
+        "media_mute" => { tap_vk(0xAD); Ok("Volume mute toggled".into()) }
+        "show_desktop" => { chord_vk(&[0x5B], 0x44); Ok("Show Desktop toggled".into()) }
+        "task_manager" => { chord_vk(&[0x11, 0x10], 0x1B); Ok("Task Manager opened".into()) }
+        "screenshot" => { chord_vk(&[0x5B, 0x10], 0x53); Ok("Snipping overlay opened".into()) }
+        "emoji_panel" => { chord_vk(&[0x5B], 0xBE); Ok("Emoji panel toggled".into()) }
+        "clipboard_history" => { chord_vk(&[0x5B], 0x56); Ok("Clipboard history toggled".into()) }
+        _ => Err("Unknown system action".into()),
+    }
+}
+
+fn validate_launch_local(kind: &str, target: &str) -> Result<(), String> {
+    let t = target.trim();
+    if t.is_empty() || t.contains('\0') {
+        return Err("Launch target is empty or invalid".into());
+    }
+    match kind {
+        "url" => {
+            if !is_safe_http_url(t) {
+                return Err("Only http:// and https:// URLs are allowed".into());
+            }
+            Ok(())
+        }
+        "app" => {
+            if !std::path::Path::new(t).is_file() {
+                return Err("Configured executable or file does not exist".into());
+            }
+            Ok(())
+        }
+        "folder" => {
+            if !std::path::Path::new(t).is_dir() {
+                return Err("Configured folder does not exist".into());
+            }
+            Ok(())
+        }
+        "sys" => {
+            if matches!(
+                t,
+                "media_play_pause"
+                    | "media_next"
+                    | "media_prev"
+                    | "media_mute"
+                    | "show_desktop"
+                    | "task_manager"
+                    | "screenshot"
+                    | "emoji_panel"
+                    | "clipboard_history"
+            ) {
+                Ok(())
+            } else {
+                Err("Unknown system action".into())
+            }
+        }
+        _ => Err("Unsupported launch_kind".into()),
+    }
+}
+
+fn launch_local_target(kind: &str, target: &str) -> Result<String, String> {
+    let t = target.trim();
+    validate_launch_local(kind, t)?;
+    if kind == "sys" {
+        return exec_sys_key(t);
+    }
+    let w_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    let w_target: Vec<u16> = t.encode_utf16().chain(std::iter::once(0)).collect();
+    let rc = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            w_open.as_ptr(),
+            w_target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if rc <= 32 {
+        return Err(format!("ShellExecuteW failed (code {rc})"));
+    }
+    Ok(match kind {
+        "url" => "URL opened on OBS PC",
+        "app" => "Application launched on OBS PC",
+        "folder" => "Folder opened on OBS PC",
+        _ => "Done",
+    }
+    .into())
 }
 
 fn yes() -> bool {
@@ -522,6 +666,10 @@ fn process_line(
                 },
                 "replay_start" => match backend.replay_start() {
                     Ok(active) => serde_json::json!({"ok": active, "replay_active": active, "detail": if active { "Replay Buffer started" } else { "Replay Buffer not enabled in OBS Settings" }}),
+                    Err(e) => serde_json::json!({"ok": false, "error": e}),
+                },
+                "launch_local" => match launch_local_target(req.launch_kind.trim(), req.launch_target.trim()) {
+                    Ok(msg) => serde_json::json!({"ok": true, "detail": msg}),
                     Err(e) => serde_json::json!({"ok": false, "error": e}),
                 },
                 "auto_setup" => match backend.auto_setup(req.include_music, req.include_cam, req.vod_exclude_track2) {
@@ -1063,5 +1211,48 @@ mod tests {
         let val: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(val["ok"], true);
         assert_eq!(val["protocol"], "pulselune-obs-bridge-v1");
+    }
+
+    #[test]
+    fn launch_local_enforces_auth_and_safe_targets() {
+        let state = Arc::new(Mutex::new(BridgeState::load(None)));
+        let backend: Arc<dyn BridgeBackend> = MockBackend::new();
+
+        // Unauthenticated call must fail.
+        let unauth = process_line(
+            r#"{"op":"launch_local","launch_kind":"url","launch_target":"https://example.com","request_id":"l0","issued_at_ms":1000}"#,
+            false,
+            &state,
+            &backend,
+            1000,
+        );
+        assert_eq!(unauth["ok"], false);
+
+        let tok = state.lock().unwrap().issue_token("Test", 1000).unwrap();
+
+        // Unsafe URL schemes, unknown sys keys, and nonexistent files must fail.
+        for (rid, kind, target) in [
+            ("l1", "url", "javascript:alert(1)"),
+            ("l2", "url", "file:///C:/Windows/System32/cmd.exe"),
+            ("l3", "sys", "format_disk"),
+            ("l4", "app", "C:\\does-not-exist-pulselune-12345.exe"),
+            ("l5", "folder", "C:\\does-not-exist-pulselune-dir-12345"),
+            ("l6", "shell", "whoami"),
+        ] {
+            let line = serde_json::json!({
+                "op": "launch_local",
+                "token": tok,
+                "request_id": rid,
+                "issued_at_ms": 1000,
+                "launch_kind": kind,
+                "launch_target": target,
+            })
+            .to_string();
+            let res = process_line(&line, false, &state, &backend, 1000);
+            assert_eq!(res["ok"], false, "expected failure for {kind}:{target}");
+        }
+
+        assert!(validate_launch_local("url", "https://www.twitch.tv/popout/demo/chat").is_ok());
+        assert!(validate_launch_local("sys", "media_play_pause").is_ok());
     }
 }
