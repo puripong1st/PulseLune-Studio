@@ -470,7 +470,7 @@ pub fn display_list() -> Result<Vec<serde_json::Value>, String> {
         .collect())
 }
 
-fn exe_name_from_pid(pid: u32) -> Option<String> {
+pub(crate) fn exe_name_from_pid(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
     }
@@ -1789,7 +1789,16 @@ fn video_wifi(mode: &str, local: bool, remote: bool) -> bool {
 // Pace submitted pictures, including asynchronous MFT inputs. Never repay a long
 // stall with an unbounded burst or charge an idle DXGI timeout as a picture.
 fn capture_deadline(last: Instant, now: Instant, period: Duration, submitted: bool) -> Instant {
-    if !submitted || now > last + period { now } else { last + period }
+    // A small late wake (e.g. 9 ms for 120 Hz) should not shift every later frame.
+    // Carry at most a quarter period of debt. Rebase completely after a missed slot.
+    let target = last + period;
+    if !submitted || now >= target + period {
+        now
+    } else if now > target + period / 4 {
+        now - period / 4
+    } else {
+        target
+    }
 }
 
 // Session-only adaptation: saved width/FPS/bitrate remain the user's ceilings.
@@ -1798,10 +1807,11 @@ struct StreamAdaptation {
     resolution_step: u8,
     congested_windows: u8,
     clean_windows: u8,
+    wifi_quality_windows: u8,
 }
 impl Default for StreamAdaptation {
     fn default() -> Self {
-        Self { bitrate_scale: 1.0, resolution_step: 0, congested_windows: 0, clean_windows: 0 }
+        Self { bitrate_scale: 1.0, resolution_step: 0, congested_windows: 0, clean_windows: 0, wifi_quality_windows: 0 }
     }
 }
 impl StreamAdaptation {
@@ -1838,6 +1848,16 @@ impl StreamAdaptation {
         }
     }
 
+    fn observe_wifi_quality(&mut self, eligible: bool, busy_video: bool, drops: u64, plis: u64) {
+        // Never count an idle desktop as evidence that the link can sustain high FPS.
+        // Each six clean 1.5s windows unlocks up to 2 Mbps, only for automatic high-rate Wi-Fi.
+        if !eligible || drops > 0 || plis > 0 || self.resolution_step != 0 || self.bitrate_scale < 1.0 {
+            self.wifi_quality_windows = 0;
+        } else if busy_video {
+            self.wifi_quality_windows = (self.wifi_quality_windows + 1).min(18);
+        }
+    }
+
     fn max_width(&self, cfg: &ScreenConfig) -> u32 {
         if !cfg.adaptive || self.resolution_step == 0 {
             return cfg.max_width;
@@ -1853,8 +1873,9 @@ impl StreamAdaptation {
         } else {
             let px_fps = w as u64 * h as u64 * cfg.fps.max(1) as u64;
             let raw = if any_wifi {
-                // Keep Wi-Fi payload + FEC k=4 headroom safely below residential AP bufferbloat knees.
-                (px_fps / 10).clamp(6_000_000, 18_000_000)
+                let steps = if cfg.adaptive && cfg.fps >= 90 { self.wifi_quality_windows / 6 } else { 0 };
+                let ceiling = 18_000_000 + u64::from(steps) * 2_000_000;
+                (px_fps / 10).clamp(6_000_000, ceiling)
             } else {
                 (px_fps / 5).clamp(8_000_000, 55_000_000)
             };
@@ -2321,7 +2342,8 @@ impl UdpSendWorker {
     }
 
     fn flush_stats(&self, trace: &Trace, local_drops: &std::cell::Cell<u64>, udp_bytes: &std::cell::Cell<u64>) {
-        let _ = self.drain_completions(trace);
+        // enqueue drains the bounded completion queue and reuses its payload buffer.
+        // Draining here discarded the reusable allocation before every capture tick.
         let pkts = self.stats.packets.swap(0, Ordering::Relaxed);
         let drops = self.stats.drops.swap(0, Ordering::Relaxed);
         let retries = self.stats.retries.swap(0, Ordering::Relaxed);
@@ -2477,6 +2499,8 @@ pub fn serve_slot_ex(
     let mut last_tcp_ka = Instant::now();
     let mut obs_on_wifi = state.obs_peer_is_wifi.load(Ordering::Relaxed);
     let mut obs_interleaved = false;
+    let mut received_hello = false;
+    let mut last_payload_kbps = 0u32;
     let mut obs_mtu_1392 = false;
     let mut adaptation = StreamAdaptation::default();
     let mut last_abr_eval = Instant::now();
@@ -2713,6 +2737,7 @@ pub fn serve_slot_ex(
                         if let Some(ctrl) = VideoCtrlPacket::decode(&ctrl_buf[..n]) {
                             match ctrl.kind {
                                 VKIND_HELLO => {
+                                    received_hello = true;
                                     obs_on_wifi = (ctrl.flags & VCTRL_FLAG_WIFI) != 0;
                                     obs_interleaved = (ctrl.flags & VCTRL_FLAG_INTERLEAVED) != 0;
                                     obs_mtu_1392 = (ctrl.flags & VCTRL_FLAG_MTU_1392) != 0;
@@ -2759,7 +2784,14 @@ pub fn serve_slot_ex(
         cfg.quality = actual;
         // Lightweight ABR: back off bitrate slightly on congestion drops/PLI bursts, recover cleanly.
         if last_abr_eval.elapsed() >= Duration::from_millis(1500) {
-            adaptation.observe(cfg.adaptive, local_drops.replace(0), std::mem::take(&mut local_plis));
+            let drops = local_drops.replace(0);
+            let plis = std::mem::take(&mut local_plis);
+            adaptation.observe(cfg.adaptive, drops, plis);
+            adaptation.observe_wifi_quality(
+                any_wifi && received_hello && cfg.adaptive && cfg.bitrate_kbps == 0 && cfg.fps >= 90,
+                hw_enc_bps > 0 && last_payload_kbps >= hw_enc_bps / 1_000 * 7 / 10,
+                drops, plis,
+            );
             last_abr_eval = Instant::now();
         }
         cfg.max_width = adaptation.max_width(&cfg);
@@ -3421,6 +3453,7 @@ pub fn serve_slot_ex(
             }
             let fps_x10 = (sample_frames as f64 * 10.0 / elapsed) as u32;
             let kbps = (sample_bytes as f64 * 8.0 / 1000.0 / elapsed) as u32;
+            last_payload_kbps = kbps;
             if is_primary {
                 FPS_X10.store(fps_x10, Ordering::Relaxed);
                 UDP_KBPS.store((udp_bytes.get() as f64 * 0.008 / elapsed) as u32, Ordering::Relaxed);
@@ -3439,7 +3472,8 @@ pub fn serve_slot_ex(
                 "encoder_target_kbps":if hw_enc.is_some(){hw_enc_bps/1000}else{0},
                 "payload_kbps":kbps,"udp_kbps":(udp_bytes.get() as f64 * 0.008 / elapsed) as u32,
                 "udp":udp_tx.is_some(),"wifi":any_wifi,"fec_group":if any_wifi {4}else{8},
-                "abr_percent":percent,"resolution_step":step,"adaptation":reason
+                "abr_percent":percent,"resolution_step":step,"adaptation":reason,
+                "wifi_quality_steps":adaptation.wifi_quality_windows / 6
             });
             if !gpu_path && hw_enc.is_some() {
                 if let Some(ref code) = d3d_fallback_code {
@@ -3507,6 +3541,43 @@ mod tests {
             assert_eq!(capture_deadline(at, at, period, false), at);
             assert_eq!(capture_deadline(start, at, period, true), at);
         }
+    }
+
+    #[test]
+    fn cadence_recovers_small_overruns_without_catch_up_bursts() {
+        let start = Instant::now();
+        let period = Duration::from_secs_f64(1.0 / 120.0);
+        let mut deadline = start;
+        for _ in 0..60 {
+            let late = deadline + period + Duration::from_millis(1);
+            deadline = capture_deadline(deadline, late, period, true);
+            assert!(deadline <= late);
+            deadline = capture_deadline(deadline, late + Duration::from_millis(2), period, true);
+        }
+        assert_eq!(deadline, start + period * 120);
+        let stall = deadline + period + period / 2;
+        assert_eq!(capture_deadline(deadline, stall, period, true), stall - period / 4);
+        assert_eq!(capture_deadline(deadline, stall, period, false), stall);
+    }
+
+    #[test]
+    fn high_fps_auto_wifi_only_expands_under_clean_load() {
+        let mut cfg = ScreenConfig { fps: 120, max_width: 1920, bitrate_kbps: 0, adaptive: true, ..ScreenConfig::default() };
+        let mut a = StreamAdaptation::default();
+        for _ in 0..18 { a.observe_wifi_quality(true, false, 0, 0); }
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 18_000_000);
+        for expected in [20_000_000, 22_000_000, 24_000_000] {
+            for _ in 0..6 { a.observe_wifi_quality(true, true, 0, 0); }
+            assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), expected);
+        }
+        cfg.bitrate_kbps = 12_000;
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 12_000_000);
+        cfg.bitrate_kbps = 0;
+        a.observe_wifi_quality(true, true, 0, 1);
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 18_000_000);
+        a.observe(true, 1, 0);
+        for _ in 0..18 { a.observe_wifi_quality(true, true, 0, 0); }
+        assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 14_400_000);
     }
 
     #[test]

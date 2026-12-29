@@ -17,6 +17,7 @@ mod self_heal;
 #[allow(dead_code)]
 mod telemetry;
 mod tools_panel;
+mod moonlight;
 #[allow(dead_code)]
 mod updater;
 #[allow(dead_code)]
@@ -218,6 +219,12 @@ struct ObsApi {
     obs_scene_add: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>,
     obs_scene_enum_items: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool, *mut c_void)>,
     obs_sceneitem_get_source: Option<unsafe extern "C" fn(*const c_void) -> *mut c_void>,
+    obs_source_update: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    obs_source_get_ref: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    obs_sceneitem_visible: Option<unsafe extern "C" fn(*const c_void) -> bool>,
+    obs_sceneitem_set_visible: Option<unsafe extern "C" fn(*mut c_void, bool) -> bool>,
+    obs_sceneitem_is_group: Option<unsafe extern "C" fn(*const c_void) -> bool>,
+    obs_sceneitem_group_enum_items: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool, *mut c_void)>,
     obs_sceneitem_remove: Option<unsafe extern "C" fn(*mut c_void)>,
     obs_source_create: Option<unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void, *mut c_void) -> *mut c_void>,
     obs_source_release: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -455,6 +462,12 @@ unsafe fn init_obs_api() -> bool {
         obs_scene_add: resolve_sym(hmod, b"obs_scene_add\0"),
         obs_scene_enum_items: resolve_sym(hmod, b"obs_scene_enum_items\0"),
         obs_sceneitem_get_source: resolve_sym(hmod, b"obs_sceneitem_get_source\0"),
+        obs_source_update: resolve_sym(hmod, b"obs_source_update\0"),
+        obs_source_get_ref: resolve_sym(hmod, b"obs_source_get_ref\0"),
+        obs_sceneitem_visible: resolve_sym(hmod, b"obs_sceneitem_visible\0"),
+        obs_sceneitem_set_visible: resolve_sym(hmod, b"obs_sceneitem_set_visible\0"),
+        obs_sceneitem_is_group: resolve_sym(hmod, b"obs_sceneitem_is_group\0"),
+        obs_sceneitem_group_enum_items: resolve_sym(hmod, b"obs_sceneitem_group_enum_items\0"),
         obs_sceneitem_remove: resolve_sym(hmod, b"obs_sceneitem_remove\0"),
         obs_source_create: resolve_sym(hmod, b"obs_source_create\0"),
         obs_source_release: resolve_sym(hmod, b"obs_source_release\0"),
@@ -3434,6 +3447,7 @@ impl control_bridge::BridgeBackend for RealObsBackend {
                             }
                         }
                     });
+                    moonlight::status(api, &mut snap);
                     snap.brb_scene_exists = snap
                         .scenes
                         .iter()
@@ -3443,6 +3457,15 @@ impl control_bridge::BridgeBackend for RealObsBackend {
             snap
         })
         .unwrap_or_default()
+    }
+
+    fn stop_moonlight(&self) -> Result<(usize, usize), String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        run_on_obs_ui_thread(move || {
+            if std::time::Instant::now() >= deadline { return Err("OBS request expired".into()); }
+            unsafe { with_obs_scenes(|api, fe, scenes| moonlight::stop(api, fe, scenes)) }
+                .ok_or("OBS scenes unavailable")?
+        }).ok_or("OBS UI thread timeout")?
     }
 
     fn switch_scene(&self, scene_name: &str) -> Result<String, String> {

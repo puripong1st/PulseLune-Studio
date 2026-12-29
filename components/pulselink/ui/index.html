@@ -107,7 +107,7 @@
     <div class="row"><input id="wizBridgePin" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="Bridge PIN 6 หลัก" style="max-width:140px"><button type="button" class="btn sm" id="wizBridgePairBtn">จับคู่ด้วย PIN</button><button type="button" class="btn sm" id="wizBridgeLocalBtn">เครื่องเดียวกัน</button></div>
    </details>
    <details><summary>ยังไม่มีปลั๊กอิน OBS หรือเชื่อมต่อไม่ได้?</summary>
-    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.1.2-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
+    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.1.3-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
     <p class="hint" data-no-i18n>Ports: Gaming TCP 48380 / UDP 48303, 48309 · Streaming TCP 48286 / UDP 48300–48302, 48304, 48309 + obs64.exe UDP</p>
    </details>
   </div>
@@ -177,7 +177,7 @@
 <!-- MAIN CONSOLE SHELL -->
 <div class="app-shell">
  <aside class="rail">
-  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.1.2</small></div></div>
+  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.1.3</small></div></div>
   <nav class="rail-nav" aria-label="เมนูหลัก">
    <button type="button" data-page="overview" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>หน้าแรก</span></button>
    <button type="button" data-page="screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><span>หน้าจอ</span></button>
@@ -187,7 +187,7 @@
   </nav>
   <div class="rail-foot">
    <button type="button" class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer" data-no-i18n>v4.1.2</div>
+   <div class="rail-ver" id="railVer" data-no-i18n>v4.1.3</div>
   </div>
  </aside>
 
@@ -226,6 +226,14 @@
      <button type="button" class="btn lg danger" id="ovStopAllBtn" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>หยุดทั้งหมด</span></button>
     </div>
    </div>
+   <div class="update-strip" id="localMoonlight" hidden role="status">
+    <span>พบ Moonlight บนเครื่องเกม · ปิดหน้าต่างเพื่อหยุดรับภาพซ้อน</span>
+    <button class="btn sm" type="button" id="closeLocalMoonlight">ปิด Moonlight บนเครื่องนี้</button>
+   </div>
+   <div class="update-strip" id="obsMoonlight" hidden role="status">
+    <span id="moonlightHint"></span>
+    <button class="btn sm" type="button" id="stopObsMoonlight">หยุด Moonlight ใน OBS</button>
+   </div>
    <!-- Pre-Live Green Light Readiness Bar (4 clickable jump chips) -->
    <div class="readiness-bar" aria-label="ตรวจพร้อมไลฟ์">
     <button type="button" class="ready-chip" id="rcObs" data-jump="overview"><span class="rc-left"><i></i><span>เครื่องสตรีม (OBS)</span></span><small id="rcObsTxt">—</small></button>
@@ -254,7 +262,7 @@
     </div>
     <div class="panel">
      <div class="panel-head"><h2>OBS Control Bridge</h2><button type="button" class="icon-btn" id="obsRefreshBtn" title="อัปเดตสถานะ OBS" aria-label="อัปเดตสถานะ OBS"><svg class="icon" style="width:15px;height:15px" aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
-     <p class="hint" id="obsBridgeSummary" role="status" aria-live="polite">ยังไม่ได้จับคู่กับปลั๊กอิน OBS — ใช้งานเสียงและภาพได้ทันทีหลังเลือกเครื่องสตรีม</p>
+     <p class="hint" id="obsBridgeSummary" role="status" aria-live="polite">จับคู่ OBS Bridge เพื่อควบคุม Moonlight จากเครื่องเกม · แชร์ภาพและเสียงได้โดยไม่ต้องจับคู่</p>
      <div id="obsBridgeControls" hidden style="margin-top:10px" class="stack">
       <div class="row"><select id="obsSceneSelect" aria-label="ฉาก OBS" style="flex:1"></select><button type="button" class="btn accent-outline" id="obsSwitchSceneBtn">สลับฉาก</button></div>
       <div class="row">
@@ -560,7 +568,7 @@
   <section class="page" id="page-system" hidden>
    <div class="page-head">
     <div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div>
-    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.1.2</span></div>
+    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.1.3</span></div>
    </div>
    <div class="panel stack" data-setting-card="preset quick wifi lan eco ตั้งค่าด่วน">
     <div class="panel-head"><h2>ตั้งค่าด่วนในคลิกเดียว</h2><label class="switch"><input id="advancedMode" type="checkbox"><span>โหมดขั้นสูง</span></label></div>
@@ -817,7 +825,7 @@ function setPage(next){
  $("topTitle").textContent=t(pageNames[next]);
  if(state&&next==="audio"){renderApps(state);renderAudio(state);if(!dirty.mic)initMic(state.config);renderStatus(state)}
  if(state&&next==="media"){options($("cameraDevice"),[{value:"",label:"กล้องค่าเริ่มต้น"},...(state.cameras||[]).map(m=>({value:m.sym_link,label:m.name,userValue:true}))],state.config.camera.device_sym_link);loadDeckDevices()}
- if(next==="overview")refreshObsBridge();
+ if(next==="overview"){refreshObsBridge();localMoonlightCheck()}
  if(prev!==next){syncMicMeterWant();syncMeterPolling()}
 }
 document.querySelectorAll(".rail-nav button").forEach(b=>b.onclick=()=>setPage(b.dataset.page));
@@ -1278,7 +1286,7 @@ function renderStatus(s){
   }
   loadedVersion=s.version;
  }
- $("version").textContent=$("railVer").textContent="v"+(s.version||"4.1.2");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"4.1.3");
  $("audioStream").querySelector("span").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
  $("audioStream").className=s.streaming?"btn lg danger":"btn lg live-btn";
  $("undoProfile").disabled=!s.can_undo;
@@ -1357,15 +1365,39 @@ function syncAudioPanel(s){
 }
 
 /* ---- OBS Bridge / Deck / System Actions ---- */
+async function localMoonlightCheck(){
+ try { $("localMoonlight").hidden=!(await api("/api/moonlight/local")).found }catch{}
+}
+function showMoonlightNotice(st){
+ const busy=!!(st?.streaming||st?.recording);
+ $("obsMoonlight").hidden=!st?.moonlight_needs_stop;
+ $("stopObsMoonlight").disabled=busy;
+ const en=state?.config?.lang==="en";
+ $("stopObsMoonlight").textContent=en?"Stop Moonlight in OBS":"หยุด Moonlight ใน OBS";
+ $("moonlightHint").textContent=busy?(en?"Stop streaming or recording before switching sources.":"กรุณาหยุดไลฟ์หรืออัดก่อนเปลี่ยนแหล่งภาพ Moonlight"):
+ (en?"Moonlight may also be receiving video. Hide it and disconnect when hidden.":"Moonlight ใน OBS อาจรับภาพซ้อน · กดเพื่อซ่อนแหล่งภาพและตัดการเชื่อมต่อเมื่อซ่อน");
+}
+$("closeLocalMoonlight").onclick=()=>run(async()=>{
+ const result=await api("/api/obs/command",{action:"close_local_moonlight",confirmed:true});
+ toast(result.requested?"ส่งคำขอปิด Moonlight แล้ว":"ไม่พบหน้าต่างที่ปิดได้");
+ setTimeout(localMoonlightCheck,1000);
+},$("closeLocalMoonlight"));
+$("stopObsMoonlight").onclick=()=>run(async()=>{
+ const res=await api("/api/obs/command",{action:"stop_moonlight",confirmed:true});
+ toast(res.hidden_items||res.updated_sources?"ส่งคำขอหยุด Moonlight ใน OBS แล้ว":"ไม่มีแหล่งภาพที่ต้องเปลี่ยน");
+ await refreshObsBridge();
+ setTimeout(refreshObsBridge,1500);
+},$("stopObsMoonlight"));
 async function refreshObsBridge(){
  const mySeq=++bridgeSeq;
  try{
   const r=await api("/api/obs/status");
   if(mySeq!==bridgeSeq)return;
   const liveOk=!!(r.paired&&r.reachable&&r.status);
+  showMoonlightNotice(liveOk?r.status:null);
   lastBridgeOk=liveOk;lastBridgeReachable=!!r.reachable;lastBridgeErr=r.error||"";lastBridgeErrKind=r.error_kind||"";lastBridgeAddr=r.bridge_addr||"";
   $("obsBridgeControls").hidden=!liveOk;$("obsBridgePairBox").hidden=liveOk;
-  if(!r.configured){$("obsBridgeSummary").textContent=t("ยังไม่ได้จับคู่กับปลั๊กอิน OBS — ใช้งานเสียงและภาพได้ทันทีหลังเลือกเครื่องสตรีม")}
+  if(!r.configured){$("obsBridgeSummary").textContent=t("จับคู่ OBS Bridge เพื่อควบคุม Moonlight จากเครื่องเกม · แชร์ภาพและเสียงได้โดยไม่ต้องจับคู่")}
   else if(!r.paired){$("obsBridgeSummary").textContent=r.reachable?t("พบ OBS Bridge ที่ "+r.bridge_addr+" · กรอก PIN เพื่อเชื่อม"):t("ติดต่อ OBS ไม่ได้ ("+bridgeErrHint(r.error_kind,r.error,r.bridge_addr)+")")}
   else if(!r.reachable||!r.status){$("obsBridgeSummary").textContent=t("ติดต่อ OBS ไม่ได้ ("+bridgeErrHint(r.error_kind,r.error,r.bridge_addr)+")")}
   else{
@@ -1375,6 +1407,7 @@ async function refreshObsBridge(){
   }
  }catch(e){
   if(mySeq!==bridgeSeq)return;
+  showMoonlightNotice(null);
   lastBridgeOk=false;lastBridgeReachable=false;lastBridgeErr=e.message||"timeout";lastBridgeErrKind="timeout";
   $("obsBridgeSummary").textContent=t("ติดต่อ OBS ไม่ได้ ("+(e.message||"timeout")+")");
  }
@@ -2102,6 +2135,7 @@ async function refresh(force=false){
  }
 }
 refresh(true).then(refreshObsBridge);
+localMoonlightCheck();
 pollTimer=setInterval(()=>{if(!document.hidden)refresh()},2000);
 document.addEventListener("visibilitychange",()=>{if(document.hidden){if(previewOn)togglePreview(false);clearInterval(meterTimer);meterTimer=null;if(meterRaf){cancelAnimationFrame(meterRaf);meterRaf=0}syncMicMeterWant()}else{refresh();syncMicMeterWant();syncMeterPolling()}});
 </script>

@@ -1312,6 +1312,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     Err(e) => send_save_result(&mut stream, Err(e), keep_alive),
                 }
             }
+            ("GET", "/api/moonlight/local") => {
+                let found = local_moonlight(false) > 0;
+                send(&mut stream, "200 OK", "application/json", serde_json::json!({"ok":true,"found":found}).to_string().as_bytes(), false, keep_alive)
+            }
             ("GET", "/api/obs/status") => handle_obs_status(&mut stream, &state, keep_alive),
             ("POST", "/api/obs/pair") => handle_obs_pair(&mut stream, &state, &body, keep_alive),
             ("POST", "/api/quit") => {
@@ -2772,6 +2776,33 @@ fn query_windows_net_health() -> serde_json::Value {
     })
 }
 
+// Localhost-only UI. Never accept a client-supplied process ID or window handle.
+fn local_moonlight(close: bool) -> usize {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+    struct Scan { close: bool, count: usize }
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+        let scan = &mut *(param.0 as *mut Scan);
+        if !IsWindowVisible(hwnd).as_bool() { return BOOL(1); }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if crate::screen::exe_name_from_pid(pid).is_some_and(|s| s.eq_ignore_ascii_case("moonlight.exe")) {
+            if !scan.close { scan.count = 1; return BOOL(0); }
+            let mut current = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut current));
+            if current == pid && PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() {
+                scan.count += 1;
+            }
+        }
+        BOOL(1)
+    }
+    let mut scan = Scan {close, count:0};
+    unsafe { let _ = EnumWindows(Some(visit), LPARAM(&mut scan as *mut Scan as isize)); }
+    scan.count
+}
+
 fn handle_obs_command(stream: &mut TcpStream, state: &SharedState, body: &str, keep_alive: bool) -> bool {
     #[derive(Deserialize)]
     struct ObsCmdReq {
@@ -2795,6 +2826,14 @@ fn handle_obs_command(stream: &mut TcpStream, state: &SharedState, body: &str, k
         Err(e) => return send_save_result(stream, Err(e.to_string()), keep_alive),
     };
     let (op, extra) = match req.action.as_str() {
+        "stop_moonlight" | "close_local_moonlight" if !req.confirmed => {
+            return send(stream,"400 Bad Request","application/json",br#"{"ok":false,"error":"Explicit Moonlight action required"}"#,false,keep_alive)
+        }
+        "close_local_moonlight" => {
+            let requested = local_moonlight(true);
+            return send(stream,"200 OK","application/json",serde_json::json!({"ok":true,"requested":requested}).to_string().as_bytes(),false,keep_alive)
+        }
+        "stop_moonlight" => ("stop_moonlight", serde_json::json!({"confirmed": true})),
         "scene_switch" => ("scene_switch", serde_json::json!({"scene": req.scene})),
         "panic_brb" => {
             let _ = state.set_panic(true);

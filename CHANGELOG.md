@@ -5,6 +5,13 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.1.3` — 2026-12-29 ([Phase 3.28](docs/phases/3.28-stream-and-moonlight.md))
+
+- หน้าแรกเครื่องเกมแจ้งเมื่อพบหน้าต่าง Moonlight ให้กดปิดได้ หรือหยุดแหล่งภาพ Moonlight ผ่าน OBS Bridge ที่จับคู่แล้วเมื่อไม่ได้ไลฟ์หรือบันทึก
+- ปรับจังหวะจับภาพ 60/120 FPS และเพิ่มเพดาน Wi-Fi Auto แบบค่อยเป็นค่อยไปเมื่อสัญญาณดีและใช้บิตเรตสูง โดยคงค่าที่กำหนดเอง
+- เพิ่มปุ่มเลื่อนเสียงเร็วขึ้นทีละ 10 ms ต่อช่อง และสั่งปิดหน้าต่างควบคุมเฉพาะของปลั๊กอินเมื่ออัปเดตหรือปิด OBS หลังโหลดรุ่นนี้แล้ว
+- ยังไม่ได้ยืนยัน 120 FPS และ A/V sync ด้วยสองเครื่องจริง
+
 ## `v4.1.2` — 2026-12-29 (Phase 3.27 — Alt-Tab Flicker, Gaming FPS Drop, Audio Latency & Twitch Chat Fix)
 
 - **Fix Primary Monitor Flicker on Alt-Tab to Monitor 2 (`screen.rs`):** Guarded `last_gpu_tex` with `last_gpu_valid` + `last_cursor_drawn` (`should_emit_cursor_only_frame`) so leaving Monitor 1 emits at most one clean erase frame and invalidates cache — zero stale frames re-emitted.

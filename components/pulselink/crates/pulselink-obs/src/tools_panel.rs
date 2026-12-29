@@ -123,6 +123,8 @@ struct PanelState {
     cached_health: Mutex<(Option<telemetry::SceneHealthSnapshot>, u64)>,
     health_refreshing: AtomicBool,
     worker: Mutex<Option<JoinHandle<()>>>,
+    lifecycle: Mutex<Option<TcpStream>>,
+    app: Mutex<Option<std::process::Child>>,
 }
 
 const SCENE_HEALTH_TTL_MS: u64 = 4_000;
@@ -204,7 +206,41 @@ pub fn open_panel() {
             }
         }
     };
-    launch_app_window(&url);
+    if let Some(child) = launch_app_window(&url) {
+        if let Some(st) = panel_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            *st.app.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+        }
+    }
+}
+
+// A dedicated app-mode page holds one authenticated request. The cloned socket
+// outlives its HTTP worker, so shutdown needs no background polling or wait loop.
+fn dismiss_panel(st: &PanelState) {
+    if let Some(mut stream) = st.lifecycle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
+        send_resp(&mut stream, "200 OK", "text/plain", b"close", false);
+    }
+    // Chromium may refuse window.close(). Never close by title alone, never
+    // terminate a browser process, and never target the default browser tab.
+    let mut app = st.app.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(child) = app.as_mut() else { return };
+    if !matches!(child.try_wait(), Ok(None)) { return; }
+    let title: Vec<u16> = PANEL_WINDOW_TITLE.encode_utf16().collect();
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+        };
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        let mut pid = 0u32;
+        if hwnd != 0 && GetWindowThreadProcessId(hwnd, &mut pid) != 0 && pid == child.id() {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+}
+
+pub(crate) fn dismiss_for_update() {
+    let panel = panel_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(st) = panel { dismiss_panel(&st); }
 }
 
 /// Stops the loopback UI server cleanly (called from `obs_module_unload()`).
@@ -212,6 +248,7 @@ pub fn close_panel() {
     let st_opt = panel_slot().lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(st) = st_opt {
         st.stop.store(true, Ordering::Release);
+        dismiss_panel(&st);
         let port = st.port.load(Ordering::Acquire);
         if port > 0 {
             // Wake blocking accept() cleanly.
@@ -248,6 +285,8 @@ fn spawn_server() -> Result<(Arc<PanelState>, u16), String> {
         cached_health: Mutex::new((None, 0)),
         health_refreshing: AtomicBool::new(false),
         worker: Mutex::new(None),
+        lifecycle: Mutex::new(None),
+        app: Mutex::new(None),
     });
     // Pre-warm scene health snapshot off the caller thread so the first `/api/state` returns instantly.
     let _ = get_cached_scene_health(&st);
@@ -359,9 +398,9 @@ fn focus_existing_panel_window() -> bool {
     false
 }
 
-fn launch_app_window(url: &str) {
+fn launch_app_window(url: &str) -> Option<std::process::Child> {
     if focus_existing_panel_window() {
-        return;
+        return None;
     }
     let profile_dir = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -378,8 +417,8 @@ fn launch_app_window(url: &str) {
     ];
     for exe in candidates {
         if Path::new(exe).is_file() {
-            let arg_app = format!("--app={url}");
-            if Command::new(exe)
+            let arg_app = format!("--app={url}#obs-shell");
+            if let Ok(child) = Command::new(exe)
                 .args([
                     arg_app.as_str(),
                     "--window-size=1140,800",
@@ -394,15 +433,15 @@ fn launch_app_window(url: &str) {
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
-                .is_ok()
             {
                 apply_app_window_icon_once();
-                return;
+                return Some(child);
             }
         }
     }
     // Fallback to user default browser (one-shot on explicit user click).
     let _ = Command::new("cmd.exe").args(["/c", "start", "", url]).creation_flags(CREATE_NO_WINDOW).spawn();
+    None
 }
 
 fn send_resp_ext(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8], cache: &str, keep_alive: bool) {
@@ -605,6 +644,15 @@ fn handle_single_request(
     }
 
     match (method, path) {
+        ("GET", "/api/panel/lifecycle") => {
+            let mut socket = st.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            if st.stop.load(Ordering::Acquire) {
+                send_resp(stream, "200 OK", "text/plain", b"close", false);
+            } else if let Ok(handle) = stream.try_clone() {
+                *socket = Some(handle);
+            }
+            return false;
+        }
         ("GET", "/api/state") => {
             let (audio, video) = telemetry::snapshot_sources();
             let returns = telemetry::snapshot_return_filters();
@@ -928,6 +976,8 @@ mod tests {
             cached_health: Mutex::new((None, 0)),
             health_refreshing: AtomicBool::new(false),
             worker: Mutex::new(None),
+            lifecycle: Mutex::new(None),
+            app: Mutex::new(None),
         });
         let st_run = st.clone();
         let h = thread::spawn(move || server_loop(listener, st_run));
@@ -950,6 +1000,25 @@ mod tests {
             &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
         );
         assert!(r_html.starts_with("HTTP/1.1 200") && r_html.contains("deadbeef01234567"), "HTML token injection failed");
+
+        let denied = raw_http(port, &format!(
+            "GET /api/panel/lifecycle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        ));
+        assert!(denied.starts_with("HTTP/1.1 403"));
+        assert!(st.lifecycle.lock().unwrap().is_none());
+        let mut shell = TcpStream::connect(("127.0.0.1",port)).unwrap();
+        shell.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        write!(shell,"GET /api/panel/lifecycle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-PL-Token: deadbeef01234567\r\nConnection: close\r\n\r\n").unwrap();
+        for _ in 0..200 {
+            if st.lifecycle.lock().unwrap().is_some() { break; }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(st.lifecycle.lock().unwrap().is_some());
+        dismiss_panel(&st);
+        let mut reply = String::new();
+        shell.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200") && reply.ends_with("\r\n\r\nclose"));
+        assert!(st.lifecycle.lock().unwrap().is_none());
 
         let r_ok = raw_http(
             port,

@@ -74,3 +74,5 @@
 [3.26 OBS Control Center Speed & Smoothness](3.26-obs-panel-snappiness.md) — `v4.1.1` Released & local OBS DLL updated (`e7826932...`)
 
 [3.27 Alt-Tab Flicker, FPS Drop, Audio Latency & Twitch Chat Fix](3.27-alt-tab-flicker-and-audio-latency-fix.md) — `v4.1.2` ผ่านในเครื่อง (161 tests, build, libobs 4/4, Twitch URL check) · กำลังเผยแพร่ Release
+
+[3.28 Stream และ Moonlight](3.28-stream-and-moonlight.md)

@@ -765,13 +765,18 @@ function render(s) {
       const cls = !a.bound_ok ? "err" : a.active ? "ok" : "warn";
       const st = !a.bound_ok ? "Bind Err" : a.active ? "LIVE" : (lang === "th" ? "รอเสียง" : "Waiting");
       const rtt = a.rtt_ms != null ? a.rtt_ms.toFixed(1) + " ms" : "—";
-      row.innerHTML = `<div class="row-between"><div class="row"><b>${esc(a.bus_name)}</b><span class="badge num">UDP ${a.port}</span><span class="badge ${cls}">${esc(st)}</span></div><div class="row"><span class="hint">Sync (ms)</span><input type="number" class="sync-in" min="-500" max="500" step="5" value="${a.sync_offset_ms}" style="width:76px;min-height:30px"><button type="button" class="btn sm sync-btn">Apply</button><button type="button" class="btn sm tone-btn">Test Tone</button></div></div>
+      row.innerHTML = `<div class="row-between"><div class="row"><b>${esc(a.bus_name)}</b><span class="badge num">UDP ${a.port}</span><span class="badge ${cls}">${esc(st)}</span></div><div class="row"><span class="hint">Sync (ms)</span><input type="number" class="sync-in" min="-500" max="500" step="5" value="${a.sync_offset_ms}" style="width:76px;min-height:30px"><button type="button" class="btn sm early-btn">${lang==="th"?"เสียงเร็วขึ้น 10 ms":"Audio 10 ms earlier"}</button><button type="button" class="btn sm sync-btn">Apply</button><button type="button" class="btn sm tone-btn">Test Tone</button></div></div>
       <div class="row hint num" style="gap:14px"><span>RTT: ${esc(rtt)}</span><span>Est: ${a.est_latency_ms} ms</span><span>Loss: ${a.loss_pct}%</span><span>FEC: ${a.packets_recovered}</span><span>ASRC: ${a.asrc_ppm} ppm</span><span>Jitter: ${a.jitter_ms} ms</span></div>
       ${a.packets_received === 0 && a.bound_ok ? `<div class="hint warn">${lang === "th" ? "ยังไม่ได้รับเสียง — ตรวจบนเครื่องเกม: กด 'เริ่มส่งเสียง', ปิด Strict Privacy ('กันแอปใหม่') และตรวจ Firewall พอร์ต UDP" : "No audio packets yet — on Gaming PC check 'Start sending audio', Strict Privacy ('Keep new apps private'), and UDP Firewall."}</div>` : ""}`;
       row.querySelector(".tone-btn").onclick = () => run(() => api("/api/test_tone", { id: a.id }), lang === "th" ? `ส่งเสียงทดสอบ ${a.bus_name} แล้ว` : `Sent test tone to ${a.bus_name}`);
+      row.querySelector(".early-btn").onclick = () => {
+        const input=row.querySelector(".sync-in");
+        input.value=String(Math.max(-500,Number(input.value)-10));
+        row.querySelector(".sync-btn").click();
+      };
       row.querySelector(".sync-btn").onclick = () => {
         const ms = Number(row.querySelector(".sync-in").value) || 0;
-        run(() => api("/api/sync", { id: a.id, offset_ms: ms }), `Sync ${a.bus_name} = ${ms} ms`);
+        run(async () => { const res = await api("/api/sync", { id: a.id, offset_ms: ms }); if(!res.updated) throw Error("Audio source unavailable"); }, `Sync ${a.bus_name} = ${ms} ms`);
       };
       al.append(row);
     }
@@ -1005,6 +1010,18 @@ $("updateTopBtn").onclick = () => {
 };
 $("replayBtn").onclick = () => run(() => api("/api/replay_save", {}), "Replay saved");
 $("panicBrbBtn").onclick = async () => { if (await askConfirm(tr("confirm_brb"))) run(() => api("/api/panic_brb", {}), "BRB ENGAGED"); };
+
+// Only the dedicated --app window receives a close request. Ordinary tabs
+// remain open, even if the local server stops or authentication expires.
+if (location.hash === "#obs-shell" && TOKEN) {
+  const lifecycle = new AbortController();
+  window.addEventListener("pagehide", () => lifecycle.abort(), {once:true});
+  fetch("/api/panel/lifecycle", {
+    headers: {"X-PL-Token": TOKEN}, cache:"no-store", signal:lifecycle.signal
+  }).then(async response => {
+    if (response.ok && await response.text() === "close") window.close();
+  }).catch(() => {});
+}
 
 window.addEventListener("pagehide", () => {
   try { navigator.sendBeacon("/api/close?token=" + encodeURIComponent(TOKEN), ""); } catch (_) {}

@@ -36,6 +36,12 @@ pub struct BridgeStatusSnapshot {
     pub recording: bool,
     pub streaming: bool,
     pub replay_active: bool,
+    #[serde(default)]
+    pub moonlight_found: bool,
+    #[serde(default)]
+    pub moonlight_video_possible: bool,
+    #[serde(default)]
+    pub moonlight_needs_stop: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +62,7 @@ pub struct PanicOutcome {
 
 pub trait BridgeBackend: Send + Sync + 'static {
     fn status(&self) -> BridgeStatusSnapshot;
+    fn stop_moonlight(&self) -> Result<(usize, usize), String>;
     fn switch_scene(&self, scene: &str) -> Result<String, String>;
     fn panic_brb(&self, brb_name: &str) -> Result<PanicOutcome, String>;
     fn mute_audio_sources(&self, muted: bool) -> Result<usize, String>;
@@ -616,6 +623,16 @@ fn process_line(
                 "ping" | "status" => {
                     serde_json::json!({"ok": true, "status": backend.status()})
                 }
+                "stop_moonlight" if !req.confirmed => {
+                    serde_json::json!({"ok":false,"error":"Confirm Moonlight disconnect first"})
+                }
+                "stop_moonlight" => match backend.stop_moonlight() {
+                    Ok((hidden, updated)) => serde_json::json!({
+                        "ok":true, "hidden_items":hidden, "updated_sources":updated,
+                        "detail":"Moonlight disconnect requested"
+                    }),
+                    Err(e) => serde_json::json!({"ok":false,"error":e}),
+                },
                 "scene_switch" => {
                     if req.scene.trim().is_empty() {
                         return serde_json::json!({"ok": false, "error": "Scene name required"});
@@ -1017,8 +1034,10 @@ mod tests {
                 recording: self.recording.load(Ordering::Relaxed),
                 streaming: self.streaming.load(Ordering::Relaxed),
                 replay_active: self.replay.load(Ordering::Relaxed),
+                ..Default::default()
             }
         }
+        fn stop_moonlight(&self) -> Result<(usize, usize), String> { Ok((1, 1)) }
         fn switch_scene(&self, scene: &str) -> Result<String, String> {
             if !self.scenes.lock().unwrap().iter().any(|s| s == scene) {
                 return Err("Scene not found".into());
@@ -1112,6 +1131,17 @@ mod tests {
         // Unauthorized command rejected.
         let unauth = process_line(r#"{"op":"status","token":"bad"}"#, false, &state, &backend, 4000);
         assert_eq!(unauth["ok"], false);
+
+        for (id, token, confirmed, expected) in [
+            ("moon1", "invalid", true, false), ("moon2", tok.as_str(), false, false),
+            ("moon3", tok.as_str(), true, true), ("moon3", tok.as_str(), true, false),
+        ] {
+            let request = serde_json::json!({"op":"stop_moonlight","token":token,"confirmed":confirmed,
+                "request_id":id,"issued_at_ms":4000});
+            let reply = process_line(&request.to_string(), false, &state, &backend, 4000);
+            assert_eq!(reply["ok"], expected);
+            if expected { assert_eq!(reply["hidden_items"], 1); }
+        }
 
         // Stop recording without confirmed rejected.
         let unconf = process_line(

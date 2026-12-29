@@ -697,6 +697,7 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
                     }
                     return; // The helper times out without touching the installed DLL.
                 }
+                crate::tools_panel::dismiss_for_update();
                 request_graceful_obs_close();
             }
             Err(err) => {

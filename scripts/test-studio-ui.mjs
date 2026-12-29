@@ -80,6 +80,20 @@ try {
   await waitFor(`performance.timeOrigin>${previousOrigin}`, 'new document after second reload');
   await waitFor('typeof initialized !== "undefined" && initialized && state?.config?.screen?.adaptive===true', 'adaptive reload');
   assert.equal(await evaluate('state.config.screen.bitrate_kbps'),12000);
+  const notices = await evaluate(`(()=>{
+    const result = [null, {moonlight_needs_stop:true}, {moonlight_needs_stop:true,streaming:true},
+      {moonlight_needs_stop:true,recording:true}, {moonlight_needs_stop:false}].map(st=>{
+      showMoonlightNotice(st);
+      return [$("obsMoonlight").hidden,$("stopObsMoonlight").disabled];
+    });
+    return result;
+  })()`);
+  assert.deepEqual(notices,[[true,false],[false,false],[false,true],[false,true],[true,false]]);
+  for(const action of ["close_local_moonlight","stop_moonlight"]){
+    const denied = await fetch(base+"/api/obs/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,confirmed:false})});
+    assert.equal(denied.status,400);
+  }
+  console.log("Moonlight prompt and unconfirmed-command guards PASS");
   if (process.argv.includes('--logs')) {
     assert.equal(new URL(base).hostname,'127.0.0.1');
     assert.equal(await evaluate('state.config.target_ip'),'127.0.0.1');
