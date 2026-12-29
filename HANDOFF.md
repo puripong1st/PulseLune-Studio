@@ -1,6 +1,9 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
 ## [สถานะล่าสุด 3.19](docs/phases/3.19-sender-diagnostics.md)
+2026-12-29 เผยแพร่ [v4.0.7](https://github.com/puripong1st/PulseLune-Studio/releases/tag/v4.0.7) แล้วที่ 58f5154 ตรวจ GitHub SHA256 ทั้ง 6 ไฟล์ตรงและ tag ตรง. Setup b21eb9259dd222c2cc901ae86391a11d47c29485465ecd2b2a1dcafc3f2b0627. หลังปล่อยทันที Sender เห็น 4.0.6 ชั่วคราว ต่อมา API latest เห็น 4.0.7 และทดสอบ Sender 4.0.6 จาก Release ที่ยืนยัน hash ในโปรไฟล์แยกได้ state available 4.0.7 (dist/validation/phase-3.19-from406.txt). ไม่ติดตั้งจริง. ขั้นต่อไปเล่นเกม 1080p60 สองเครื่องและส่งออก Logs พร้อม OBS Stats ช่วงมีอาการ. ย้อนด้วย v4.0.6
+
+### ผลก่อนเผยแพร่
 2026-12-29 3.19 ผ่านในเครื่อง 4.0.7 · cargo 146 ผ่าน ข้าม 4, Inno 6.7.3, python scripts/test-obs.py 4/4 clean shutdown, python scripts/test-stream-smoothness.py --preview --ui --logs --check-update ซ้ำผ่าน Edge ดาวน์โหลด JSONL จาก loopback จริง 4026 packets 4 samples ไม่พบ IP หรือ token ใน fixture. ครั้งแรก timeout ไม่ยืนยันสาเหตุ. หลังทดสอบ idle 3.014s CPU 0% WS 162.5MiB รวมผลเปิด encoder แล้ว ไม่เทียบกับ idle เริ่มใหม่. หลักฐาน dist/validation/phase-3.19-{tests,build,smoke,live2}.txt. ยังไม่ยืนยันสองเครื่อง/ไลฟ์จริง. ย้อนด้วย 4.0.6. ขั้นต่อไปตรวจ Release และเก็บไฟล์จากเกมจริง
 
 ## [ประวัติ 3.18](docs/phases/3.18-frame-pacing.md)
