@@ -180,7 +180,7 @@ pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(
     <div class="top-right">
       <span class="pill" id="senderPill"><i></i><span id="senderPillTxt">—</span></span>
       <span class="pill num" id="healthPill" hidden><i></i><span id="healthPillTxt">—</span></span>
-      <button type="button" class="btn sm warn" id="updateTopBtn" hidden></button>
+      <button type="button" class="btn sm" id="updateTopBtn" data-t="btn_check_upd">ตรวจอัปเดต</button>
       <button type="button" class="btn sm ghost" id="langBtn">TH | EN</button>
     </div>
   </header>
@@ -204,8 +204,13 @@ pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(
         <button type="button" class="btn sm" id="refreshBtn"><svg class="ico ico-sm"><use href="#i-refresh"/></svg><span data-t="btn_refresh">รีเฟรช</span></button>
       </div>
 
+      <div id="moonlightVideoAlert" class="alert warn" hidden></div>
       <div id="moonlightAlert" class="alert" hidden></div>
       <div id="fwAlert" class="alert warn" hidden></div>
+      <div id="updateOverviewAlert" class="alert warn row-between" hidden style="gap:12px">
+        <span id="updateOverviewTxt"></span>
+        <button type="button" class="btn sm primary" id="updateOverviewBtn" data-t="btn_apply_upd">อัปเดตทันที</button>
+      </div>
 
       <div class="panel stack">
         <div class="panel-head"><h2 data-t="wiz_title">1-Click Quick Setup (3 ขั้นตอน)</h2><span class="badge sky" id="linkBadge">—</span></div>
@@ -635,6 +640,13 @@ function render(s) {
   }
 
   // Moonlight conflict alert
+  const videoAlert = $("moonlightVideoAlert");
+  videoAlert.hidden = !s.moonlight_video_risk;
+  if (s.moonlight_video_risk) {
+    videoAlert.textContent = lang === "th"
+      ? "Moonlight อาจรับภาพซ้อนกับ PulseLune ทำให้ใช้ GPU และเครือข่ายเพิ่ม หากต้องการใช้ PulseLune อย่างเดียว ให้ตั้ง Moonlight ให้ตัดการเชื่อมต่อเมื่อซ่อน แล้วซ่อนแหล่งภาพนั้น การปิดเสียงอย่างเดียวยังรับภาพอยู่"
+      : "Moonlight may be receiving video alongside PulseLune, adding GPU and network load. To use PulseLune alone, set Moonlight to disconnect when hidden, then hide its source. Muting only stops audio.";
+  }
   const ml = $("moonlightAlert");
   if (s.moonlight_conflict) {
     ml.hidden = false;
@@ -796,9 +808,29 @@ function render(s) {
   $("updStateBadge").className = "badge num " + (uState === "up_to_date" ? "ok" : uState === "available" ? "warn" : uState === "error" ? "err" : (uState === "checking" || uState === "downloading" || uState === "applying") ? "sky" : "");
   $("updStateBadge").textContent = (UPD_LABELS[uState] && UPD_LABELS[uState][lang]) || uState;
   $("updMsg").textContent = u.message || "";
-  $("applyUpdBtn").hidden = u.state !== "available";
-  $("updateTopBtn").hidden = u.state !== "available";
-  if (u.state === "available") $("updateTopBtn").textContent = "Update " + (u.latest_version || "");
+  $("applyUpdBtn").hidden = uState !== "available";
+  const topBtn = $("updateTopBtn");
+  const ovAlert = $("updateOverviewAlert");
+  topBtn.hidden = false;
+  if (uState === "available") {
+    topBtn.className = "btn sm primary";
+    topBtn.textContent = (lang === "th" ? "อัปเดต " : "Update ") + (u.latest_version || "");
+    ovAlert.hidden = false;
+    $("updateOverviewTxt").textContent = lang === "th"
+      ? `พบปลั๊กอิน OBS เวอร์ชันใหม่ ${u.latest_version || ""} (ปัจจุบัน v${s.version || "—"}) — กดอัปเดตได้เลย (OBS จะปิดและเปิดใหม่เองอัตโนมัติ)`
+      : `New OBS plugin version ${u.latest_version || ""} available (current v${s.version || "—"}) — click to update (OBS will restart automatically)`;
+    $("updateOverviewBtn").textContent = (lang === "th" ? "อัปเดตเป็น " : "Update to ") + (u.latest_version || "");
+  } else if (uState === "checking" || uState === "downloading" || uState === "applying") {
+    topBtn.className = "btn sm";
+    topBtn.textContent = (UPD_LABELS[uState] && UPD_LABELS[uState][lang]) || uState;
+    ovAlert.hidden = true;
+  } else {
+    topBtn.className = "btn sm";
+    topBtn.textContent = uState === "up_to_date"
+      ? (lang === "th" ? "ล่าสุดแล้ว" : "Up to date")
+      : tr("btn_check_upd");
+    ovAlert.hidden = true;
+  }
 
   // History prefs
   if (s.history) {
@@ -937,9 +969,22 @@ $("histEnabled").onchange = () => run(() => api("/api/history/toggle", { enabled
 $("lossThresholdSel").onchange = () => run(() => api("/api/history/toggle", { loss_threshold_pct: Number($("lossThresholdSel").value) }));
 $("reportFullChk").onchange = () => api("/api/prefs", { report_full_details: $("reportFullChk").checked }).catch(() => {});
 $("clearHistBtn").onclick = async () => { if (await askConfirm(tr("confirm_clear"))) run(() => api("/api/history/clear", {}), "Cleared"); };
+async function applyObsUpdate() {
+  const ver = lastState?.update?.latest_version || "";
+  const msg = lang === "th"
+    ? `อัปเดตปลั๊กอิน OBS เป็น ${ver} ตอนนี้เลยไหม? (OBS จะปิดชั่วคราวและเปิดกลับมาอัตโนมัติ)`
+    : `Update OBS plugin to ${ver} now? (OBS will restart automatically)`;
+  if (await askConfirm(msg)) {
+    run(() => api("/api/update/apply", {}), lang === "th" ? "กำลังดาวน์โหลดและติดตั้งอัปเดต..." : "Downloading and applying update...");
+  }
+}
 $("checkUpdBtn").onclick = () => run(() => api("/api/update/check", {}), lang === "th" ? "กำลังตรวจอัปเดต..." : "Checking updates...");
-$("applyUpdBtn").onclick = () => run(() => api("/api/update/apply", {}), lang === "th" ? "กำลังติดตั้งอัปเดต..." : "Applying update...");
-$("updateTopBtn").onclick = () => setTab("diag");
+$("applyUpdBtn").onclick = applyObsUpdate;
+$("updateOverviewBtn").onclick = applyObsUpdate;
+$("updateTopBtn").onclick = () => {
+  if (lastState?.update?.state === "available") applyObsUpdate();
+  else { setTab("diag"); run(() => api("/api/update/check", {}), lang === "th" ? "กำลังตรวจอัปเดต..." : "Checking updates..."); }
+};
 $("replayBtn").onclick = () => run(() => api("/api/replay_save", {}), "Replay saved");
 $("panicBrbBtn").onclick = async () => { if (await askConfirm(tr("confirm_brb"))) run(() => api("/api/panic_brb", {}), "BRB ENGAGED"); };
 

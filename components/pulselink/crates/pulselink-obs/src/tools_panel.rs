@@ -131,6 +131,7 @@ fn panel_slot() -> &'static Mutex<Option<Arc<PanelState>>> {
 
 /// Starts the on-demand loopback UI server (if not running) and opens the Obsidian Control Center window.
 pub fn open_panel() {
+    updater::check_for_updates_if_stale();
     let url = {
         let mut slot = panel_slot().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref st) = *slot {
@@ -521,6 +522,9 @@ fn handle_client(mut stream: TcpStream, st: &PanelState) {
                     "web_port": if disc.web_port > 0 { disc.web_port } else { pulselink_proto::DEFAULT_WEB_PORT },
                     "link_type": telemetry::detect_obs_link_type(),
                     "moonlight_conflict": scene_h.moonlight_found && scene_h.moonlight_audio_enabled,
+                    "moonlight_video_risk": scene_h.moonlight_video_possible && video.iter().any(|v|
+                        v.is_screen && v.connected && v.frames_total > 0 &&
+                        telemetry::uptime_ms().saturating_sub(v.last_frame_ms) < 5000),
                     "audio": audio,
                     "video": video,
                     "video_history": telemetry::snapshot_video_history(),

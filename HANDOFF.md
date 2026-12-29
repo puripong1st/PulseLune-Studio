@@ -1,6 +1,9 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-## [สถานะล่าสุด 3.19](docs/phases/3.19-sender-diagnostics.md)
+## [สถานะล่าสุด 3.20](docs/phases/3.20-gpu-recovery.md)
+2026-12-29 `v4.0.8` ผ่านชุดทดสอบในเครื่องครบ (**154 passed, 0 failed, 0 warnings**), `scripts/build.ps1` + Inno `6.7.3` (`Setup` SHA-256 `68d2ad0c541b880005f8ac8c004d13b96167074b59fa053e9cfd8aa2170ab5e4`), `libobs 33.0.3` **4/4** (`v4.0.8`, `Clean shutdown`), `test-stream-smoothness.py --preview --ui --logs --check-update` PASS (`gpu_path: true`, `js_errors: []`), `/api/ui/lifecycle` SSE quit PASS (`EXIT_RC=0`). สำรองปลั๊กอิน OBS เดิม (`4.0.5`) ไว้ที่ `dist/backups/phase-3.20-obs-plugin/pulselune-obs.dll` (คัดลอกทับ `ProgramData` ต้องใช้สิทธิ์ Admin จึงไม่ข้ามสิทธิ์). กำลังเผยแพร่ GitHub Release `v4.0.8`
+
+## [ประวัติ 3.19](docs/phases/3.19-sender-diagnostics.md)
 2026-12-29 เผยแพร่ [v4.0.7](https://github.com/puripong1st/PulseLune-Studio/releases/tag/v4.0.7) แล้วที่ 58f5154 ตรวจ GitHub SHA256 ทั้ง 6 ไฟล์ตรงและ tag ตรง. Setup b21eb9259dd222c2cc901ae86391a11d47c29485465ecd2b2a1dcafc3f2b0627. หลังปล่อยทันที Sender เห็น 4.0.6 ชั่วคราว ต่อมา API latest เห็น 4.0.7 และทดสอบ Sender 4.0.6 จาก Release ที่ยืนยัน hash ในโปรไฟล์แยกได้ state available 4.0.7 (dist/validation/phase-3.19-from406.txt). ไม่ติดตั้งจริง. ขั้นต่อไปเล่นเกม 1080p60 สองเครื่องและส่งออก Logs พร้อม OBS Stats ช่วงมีอาการ. ย้อนด้วย v4.0.6
 
 ### ผลก่อนเผยแพร่
@@ -690,3 +693,5 @@ Windows session volume เปลี่ยนเฉพาะแอปที่ผ
 2026-12-29 เฟส 3.19 เพิ่มปุ่มส่งออก Logs ที่ตั้งค่า ต้องอ่านได้เฉพาะ loopback รวมไฟล์เก่าและใหม่เป็น JSONL ทดสอบดาวน์โหลดจริงและป้องกันไม่ให้อ่าน path อื่น. 3.18 แยก benchmark สำเร็จครบ 32 ชุด Intel UHD บันทึก dist/validation/phase-3.18-bounded.jsonl
 2026-12-29 3.19 implemented บันทึกและส่งออกจาก components/pulselink/crates/pulselink-studio/src/{main,screen,server,video_log}.rs และ ui/index.html รุ่นใน manifests/lock/installer ตรง 4.0.7. cargo test --workspace --offline --locked ผ่าน 146 ข้าม 4 รวมหมุนไฟล์รวมสองรุ่นและ timing. scripts/test-stream-smoothness.py กับ test-studio-ui.mjs เพิ่ม --ui --logs. รอทดสอบจริงก่อนปล่อย
 2026-12-29 3.19 build ผ่าน libobs 4/4 แต่ Edge Runtime.evaluate timeout 10s ที่ scripts/test-studio-ui.mjs. ยังไม่ปล่อย เพิ่มตำแหน่งตรวจและขยาย timeout ของ runner เป็น 25s เพื่อระบุสาเหตุ
+2026-12-29 3.20 แก้ปัญหาจาก logs 4.0.7 region 1916x1080 H264 gpu_path false 51/51 samples, 60→26.6 และ 120→28.9 fps. OBS เดิม 4.0.5 Moonlight CPU BGRA overflow ซ้อน. เป้าหมาย 4.0.8 เพิ่มความสำเร็จ D3D11 และปรับ fallback ทดสอบ 1916/1920, log สาเหตุ, ลดการเปิดซ้อน, ตรวจ cargo/build/OBS/loopback และตรวจสองเครื่องเมื่อเข้าถึงได้. เสี่ยง DPB/ภาพเพี้ยนหรือการตั้งค่าหาย ห้ามข้าม privacy. ย้อนด้วย 4.0.7 และสำรองก่อนปรับ OBS. ตรวจ setup 4.0.7 hash ตรง handoff
+2026-12-29 เฟส 3.20 เพิ่มแก้คลิกขวาออกจากถาดแล้วหน้าต่างยังค้างและเปิดใหม่หลังอัปเดต. ตรวจเฉพาะ UI ของแอป ห้ามปิด browser อื่น. ตรวจ process หลัง quit และทดสอบ helper. พบ installed plugin ProgramData hash รุ่น 4.0.5 เครื่องเกม API timeout. เป้าทดสอบใช้ loopback และสำรองไฟล์จริงก่อนปรับ

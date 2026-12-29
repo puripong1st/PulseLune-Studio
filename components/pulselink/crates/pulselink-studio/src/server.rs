@@ -253,6 +253,31 @@ pub(crate) fn obs_stream_authorized(state: &SharedState, peer_ip: Option<IpAddr>
     false
 }
 
+// Only --app windows subscribe. Park their sockets without keeping HTTP workers
+// alive or polling timers. A fresh subscription prunes disconnected windows.
+static SHELLS: std::sync::Mutex<Vec<TcpStream>> = std::sync::Mutex::new(Vec::new());
+const CLOSE_UI: &[u8] = b"data: close\n\n";
+
+fn subscribe_shell(mut stream: TcpStream) {
+    if stream.set_nonblocking(true).is_err() { return; }
+    let mut shells = SHELLS.lock().unwrap_or_else(|e| e.into_inner());
+    shells.retain(|s| matches!(s.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    if shells.len() >= 8 { return; }
+    let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n: connected\n\n";
+    if stream.write_all(header).is_err() { return; }
+    if crate::SHUTTING_DOWN.load(Ordering::Acquire) {
+        let _ = stream.write_all(CLOSE_UI);
+    } else {
+        shells.push(stream);
+    }
+}
+
+pub(crate) fn close_studio_windows() {
+    for mut stream in SHELLS.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        let _ = stream.write_all(CLOSE_UI);
+    }
+}
+
 pub fn start_server(state: Arc<SharedState>) -> std::io::Result<()> {
     let port = state.config.lock().unwrap().web_port;
     let listener = TcpListener::bind(("0.0.0.0", port))?;
@@ -854,8 +879,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
         if !peer_ip.is_some_and(|ip| ip.is_loopback()) {
             let lan_ok = match (method.as_str(), path) {
                 ("GET", "/deck") => send(&mut stream, "200 OK", "text/html; charset=utf-8", DECK_HTML, false, keep_alive),
-                ("GET", "/glass.css") => send(&mut stream, "200 OK", "text/css; charset=utf-8", include_bytes!("../../../ui/glass.css"), true, keep_alive),
-                ("GET", "/l10n.js") => send(&mut stream, "200 OK", "text/javascript; charset=utf-8", L10N_JS, true, keep_alive),
+                ("GET", "/glass.css") => send(&mut stream, "200 OK", "text/css; charset=utf-8", include_bytes!("../../../ui/glass.css"), false, keep_alive),
+                ("GET", "/l10n.js") => send(&mut stream, "200 OK", "text/javascript; charset=utf-8", L10N_JS, false, keep_alive),
                 ("GET", "/icon.png") => send(&mut stream, "200 OK", "image/png", APP_ICON_PNG, true, keep_alive),
                 ("GET", "/favicon.ico") => send(&mut stream, "200 OK", "image/x-icon", APP_ICO, true, keep_alive),
                 ("GET", "/manifest.webmanifest") => send(&mut stream, "200 OK", "application/manifest+json", WEB_MANIFEST, true, keep_alive),
@@ -905,6 +930,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
         }
 
         let ok = match (method.as_str(), path) {
+            ("GET", "/api/ui/lifecycle") => {
+                subscribe_shell(stream);
+                return;
+            }
             ("GET", "/api/logs/sender-video") => match crate::video_log::export() {
                 Ok(data) if data.is_empty() => send(&mut stream,"204 No Content","text/plain",b"",false,keep_alive),
                 Ok(data) => send_with_headers(&mut stream,"200 OK","application/x-ndjson",&data,false,keep_alive,

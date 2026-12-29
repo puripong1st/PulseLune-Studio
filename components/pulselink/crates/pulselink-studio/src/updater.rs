@@ -353,7 +353,7 @@ try {{
 }} catch {{}} finally {{
     Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
     if ($sender -and (Test-Path -LiteralPath $sender)) {{
-        Start-Process -FilePath $sender -ArgumentList '--tray' -WindowStyle Hidden
+        Start-Process -FilePath $sender -WindowStyle Normal
     }}
 }}
 "#)
@@ -466,7 +466,7 @@ pub fn download_and_install_update_async(state: Arc<SharedState>) -> Result<(), 
                 let self_str = self_exe;
                 let pid = std::process::id();
                 // Wait for Sender to exit cleanly FIRST, run Setup elevated (-Verb RunAs),
-                // preserve selected components, clean temp file, and relaunch Sender (with --tray)
+                // preserve selected components, clean temp file, and reopen the visible Sender
                 // even if UAC is cancelled or Setup fails!
                 let ps_script = build_sender_update_script(pid, &setup_str, &self_str, components, &actual_hash);
                 let spawned = Command::new("powershell.exe").env_remove("PSModulePath")
@@ -622,6 +622,8 @@ mod tests {
         assert!(script.contains("/ROLE=both"));
         assert!(script.contains("/COMPONENTS=gaming,streaming"));
         assert!(script.contains("/TASKS=firewall"));
+        assert!(script.contains("Start-Process -FilePath $sender -WindowStyle Normal"));
+        assert!(!script.contains("--tray"));
         assert!(script.contains("Get-UpdateFileHash -LiteralPath $setup"));
         assert!(script.contains(r"C:\''fixture"));
         let gaming = build_sender_update_script(1234, "setup.exe", "sender.exe", "gaming", &"a".repeat(64));

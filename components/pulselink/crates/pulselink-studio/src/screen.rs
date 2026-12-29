@@ -871,6 +871,7 @@ struct Capture {
     title_buf: Vec<u16>,
     last_shield_count: u64,
     last_source_size: (u32, u32),
+    video_support: bool,
 }
 
 enum FrameResult {
@@ -912,7 +913,9 @@ impl Capture {
                 None,
                 Some(&mut context),
             );
+            let mut video_support = true;
             if hr.is_err() {
+                video_support = false;
                 D3D11CreateDevice(
                     &display.adapter,
                     D3D_DRIVER_TYPE_UNKNOWN,
@@ -950,6 +953,7 @@ impl Capture {
                 title_buf: Vec::with_capacity(256),
                 last_shield_count: 0,
                 last_source_size: (0, 0),
+                video_support,
             })
         }
     }
@@ -1119,6 +1123,19 @@ impl Capture {
         encode_jpeg: bool,
         trace: Option<&Trace>,
     ) -> Result<Option<(u16, u16)>, String> {
+        let mut dummy = None;
+        self.frame_inner(studio_cfg, cfg, timeout_ms, encode_jpeg, trace, &mut dummy)
+    }
+
+    fn frame_inner(
+        &mut self,
+        studio_cfg: &StudioConfig,
+        cfg: &ScreenConfig,
+        timeout_ms: u32,
+        encode_jpeg: bool,
+        trace: Option<&Trace>,
+        direct_enc: &mut Option<(&mut crate::h264_mf::HwH264Encoder, &mut Vec<u8>, &mut Option<Result<bool, String>>)>,
+    ) -> Result<Option<(u16, u16)>, String> {
         if studio_cfg.panic_active {
             return Err("Panic Mode active".into());
         }
@@ -1204,12 +1221,42 @@ impl Capture {
                     None => (0, 0, sw, sh),
                 };
                 let (w, h) = scaled_size(cw, ch, cfg.max_width as usize);
+                let can_direct_hw = direct_enc.is_some()
+                    && !encode_jpeg
+                    && w == cw
+                    && h == ch
+                    && cfg.privacy_masks.is_empty()
+                    && private_rects.is_empty()
+                    && cx == 0
+                    && cy == 0;
                 let result: Result<(), String> = if mapped.pData.is_null()
                     || (mapped.RowPitch as usize) < sw * 4
                     || w > 3840
                     || h > 2160
                 {
                     Err("Unsupported mapped desktop size".into())
+                } else if can_direct_hw {
+                    // Convert strided staging surface straight into MF buffer (skips 8.3 MB self.pixels copy!).
+                    let (enc, out_nal, out_res) = direct_enc.as_mut().unwrap();
+                    if enc.dimensions() == (w, h) {
+                        let pitch = mapped.RowPitch as usize;
+                        let src_len = pitch.saturating_mul(sh);
+                        let src = std::slice::from_raw_parts(mapped.pData as *const u8, src_len);
+                        if let Some(t) = monitor { t.stage(vl::ENCODE); }
+                        let enc_start = Instant::now();
+                        let r = enc.encode_bgra_strided(src, pitch, out_nal);
+                        if let Some(t) = monitor { t.stats.encode.add(enc_start); }
+                        **out_res = Some(r);
+                        Ok(())
+                    } else {
+                        self.pixels.resize(w * h * 4, 0);
+                        let base = mapped.pData as *const u8;
+                        for (y, dst) in self.pixels.chunks_exact_mut(w * 4).enumerate() {
+                            let row = std::slice::from_raw_parts(base.add(y * mapped.RowPitch as usize), sw * 4);
+                            dst.copy_from_slice(&row[..cw * 4]);
+                        }
+                        Ok(())
+                    }
                 } else {
                     self.pixels.resize(w * h * 4, 0);
                     let next_key = (cx, cw, w);
@@ -1243,37 +1290,39 @@ impl Capture {
             let _ = self.duplication.ReleaseFrame();
             let dimensions = result?;
             if let Some((w, h, cx, cy, cw, ch)) = dimensions {
-                let fw = w as usize;
-                let fh = h as usize;
-                let mut masks_hit = 0u64;
-                // Apply explicit user privacy masks (relative to captured display/region).
-                for mask in &cfg.privacy_masks {
-                    let rx = (mask.x as usize * fw) / cw.max(1);
-                    let ry = (mask.y as usize * fh) / ch.max(1);
-                    let rw = ((mask.w as usize * fw) / cw.max(1)).max(1);
-                    let rh = ((mask.h as usize * fh) / ch.max(1)).max(1);
-                    apply_rect_mask_bgra(&mut self.pixels, fw, fh, rx, ry, rw, rh);
-                    masks_hit += 1;
-                }
-                // Apply global private-window occlusion masks before JPEG encoding.
-                let cap_desktop = (
-                    self.display.left + cx as i32,
-                    self.display.top + cy as i32,
-                    self.display.left + (cx + cw) as i32,
-                    self.display.top + (cy + ch) as i32,
-                );
-                for pr in private_rects {
-                    if let Some((ol, ot, or_, ob)) = compute_overlap_rect(cap_desktop, *pr) {
-                        let rx = ((ol - cap_desktop.0) as usize * fw) / cw.max(1);
-                        let ry = ((ot - cap_desktop.1) as usize * fh) / ch.max(1);
-                        let rw = (((or_ - ol) as usize * fw) / cw.max(1)).max(1);
-                        let rh = (((ob - ot) as usize * fh) / ch.max(1)).max(1);
+                if direct_enc.as_ref().is_none_or(|(_, _, r)| r.is_none()) {
+                    let fw = w as usize;
+                    let fh = h as usize;
+                    let mut masks_hit = 0u64;
+                    // Apply explicit user privacy masks (relative to captured display/region).
+                    for mask in &cfg.privacy_masks {
+                        let rx = (mask.x as usize * fw) / cw.max(1);
+                        let ry = (mask.y as usize * fh) / ch.max(1);
+                        let rw = ((mask.w as usize * fw) / cw.max(1)).max(1);
+                        let rh = ((mask.h as usize * fh) / ch.max(1)).max(1);
                         apply_rect_mask_bgra(&mut self.pixels, fw, fh, rx, ry, rw, rh);
                         masks_hit += 1;
                     }
-                }
-                if masks_hit > 0 {
-                    PRIVACY_MASKS_APPLIED.fetch_add(masks_hit, Ordering::Relaxed);
+                    // Apply global private-window occlusion masks before JPEG encoding.
+                    let cap_desktop = (
+                        self.display.left + cx as i32,
+                        self.display.top + cy as i32,
+                        self.display.left + (cx + cw) as i32,
+                        self.display.top + (cy + ch) as i32,
+                    );
+                    for pr in private_rects {
+                        if let Some((ol, ot, or_, ob)) = compute_overlap_rect(cap_desktop, *pr) {
+                            let rx = ((ol - cap_desktop.0) as usize * fw) / cw.max(1);
+                            let ry = ((ot - cap_desktop.1) as usize * fh) / ch.max(1);
+                            let rw = (((or_ - ol) as usize * fw) / cw.max(1)).max(1);
+                            let rh = (((ob - ot) as usize * fh) / ch.max(1)).max(1);
+                            apply_rect_mask_bgra(&mut self.pixels, fw, fh, rx, ry, rw, rh);
+                            masks_hit += 1;
+                        }
+                    }
+                    if masks_hit > 0 {
+                        PRIVACY_MASKS_APPLIED.fetch_add(masks_hit, Ordering::Relaxed);
+                    }
                 }
 
                 if encode_jpeg {
@@ -1956,6 +2005,251 @@ fn is_annexb_keyframe(cam_flags: u8, payload: &[u8]) -> bool {
     false
 }
 
+struct UdpVideoJob {
+    payload: Vec<u8>,
+    cam_flags: u8,
+    is_kf: bool,
+    w: u16,
+    h: u16,
+    fps: u16,
+    any_wifi: bool,
+    interleaved: bool,
+    allow_1392: bool,
+}
+
+#[derive(Default)]
+struct UdpSendStats {
+    packets: AtomicU64,
+    drops: AtomicU64,
+    retries: AtomicU64,
+    bytes: AtomicU64,
+    keyframes: AtomicU64,
+    fatal_err: AtomicBool,
+    need_keyframe: AtomicBool,
+}
+
+struct UdpSendWorker {
+    tx: Option<std::sync::mpsc::SyncSender<UdpVideoJob>>,
+    free_rx: std::sync::mpsc::Receiver<(Vec<u8>, u64)>,
+    stats: Arc<UdpSendStats>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl UdpSendWorker {
+    fn spawn(sock: UdpSocket, dest: SocketAddr) -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<UdpVideoJob>(4);
+        let (free_tx, free_rx) = std::sync::mpsc::sync_channel::<(Vec<u8>, u64)>(8);
+        let stats = Arc::new(UdpSendStats::default());
+        let st = stats.clone();
+        let join = std::thread::Builder::new()
+            .name("pulselune-udp-tx".into())
+            .spawn(move || {
+                set_thread_above_normal();
+                let pacer = ScreenHiResTimer::new();
+                let mut shards: Vec<Vec<u8>> = Vec::new();
+                let mut seq: u32 = 1;
+                while let Ok(mut job) = rx.recv() {
+                    let sending = Instant::now();
+                    if job.is_kf && !job.payload.is_empty() {
+                        st.keyframes.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let fid = seq;
+                    seq = seq.wrapping_add(1);
+                    let fec_k: u8 = if job.any_wifi { 4 } else { 8 };
+                    let max_pl = if !job.any_wifi && job.allow_1392 {
+                        VIDEO_SHARD_MAX_PAYLOAD_LAN
+                    } else {
+                        VIDEO_SHARD_MAX_PAYLOAD
+                    };
+                    let vflags = cam_flags_to_vshard(job.cam_flags, job.is_kf);
+                    let n = encode_video_fec_shards_ex(
+                        fid,
+                        vflags,
+                        job.w,
+                        job.h,
+                        job.fps,
+                        fec_k,
+                        max_pl,
+                        job.interleaved,
+                        &job.payload,
+                        &mut shards,
+                    );
+                    let mut sent = 0u64;
+                    let mut bytes = 0u64;
+                    let mut retries_total = 0u64;
+                    let mut timer_waits = 0u8;
+                    let pace_every = 12usize;
+                    let pace_us = if job.any_wifi { 320u64 } else { 130u64 };
+                    let should_pace = (job.any_wifi && n > 24) || (!job.any_wifi && n > 48);
+                    let max_pace_budget =
+                        Duration::from_micros((1_000_000 / (job.fps.max(1) as u64)) / 3);
+                    let pace_start = Instant::now();
+                    let mut next_pace = pace_start;
+                    let mut fatal = false;
+                    for (idx, pkt) in shards[..n].iter().enumerate() {
+                        if should_pace && idx > 0 && (idx % pace_every) == 0 {
+                            next_pace += Duration::from_micros(pace_us);
+                            let now = Instant::now();
+                            if now.duration_since(pace_start) < max_pace_budget && next_pace > now {
+                                pacer.wait_until(next_pace);
+                            }
+                        }
+                        let mut retries = 0u8;
+                        loop {
+                            match sock.send_to(pkt, dest) {
+                                Ok(size) => {
+                                    bytes += size as u64;
+                                    sent += 1;
+                                    break;
+                                }
+                                Err(e)
+                                    if e.kind() == std::io::ErrorKind::WouldBlock
+                                        || e.kind() == std::io::ErrorKind::Interrupted =>
+                                {
+                                    retries_total += 1;
+                                    retries += 1;
+                                    if retries <= 6 {
+                                        std::thread::yield_now();
+                                    } else if timer_waits < 4 {
+                                        timer_waits += 1;
+                                        pacer.wait_us(200);
+                                    } else {
+                                        UDP_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
+                                        break;
+                                    }
+                                }
+                                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {
+                                    UDP_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
+                                    break;
+                                }
+                                Err(_) => {
+                                    fatal = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if fatal {
+                            break;
+                        }
+                    }
+                    let send_us = sending.elapsed().as_micros() as u64;
+                    let dropped = n as u64 - sent;
+                    if sent > 0 {
+                        st.packets.fetch_add(sent, Ordering::Relaxed);
+                        st.bytes.fetch_add(bytes, Ordering::Relaxed);
+                        UDP_SHARDS_SENT.fetch_add(sent, Ordering::Relaxed);
+                    }
+                    if dropped > 0 {
+                        st.drops.fetch_add(dropped, Ordering::Relaxed);
+                    }
+                    if retries_total > 0 {
+                        st.retries.fetch_add(retries_total, Ordering::Relaxed);
+                    }
+                    if fatal {
+                        st.fatal_err.store(true, Ordering::Release);
+                        break;
+                    }
+                    job.payload.clear();
+                    let _ = free_tx.try_send((job.payload, send_us));
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            tx: Some(tx),
+            free_rx,
+            stats,
+            join: Some(join),
+        })
+    }
+
+    fn drain_completions(&self, trace: &Trace) -> Option<Vec<u8>> {
+        let mut reuse = None;
+        while let Ok((buf, send_us)) = self.free_rx.try_recv() {
+            trace.stats.send.add_us(send_us);
+            reuse = Some(buf);
+        }
+        reuse
+    }
+
+    fn enqueue(
+        &self,
+        cam_flags: u8,
+        is_kf: bool,
+        w: u16,
+        h: u16,
+        fps: u16,
+        payload: &[u8],
+        any_wifi: bool,
+        interleaved: bool,
+        allow_1392: bool,
+        pacer: &ScreenHiResTimer,
+        trace: &Trace,
+    ) -> bool {
+        if self.stats.fatal_err.load(Ordering::Acquire) {
+            return false;
+        }
+        let Some(ref tx) = self.tx else { return false };
+        let mut buf = self.drain_completions(trace).unwrap_or_else(|| Vec::with_capacity(payload.len().max(64 * 1024)));
+        buf.clear();
+        buf.extend_from_slice(payload);
+        let mut job = UdpVideoJob {
+            payload: buf,
+            cam_flags,
+            is_kf,
+            w,
+            h,
+            fps,
+            any_wifi,
+            interleaved,
+            allow_1392,
+        };
+        let deadline = Instant::now() + Duration::from_micros((1_000_000 / fps.max(1) as u64) / 2).max(Duration::from_millis(2));
+        loop {
+            match tx.try_send(job) {
+                Ok(()) => return true,
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
+                Err(std::sync::mpsc::TrySendError::Full(returned)) => {
+                    if Instant::now() >= deadline {
+                        // Avoid corrupting decoder state silently: request an IDR on the next tick.
+                        self.stats.drops.fetch_add(1, Ordering::Relaxed);
+                        self.stats.need_keyframe.store(true, Ordering::Release);
+                        return true;
+                    }
+                    job = returned;
+                    pacer.wait_us(200);
+                }
+            }
+        }
+    }
+
+    fn take_need_keyframe(&self) -> bool {
+        self.stats.need_keyframe.swap(false, Ordering::AcqRel)
+    }
+
+    fn flush_stats(&self, trace: &Trace, local_drops: &std::cell::Cell<u64>, udp_bytes: &std::cell::Cell<u64>) {
+        let _ = self.drain_completions(trace);
+        let pkts = self.stats.packets.swap(0, Ordering::Relaxed);
+        let drops = self.stats.drops.swap(0, Ordering::Relaxed);
+        let retries = self.stats.retries.swap(0, Ordering::Relaxed);
+        let bytes = self.stats.bytes.swap(0, Ordering::Relaxed);
+        let kfs = self.stats.keyframes.swap(0, Ordering::Relaxed);
+        if pkts > 0 { inc(&trace.stats.packets, pkts); }
+        if drops > 0 { inc(&trace.stats.drops, drops); local_drops.set(local_drops.get() + drops); }
+        if retries > 0 { inc(&trace.stats.retries, retries); }
+        if bytes > 0 { udp_bytes.set(udp_bytes.get() + bytes); }
+        if kfs > 0 { inc(&trace.stats.keyframes, kfs); }
+    }
+}
+
+impl Drop for UdpSendWorker {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
 pub fn serve_slot_ex(
     mut stream: TcpStream,
     state: Arc<SharedState>,
@@ -2042,7 +2336,7 @@ pub fn serve_slot_ex(
         let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
         video_capabilities_flags(cfg.advanced_mode && cfg.screen.multi_source_enabled)
     };
-    let (udp_sock, udp_dest, udp_ctrl_hdr, _qos_guard) = {
+    let (udp_ctrl_sock, udp_tx, udp_ctrl_hdr, _qos_guard) = {
         let want_udp = udp_video_port.is_some()
             && state.config.lock().unwrap_or_else(|e| e.into_inner()).screen.video_transport != "tcp";
         if want_udp {
@@ -2055,8 +2349,13 @@ pub fn serve_slot_ex(
                     let qos = QosFlowGuard::attach_udp(&sock, Some(dest), QosTraffic::AudioVideo);
                     let ctrl_port = sock.local_addr().ok().map(|a| a.port()).unwrap_or(0);
                     if ctrl_port > 0 {
-                        let hdr_line = format!("X-PulseLune-UDP-Ctrl: {ctrl_port}\r\n");
-                        (Some(sock), Some(dest), hdr_line, Some(qos))
+                        match sock.try_clone().map_err(|e| e.to_string()).and_then(|s| UdpSendWorker::spawn(s, dest)) {
+                            Ok(worker) => {
+                                let hdr_line = format!("X-PulseLune-UDP-Ctrl: {ctrl_port}\r\n");
+                                (Some(sock), Some(worker), hdr_line, Some(qos))
+                            }
+                            Err(_) => (None, None, String::new(), None),
+                        }
                     } else {
                         (None, None, String::new(), None)
                     }
@@ -2068,7 +2367,7 @@ pub fn serve_slot_ex(
         }
     };
     if is_primary {
-        UDP_ACTIVE.store(udp_sock.is_some(), Ordering::Relaxed);
+        UDP_ACTIVE.store(udp_tx.is_some(), Ordering::Relaxed);
         UDP_HELLO_SEEN.store(false, Ordering::Relaxed);
     }
     let hdr = format!(
@@ -2079,8 +2378,6 @@ pub fn serve_slot_ex(
         return;
     }
 
-    let mut frame_seq: u32 = 1;
-    let mut shard_pool: Vec<Vec<u8>> = Vec::new();
     let mut tcp_tx_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
     let mut ctrl_buf = [0u8; 64];
     let mut last_tcp_ka = Instant::now();
@@ -2096,10 +2393,7 @@ pub fn serve_slot_ex(
     let mut local_plis = 0u64;
     let mut wlan_guard: Option<WlanStreamingGuard> = None;
 
-    let send_udp_payload = |sock: &UdpSocket,
-                            dest: SocketAddr,
-                            seq: &mut u32,
-                            shards: &mut Vec<Vec<u8>>,
+    let send_udp_payload = |tx: &UdpSendWorker,
                             cam_flags: u8,
                             is_kf: bool,
                             w: u16,
@@ -2111,80 +2405,7 @@ pub fn serve_slot_ex(
                             allow_1392: bool,
                             pacer: &ScreenHiResTimer|
      -> bool {
-        trace.stage(vl::SEND);
-        let sending = Instant::now();
-        if is_kf && !payload.is_empty() { inc(&trace.stats.keyframes, 1); }
-        let fid = *seq;
-        *seq = seq.wrapping_add(1);
-        let fec_k: u8 = if any_wifi { 4 } else { 8 };
-        let max_pl = if !any_wifi && allow_1392 {
-            VIDEO_SHARD_MAX_PAYLOAD_LAN
-        } else {
-            VIDEO_SHARD_MAX_PAYLOAD
-        };
-        let vflags = cam_flags_to_vshard(cam_flags, is_kf);
-        let n = encode_video_fec_shards_ex(fid, vflags, w, h, fps, fec_k, max_pl, interleaved, payload, shards);
-        let mut sent = 0u64;
-        let mut bytes = 0u64;
-        let mut timer_waits = 0u8;
-        // Smooth deadline-based pacing every 12 shards, capped to 1/3 of a frame duration
-        // so Windows timer overshoot never stacks up into 15-25 ms stalls on high-FPS streams!
-        let pace_every = 12usize;
-        let pace_us = if any_wifi { 320u64 } else { 130u64 };
-        let should_pace = (any_wifi && n > 24) || (!any_wifi && n > 48);
-        let max_pace_budget = Duration::from_micros((1_000_000 / (fps.max(1) as u64)) / 3);
-        let pace_start = Instant::now();
-        let mut next_pace = pace_start;
-        for (idx, pkt) in shards[..n].iter().enumerate() {
-            if should_pace && idx > 0 && (idx % pace_every) == 0 {
-                next_pace += Duration::from_micros(pace_us);
-                let now = Instant::now();
-                if now.duration_since(pace_start) < max_pace_budget && next_pace > now {
-                    pacer.wait_until(next_pace);
-                }
-            }
-            let mut retries = 0u8;
-            loop {
-                match sock.send_to(pkt, dest) {
-                    Ok(size) => {
-                        bytes += size as u64;
-                        sent += 1;
-                        break;
-                    }
-                    Err(e)
-                        if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::Interrupted =>
-                    {
-                        inc(&trace.stats.retries, 1);
-                        retries += 1;
-                        if retries <= 6 {
-                            std::thread::yield_now();
-                        } else if timer_waits < 4 {
-                            timer_waits += 1;
-                            pacer.wait_us(200);
-                        } else {
-                            // Drop single shard gracefully — NEVER tear down the TCP session!
-                            UDP_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
-                            break;
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {
-                        UDP_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
-                        break;
-                    }
-                    Err(_) => {
-                        return false;
-                    }
-                }
-            }
-        }
-        trace.stats.send.add(sending);
-        inc(&trace.stats.packets, sent);
-        inc(&trace.stats.drops, n as u64 - sent);
-        udp_bytes.set(udp_bytes.get() + bytes);
-        local_drops.set(local_drops.get() + n as u64 - sent);
-        UDP_SHARDS_SENT.fetch_add(sent, Ordering::Relaxed);
-        true
+        tx.enqueue(cam_flags, is_kf, w, h, fps, payload, any_wifi, interleaved, allow_1392, pacer, &trace)
     };
 
     let write_tcp_frame = |stream: &mut TcpStream, tx_buf: &mut Vec<u8>, hdr: &CamFrameHeader, body: &[u8]| -> bool {
@@ -2215,6 +2436,7 @@ pub fn serve_slot_ex(
     let mut zc_disabled_until: Option<Instant> = None;
     let mut hevc_enc_failed = false;
     let mut zc_d3d_unsupported = false;
+    let mut d3d_fallback_code: Option<String> = None;
     let mut zc_consec_fails: u32 = 0;
     let mut last_bitrate_reopen = Instant::now() - Duration::from_secs(10);
     let mut nal_buf: Vec<u8> = Vec::new();
@@ -2253,15 +2475,15 @@ pub fn serve_slot_ex(
             }
         }
         let any_wifi = video_wifi(&studio_snapshot.network_mode, sender_on_wifi, obs_on_wifi);
-        let send_blank_now = |stream: &mut TcpStream, seq: &mut u32, shards: &mut Vec<Vec<u8>>| -> bool {
-            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                let _ = send_udp_payload(sock, dest, seq, shards, CAM_FLAG_PRIVACY_MUTED, true, 0, 0, 0, &[], any_wifi, false, false, &hi_timer);
+        let send_blank_now = |stream: &mut TcpStream| -> bool {
+            if let Some(tx) = udp_tx.as_ref() {
+                let _ = send_udp_payload(tx, CAM_FLAG_PRIVACY_MUTED, true, 0, 0, 0, &[], any_wifi, false, false, &hi_timer);
             }
             stream.write_all(&blank()).is_ok()
         };
         let Some(next_cfg) = slot_config_for(&studio_snapshot, &source_id) else {
             // Secondary slot removed or multi-source disabled -> blank both UDP+TCP immediately.
-            let _ = send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool);
+            let _ = send_blank_now(&mut stream);
             break;
         };
         let settings_changed = requested_cfg != next_cfg;
@@ -2270,6 +2492,9 @@ pub fn serve_slot_ex(
             pacing = Pacing::default();
             adaptation = StreamAdaptation::default();
             hevc_enc_failed = false;
+            zc_d3d_unsupported = false;
+            d3d_fallback_code = None;
+            zc_consec_fails = 0;
         }
         cfg = next_cfg;
         let current = SESSION.load(Ordering::Acquire);
@@ -2281,8 +2506,9 @@ pub fn serve_slot_ex(
             adaptation = StreamAdaptation::default();
             hevc_enc_failed = false;
             zc_d3d_unsupported = false;
+            d3d_fallback_code = None;
             zc_consec_fails = 0;
-            if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
+            if !send_blank_now(&mut stream) {
                 break;
             }
             heartbeat = Instant::now();
@@ -2299,7 +2525,7 @@ pub fn serve_slot_ex(
                 capture = None;
                 hw_enc = None;
                 // Blank IMMEDIATELY on Stop/Panic transition (0 ms delay on UDP+TCP!).
-                if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
+                if !send_blank_now(&mut stream) {
                     break;
                 }
                 heartbeat = Instant::now();
@@ -2309,7 +2535,7 @@ pub fn serve_slot_ex(
             sample_bytes = 0;
             udp_bytes.set(0);
             if heartbeat.elapsed() >= Duration::from_secs(1) {
-                if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
+                if !send_blank_now(&mut stream) {
                     break;
                 }
                 heartbeat = Instant::now();
@@ -2323,7 +2549,7 @@ pub fn serve_slot_ex(
             trace.emit("configured", serde_json::json!({
                 "target_fps":cfg.fps,"max_width":cfg.max_width,"bitrate_kbps":cfg.bitrate_kbps,
                 "adaptive":cfg.adaptive,"peer_h264":prefer_h264,"peer_hevc":prefer_hevc,
-                "udp":udp_sock.is_some(),"wifi":any_wifi,
+                "udp":udp_tx.is_some(),"wifi":any_wifi,
                 "capture_kind":match cfg.source_kind {CaptureSourceKind::Display=>"display", CaptureSourceKind::Window=>"window",CaptureSourceKind::Region=>"region"},
                 "requested_codec":match cfg.codec.as_str() {"h264"=>"h264","hevc"=>"hevc","jpeg"=>"jpeg",_=>"auto"}
             }));
@@ -2339,6 +2565,7 @@ pub fn serve_slot_ex(
             capture = None;
             hw_enc = None;
             zc_d3d_unsupported = false;
+            d3d_fallback_code = None;
             zc_consec_fails = 0;
             trace.stage(vl::OPEN);
             match Capture::open(&cfg.display) {
@@ -2354,7 +2581,7 @@ pub fn serve_slot_ex(
                 }
                 Err(e) => {
                     trace.fault("capture_open");
-                    if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
+                    if !send_blank_now(&mut stream) {
                         break;
                     }
                     if is_primary {
@@ -2372,8 +2599,16 @@ pub fn serve_slot_ex(
             }
         }
         let tick = Instant::now();
+        if let Some(tx) = udp_tx.as_ref() {
+            if tx.take_need_keyframe() {
+                if let Some(enc) = hw_enc.as_mut() {
+                    enc.request_keyframe();
+                }
+            }
+            tx.flush_stats(&trace, &local_drops, &udp_bytes);
+        }
         // Drain OBS PLKR feedback (PLI keyframe request / BYE) non-blocking.
-        if let (Some(sock), Some(expected_ip)) = (udp_sock.as_ref(), peer) {
+        if let (Some(sock), Some(expected_ip)) = (udp_ctrl_sock.as_ref(), peer) {
             let mut close_requested = false;
             for _ in 0..32 {
                 match sock.recv_from(&mut ctrl_buf) {
@@ -2530,20 +2765,38 @@ pub fn serve_slot_ex(
                     Ok(mut enc) => {
                         enc.request_keyframe();
                         let bound = enc.d3d_bound;
-                        if bound {
-                            // Overlap GPU encode of frame N with DXGI capture of frame N+1.
+                        if bound || enc.is_async_mft() {
+                            // Overlap HW encode of frame N with DXGI capture of frame N+1.
+                            // Safe on sysmem fallback too because encode_bgra_strided allocates fresh MF buffers.
                             enc.set_async_pipeline(true);
+                        }
+                        if bound {
+                            zc_consec_fails = 0;
+                            d3d_fallback_code = None;
+                            let aligned = enc.requested_size_aligned();
+                            if aligned {
+                                trace.emit("d3d_aligned16", serde_json::json!({
+                                    "codec": if is_hevc { "hevc" } else { "h264" },
+                                    "requested_size": [dw, dh],
+                                    "encoded_size": [enc.dimensions().0, enc.dimensions().1],
+                                }));
+                            }
+                        } else {
+                            let reason = enc.d3d_failure_code().unwrap_or("unknown").to_owned();
+                            zc_d3d_unsupported = true;
+                            d3d_fallback_code = Some(reason.clone());
+                            trace.emit("d3d_fallback", serde_json::json!({
+                                "codec": if is_hevc { "hevc" } else { "h264" },
+                                "output_size": [dw, dh],
+                                "reason": reason,
+                                "video_support": c.video_support,
+                                "capture_kind": match cfg.source_kind { CaptureSourceKind::Display => "display", CaptureSourceKind::Window => "window", CaptureSourceKind::Region => "region" },
+                            }));
+                            set_hw_fallback_reason(format!("HW encoder not D3D11-bound ({reason}); using sysmem HW encode"));
                         }
                         hw_enc = Some(enc);
                         hw_enc_size = target_key;
                         hw_enc_bps = bitrate;
-                        if bound {
-                            zc_consec_fails = 0;
-                        } else {
-                            // Keep encoder alive for sysmem HW encode path instead of throwing it away for CPU JPEG.
-                            zc_d3d_unsupported = true;
-                            set_hw_fallback_reason("HW encoder not D3D11-bound; using sysmem HW encode");
-                        }
                     }
                     Err(e) => {
                         hw_enc = None;
@@ -2569,8 +2822,8 @@ pub fn serve_slot_ex(
                             let width = enc.dimensions().0 as u16;
                             let height = enc.dimensions().1 as u16;
                             let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
-                            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                                if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                            if let Some(tx) = udp_tx.as_ref() {
+                                if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
                                     pre_send_failed = true;
                                     break;
                                 }
@@ -2632,8 +2885,8 @@ pub fn serve_slot_ex(
                                 sync_offset_ms: 0,
                                 payload_len: sent_len as u32,
                             };
-                            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                                if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                            if let Some(tx) = udp_tx.as_ref() {
+                                if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
                                     break;
                                 }
                                 if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
@@ -2688,8 +2941,8 @@ pub fn serve_slot_ex(
                                     let width = enc.dimensions().0 as u16;
                                     let height = enc.dimensions().1 as u16;
                                     let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
-                                    if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                                        if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                                    if let Some(tx) = udp_tx.as_ref() {
+                                        if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
                                             break;
                                         }
                                         if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
@@ -2715,8 +2968,8 @@ pub fn serve_slot_ex(
                             }
                         }
                         if !drained_any && heartbeat.elapsed() >= Duration::from_millis(800) {
-                            if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                                let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer);
+                            if let Some(tx) = udp_tx.as_ref() {
+                                let _ = send_udp_payload(tx, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer);
                             }
                             let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: 0 };
                             if stream.write_all(&ka.encode()).is_err() { break; }
@@ -2758,8 +3011,70 @@ pub fn serve_slot_ex(
         }
         if !emitted_zc && !zc_no_update {
         let need_jpeg = hw_disabled || want_codec.is_none();
+        // Pre-poll pipelined async sysmem HW outputs before blocking in AcquireNextFrame.
+        if !need_jpeg {
+            if let Some(enc) = hw_enc.as_mut() {
+                let mut pre_send_failed = false;
+                for _ in 0..4 {
+                    trace.stage(vl::POLL);
+                    match enc.poll_output(&mut nal_buf) {
+                        Ok(true) if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) => {
+                            let is_kf = enc.last_frame_is_keyframe()
+                                || is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf[..nal_buf.len().min(256)]);
+                            let flags = enc.codec.flag_bit()
+                                | if is_kf { pulselink_proto::CAM_FLAG_KEYFRAME } else { 0 };
+                            let width = enc.dimensions().0 as u16;
+                            let height = enc.dimensions().1 as u16;
+                            let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
+                            if let Some(tx) = udp_tx.as_ref() {
+                                if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                                    pre_send_failed = true;
+                                    break;
+                                }
+                                if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
+                                    let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                                    if stream.write_all(&ka.encode()).is_err() {
+                                        pre_send_failed = true;
+                                        break;
+                                    }
+                                    last_tcp_ka = Instant::now();
+                                }
+                            } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
+                                pre_send_failed = true;
+                                break;
+                            }
+                            ACTIVE_CODEC.store(if enc.codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
+                            if is_primary {
+                                FRAMES.fetch_add(1, Ordering::Relaxed);
+                                WIDTH.store(width as u32, Ordering::Relaxed);
+                                HEIGHT.store(height as u32, Ordering::Relaxed);
+                            }
+                            sample_frames += 1;
+                            sample_bytes += nal_buf.len() as u64;
+                            heartbeat = Instant::now();
+                        }
+                        Ok(_) => break,
+                        Err(e) => {
+                            trace.fault("sysmem_pre_poll");
+                            set_hw_fallback_reason(format!("Sysmem HW pre-poll error: {e}"));
+                            hw_enc = None;
+                            break;
+                        }
+                    }
+                }
+                if pre_send_failed {
+                    break;
+                }
+            }
+        }
         let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
-        let result = c.frame(&studio_snapshot, &cfg, acq_to, need_jpeg, Some(&trace));
+        let mut direct_res: Option<Result<bool, String>> = None;
+        let result = if !need_jpeg && hw_enc.is_some() {
+            let mut direct_slot = Some((hw_enc.as_mut().unwrap(), &mut nal_buf, &mut direct_res));
+            c.frame_inner(&studio_snapshot, &cfg, acq_to, false, Some(&trace), &mut direct_slot)
+        } else {
+            c.frame(&studio_snapshot, &cfg, acq_to, need_jpeg, Some(&trace))
+        };
         cfg.quality = requested;
         match result {
             Ok(Some((width, height))) => {
@@ -2775,7 +3090,7 @@ pub fn serve_slot_ex(
                     let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
                     let bitrate = adaptation.bitrate(&cfg, width as u32, height as u32, any_wifi, codec == crate::h264_mf::HwCodec::Hevc);
                     let target_key = (width as u32, height as u32, cfg.fps, codec_id);
-                    if hw_enc_size == target_key {
+                    if direct_res.is_none() && hw_enc_size == target_key {
                         let can_reopen = last_bitrate_reopen.elapsed() >= Duration::from_secs(4);
                         if update_encoder_bitrate(
                             &mut hw_enc,
@@ -2788,7 +3103,7 @@ pub fn serve_slot_ex(
                             last_bitrate_reopen = Instant::now();
                         }
                     }
-                    if hw_enc.is_none() || hw_enc_size != target_key {
+                    if direct_res.is_none() && (hw_enc.is_none() || hw_enc_size != target_key) {
                         match crate::h264_mf::HwH264Encoder::open_with_device(
                             codec,
                             Some(c.device.clone()),
@@ -2800,7 +3115,15 @@ pub fn serve_slot_ex(
                         ) {
                             Ok(mut enc) => {
                                 enc.request_keyframe();
+                                if enc.is_async_mft() {
+                                    enc.set_async_pipeline(true);
+                                }
                                 let _ = enc.dimensions();
+                                if !enc.d3d_bound {
+                                    if let Some(reason) = enc.d3d_failure_code() {
+                                        d3d_fallback_code = Some(reason.to_owned());
+                                    }
+                                }
                                 hw_enc = Some(enc);
                                 hw_enc_size = target_key;
                                 hw_enc_bps = bitrate;
@@ -2821,11 +3144,16 @@ pub fn serve_slot_ex(
                         }
                     }
                     if let Some(enc) = hw_enc.as_mut() {
-                        trace.stage(vl::ENCODE);
-                        let start = Instant::now();
-                        let result = enc.encode_bgra(&c.pixels, &mut nal_buf);
-                        trace.stats.encode.add(start);
-                        match result {
+                        let enc_result = if let Some(r) = direct_res.take() {
+                            r
+                        } else {
+                            trace.stage(vl::ENCODE);
+                            let start = Instant::now();
+                            let r = enc.encode_bgra(&c.pixels, &mut nal_buf);
+                            trace.stats.encode.add(start);
+                            r
+                        };
+                        match enc_result {
                             Ok(true) if !nal_buf.is_empty() => {
                                 sent_is_kf = enc.last_frame_is_keyframe()
                                     || is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf[..nal_buf.len().min(256)]);
@@ -2835,7 +3163,9 @@ pub fn serve_slot_ex(
                                 used_hw = true;
                                 ACTIVE_CODEC.store(if codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
                             }
-                            Ok(_) => {}
+                            Ok(_) => {
+                                inc(&trace.stats.pending, 1);
+                            }
                             Err(e) => {
                                 hw_enc = None;
                                 trace.fault("encode_bgra");
@@ -2863,8 +3193,8 @@ pub fn serve_slot_ex(
                         sync_offset_ms: 0,
                         payload_len: sent_len as u32,
                     };
-                    if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                        if !send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, header.flags, sent_is_kf, width, height, header.fps, payload, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                    if let Some(tx) = udp_tx.as_ref() {
+                        if !send_udp_payload(tx, header.flags, sent_is_kf, width, height, header.fps, payload, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
                             break;
                         }
                         if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
@@ -2894,9 +3224,55 @@ pub fn serve_slot_ex(
                 }
             }
             Ok(None) => {
+                idle_capture = true;
+                if let Some(enc) = hw_enc.as_mut() {
+                    if !hw_disabled && want_codec.is_some() {
+                        for _ in 0..4 {
+                            match enc.poll_output(&mut nal_buf) {
+                                Ok(true) if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) => {
+                                    let is_kf = enc.last_frame_is_keyframe()
+                                        || is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf[..nal_buf.len().min(256)]);
+                                    let flags = enc.codec.flag_bit()
+                                        | if is_kf { pulselink_proto::CAM_FLAG_KEYFRAME } else { 0 };
+                                    let width = enc.dimensions().0 as u16;
+                                    let height = enc.dimensions().1 as u16;
+                                    let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
+                                    if let Some(tx) = udp_tx.as_ref() {
+                                        if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                                            break;
+                                        }
+                                        if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
+                                            let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
+                                            if stream.write_all(&ka.encode()).is_err() { break; }
+                                            last_tcp_ka = Instant::now();
+                                        }
+                                    } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
+                                        break;
+                                    }
+                                    ACTIVE_CODEC.store(if enc.codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
+                                    if is_primary {
+                                        FRAMES.fetch_add(1, Ordering::Relaxed);
+                                        WIDTH.store(width as u32, Ordering::Relaxed);
+                                        HEIGHT.store(height as u32, Ordering::Relaxed);
+                                    }
+                                    sample_frames += 1;
+                                    sample_bytes += nal_buf.len() as u64;
+                                    heartbeat = Instant::now();
+                                }
+                                Ok(_) => break,
+                                Err(e) => {
+                                    trace.fault("sysmem_poll");
+                                    set_hw_fallback_reason(format!("Sysmem HW poll error: {e}"));
+                                    hw_enc = None;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 if heartbeat.elapsed() >= Duration::from_millis(800) {
-                    if let (Some(sock), Some(dest)) = (udp_sock.as_ref(), udp_dest) {
-                        let _ = send_udp_payload(sock, dest, &mut frame_seq, &mut shard_pool, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer);
+                    if let Some(tx) = udp_tx.as_ref() {
+                        let _ = send_udp_payload(tx, 0, false, 0, 0, cfg.fps as u16, &[], any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer);
                     }
                     let heartbeat_packet = CamFrameHeader {
                         flags: 0,
@@ -2914,7 +3290,7 @@ pub fn serve_slot_ex(
             }
             Err(e) => {
                 trace.fault("capture_read");
-                if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
+                if !send_blank_now(&mut stream) {
                     break;
                 }
                 if is_primary {
@@ -2937,6 +3313,9 @@ pub fn serve_slot_ex(
         if tick.elapsed().as_secs_f64() * cfg.fps as f64 > 1.0 { inc(&trace.stats.late, 1); }
         let elapsed = sample_start.elapsed().as_secs_f64();
         if elapsed >= 1.0 {
+            if let Some(tx) = udp_tx.as_ref() {
+                tx.flush_stats(&trace, &local_drops, &udp_bytes);
+            }
             let fps_x10 = (sample_frames as f64 * 10.0 / elapsed) as u32;
             let kbps = (sample_bytes as f64 * 8.0 / 1000.0 / elapsed) as u32;
             if is_primary {
@@ -2948,15 +3327,22 @@ pub fn serve_slot_ex(
             let codec = if hw_enc.is_none() { "jpeg" } else if hw_enc_size.3 == 1 { "hevc" } else { "h264" };
             let dims = slots_map().lock().unwrap_or_else(|e| e.into_inner())
                 .get(&source_id).map(|m| [m.width,m.height]);
-            trace.sample(serde_json::json!({
+            let gpu_path = can_zero_copy && hw_enc.is_some() && !zc_d3d_unsupported;
+            let mut row = serde_json::json!({
                 "window_ms":(elapsed*1000.0) as u64,"target_fps":cfg.fps,"fps":fps_x10 as f64/10.0,
                 "frames":sample_frames,"output_size":dims,"width_limit":cfg.max_width,
-                "codec":codec,"gpu_path":can_zero_copy && hw_enc.is_some() && !zc_d3d_unsupported,
+                "codec":codec,"gpu_path":gpu_path,
                 "encoder_target_kbps":if hw_enc.is_some(){hw_enc_bps/1000}else{0},
                 "payload_kbps":kbps,"udp_kbps":(udp_bytes.get() as f64 * 0.008 / elapsed) as u32,
-                "udp":udp_sock.is_some(),"wifi":any_wifi,"fec_group":if any_wifi {4}else{8},
+                "udp":udp_tx.is_some(),"wifi":any_wifi,"fec_group":if any_wifi {4}else{8},
                 "abr_percent":percent,"resolution_step":step,"adaptation":reason
-            }));
+            });
+            if !gpu_path && hw_enc.is_some() {
+                if let Some(ref code) = d3d_fallback_code {
+                    row["d3d_fallback"] = serde_json::json!(code);
+                }
+            }
+            trace.sample(row);
             if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
                 m.fps = fps_x10 as f32 / 10.0;
                 m.kbps = kbps;
@@ -2983,6 +3369,24 @@ pub fn serve_slot_ex(
 mod tests {
     use super::*;
     use crate::config::PrivacyMask;
+    #[test]
+    fn udp_send_worker_sends_loopback_and_shuts_down_cleanly() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let dest = rx.local_addr().unwrap();
+        let tx_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        tx_sock.set_nonblocking(true).unwrap();
+        let worker = UdpSendWorker::spawn(tx_sock, dest).unwrap();
+        let pacer = ScreenHiResTimer::new();
+        let trace = Trace::new(9999, false);
+        let payload = vec![0xABu8; 2048];
+        assert!(worker.enqueue(CAM_FLAG_H264, true, 1920, 1080, 60, &payload, false, false, false, &pacer, &trace));
+        let mut buf = [0u8; 2048];
+        let (n, _) = rx.recv_from(&mut buf).unwrap();
+        assert!(n > 0);
+        drop(worker);
+    }
+
     #[test]
     fn configured_transport_and_async_capture_cadence() {
         assert!(video_wifi("wifi", false, false));

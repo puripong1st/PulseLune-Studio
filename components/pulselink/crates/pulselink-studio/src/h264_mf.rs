@@ -75,6 +75,10 @@ fn on_encoder_input_ready(
     Ok(())
 }
 use windows::core::Interface;
+use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
+use windows::Win32::Media::MediaFoundation::{
+    IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult, MFCreateTrackedSample,
+};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
@@ -95,6 +99,7 @@ use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
 };
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIAdapter};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
     DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
@@ -157,52 +162,94 @@ fn pack_u32_pair(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | (lo as u64)
 }
 
-/// Fast integer BT.709 limited-range BGRA -> NV12 conversion with 2x2 quad-averaged chroma
-/// (eliminates color fringing on sharp desktop text in the CPU-masked fallback path).
-pub fn bgra_to_nv12(bgra: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
+/// Single-pass cache-friendly integer BT.709 limited-range BGRA -> NV12 conversion with 2x2
+/// quad-averaged chroma. Reads 2 adjacent source rows at a time to halve RAM read bandwidth.
+fn write_nv12_strided(
+    bgra: &[u8],
+    stride_bytes: usize,
+    w: usize,
+    h: usize,
+    out: &mut [std::mem::MaybeUninit<u8>],
+) {
     let w_even = w & !1;
     let h_even = h & !1;
     let y_size = w_even * h_even;
-    let uv_size = y_size / 2;
-    out.resize(y_size + uv_size, 0);
-    if bgra.len() < w.saturating_mul(h).saturating_mul(4) {
-        out.fill(16);
+    debug_assert_eq!(out.len(), y_size + y_size / 2);
+    let min_src = if h_even == 0 {
+        0
+    } else {
+        (h_even - 1).saturating_mul(stride_bytes).saturating_add(w_even.saturating_mul(4))
+    };
+    if stride_bytes < w_even.saturating_mul(4) || bgra.len() < min_src {
+        out.fill(std::mem::MaybeUninit::new(16));
         return;
     }
     let (y_plane, uv_plane) = out.split_at_mut(y_size);
+    let row_bytes = w_even * 4;
 
-    for y in 0..h_even {
-        let row_in = y * w * 4;
-        let row_y = y * w_even;
-        for x in 0..w_even {
-            let p = row_in + x * 4;
-            let b = bgra[p] as i32;
-            let g = bgra[p + 1] as i32;
-            let r = bgra[p + 2] as i32;
-            let yv = ((47 * r + 157 * g + 16 * b + 128) >> 8) + 16;
-            y_plane[row_y + x] = yv.clamp(16, 235) as u8;
-        }
-    }
-    for y in (0..h_even).step_by(2) {
-        let row0 = y * w * 4;
-        let row1 = row0 + w * 4;
-        let row_uv = (y / 2) * w_even;
-        for x in (0..w_even).step_by(2) {
-            let p0 = row0 + x * 4;
-            let p1 = row1 + x * 4;
-            let b = (bgra[p0] as i32 + bgra[p0 + 4] as i32 + bgra[p1] as i32 + bgra[p1 + 4] as i32 + 2) >> 2;
-            let g = (bgra[p0 + 1] as i32 + bgra[p0 + 5] as i32 + bgra[p1 + 1] as i32 + bgra[p1 + 5] as i32 + 2) >> 2;
-            let r = (bgra[p0 + 2] as i32 + bgra[p0 + 6] as i32 + bgra[p1 + 2] as i32 + bgra[p1 + 6] as i32 + 2) >> 2;
-            let u = ((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128;
-            let v = ((112 * r - 102 * g - 10 * b + 128) >> 8) + 128;
-            uv_plane[row_uv + x] = u.clamp(16, 240) as u8;
-            uv_plane[row_uv + x + 1] = v.clamp(16, 240) as u8;
+    for y_pair in 0..(h_even / 2) {
+        let y0 = y_pair * 2;
+        let row0 = &bgra[y0 * stride_bytes..y0 * stride_bytes + row_bytes];
+        let row1 = &bgra[(y0 + 1) * stride_bytes..(y0 + 1) * stride_bytes + row_bytes];
+        let (y_row0, y_row1) = y_plane[y0 * w_even..(y0 + 2) * w_even].split_at_mut(w_even);
+        let uv_row = &mut uv_plane[y_pair * w_even..(y_pair + 1) * w_even];
+
+        for ((((q0, q1), yo0), yo1), uvo) in row0
+            .chunks_exact(8)
+            .zip(row1.chunks_exact(8))
+            .zip(y_row0.chunks_exact_mut(2))
+            .zip(y_row1.chunks_exact_mut(2))
+            .zip(uv_row.chunks_exact_mut(2))
+        {
+            let (b00, g00, r00) = (q0[0] as i32, q0[1] as i32, q0[2] as i32);
+            let (b01, g01, r01) = (q0[4] as i32, q0[5] as i32, q0[6] as i32);
+            let (b10, g10, r10) = (q1[0] as i32, q1[1] as i32, q1[2] as i32);
+            let (b11, g11, r11) = (q1[4] as i32, q1[5] as i32, q1[6] as i32);
+
+            yo0[0].write((((47 * r00 + 157 * g00 + 16 * b00 + 128) >> 8) + 16).clamp(16, 235) as u8);
+            yo0[1].write((((47 * r01 + 157 * g01 + 16 * b01 + 128) >> 8) + 16).clamp(16, 235) as u8);
+            yo1[0].write((((47 * r10 + 157 * g10 + 16 * b10 + 128) >> 8) + 16).clamp(16, 235) as u8);
+            yo1[1].write((((47 * r11 + 157 * g11 + 16 * b11 + 128) >> 8) + 16).clamp(16, 235) as u8);
+
+            let b = (b00 + b01 + b10 + b11 + 2) >> 2;
+            let g = (g00 + g01 + g10 + g11 + 2) >> 2;
+            let r = (r00 + r01 + r10 + r11 + 2) >> 2;
+            uvo[0].write((((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8);
+            uvo[1].write((((112 * r - 102 * g - 10 * b + 128) >> 8) + 128).clamp(16, 240) as u8);
         }
     }
 }
 
+#[cfg(test)]
+fn write_nv12(bgra: &[u8], w: usize, h: usize, out: &mut [std::mem::MaybeUninit<u8>]) {
+    write_nv12_strided(bgra, w.saturating_mul(4), w, h, out);
+}
+
+// MF calls Invoke only when it has released its last reference to this sample.
+// The callback retains no device/session resources, so it can outlive the encoder.
+#[windows::core::implement(IMFAsyncCallback)]
+struct ReturnSurface {
+    busy: Arc<AtomicU8>,
+    bit: u8,
+}
+
+impl IMFAsyncCallback_Impl for ReturnSurface_Impl {
+    fn GetParameters(&self, _: *mut u32, _: *mut u32) -> windows::core::Result<()> {
+        Err(windows::Win32::Foundation::E_NOTIMPL.into())
+    }
+
+    fn Invoke(&self, _: Option<&IMFAsyncResult>) -> windows::core::Result<()> {
+        self.busy.fetch_and(!self.bit, Ordering::Release);
+        Ok(())
+    }
+}
+
+fn free_slot(start: usize, busy: u8) -> Option<usize> {
+    (0..8).map(|i| (start + i) % 8).find(|slot| busy & (1u8 << *slot) == 0)
+}
+
 /// Hardware D3D11 VideoProcessor converting & scaling BGRA -> NV12 (BT.709 limited) on the GPU.
-/// Uses a 6-surface NV12 ring buffer so async HW MFTs never race against overwriting textures.
+/// Eight slots, reused only after the MFT returns the corresponding tracked sample.
 struct GpuColorConverter {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -215,6 +262,7 @@ struct GpuColorConverter {
     nv12_ring: [ID3D11Texture2D; 8],
     ov_ring: [ID3D11VideoProcessorOutputView; 8],
     ring_idx: usize,
+    busy: Arc<AtomicU8>,
     in_w: u32,
     in_h: u32,
     out_w: u32,
@@ -325,6 +373,7 @@ impl GpuColorConverter {
                 nv12_ring,
                 ov_ring,
                 ring_idx: 0,
+                busy: Arc::new(AtomicU8::new(0)),
                 in_w,
                 in_h,
                 out_w: ow,
@@ -366,7 +415,7 @@ impl GpuColorConverter {
         bgra_tex: &ID3D11Texture2D,
         mask_rects: &[RECT],
         force_copy: bool,
-    ) -> Result<&ID3D11Texture2D, String> {
+    ) -> Result<(ID3D11Texture2D, usize), String> {
         unsafe {
             let iv_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
                 FourCC: 0,
@@ -455,8 +504,9 @@ impl GpuColorConverter {
                 view.clone()
             };
 
-            let slot = self.ring_idx;
-            self.ring_idx = (self.ring_idx + 1) % 8;
+            let slot = free_slot(self.ring_idx, self.busy.load(Ordering::Acquire))
+                .ok_or("Encoder is still holding all NV12 input surfaces")?;
+            self.ring_idx = (slot + 1) % 8;
             let stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 OutputIndex: 0,
@@ -477,25 +527,60 @@ impl GpuColorConverter {
                 // Submit VideoProcessorBlt promptly so GPU finishes reading before caller's ReleaseFrame().
                 self.context.Flush();
             }
-            Ok(&self.nv12_ring[slot])
+            Ok((self.nv12_ring[slot].clone(), slot))
         }
     }
 }
 
-unsafe fn bind_dxgi_manager(dev: &ID3D11Device) -> Option<IMFDXGIDeviceManager> {
+const MFT_ENUM_ADAPTER_LUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x1d39518c_e220_4da8_a07f_ba172552d6b1);
+const MF_SA_D3D11_AWARE: windows::core::GUID =
+    windows::core::GUID::from_u128(0x206b4fc8_fcf9_4c51_afe3_9764369e33a0);
+
+fn luid_to_u64(luid: windows::Win32::Foundation::LUID) -> u64 {
+    ((luid.HighPart as u32 as u64) << 32) | (luid.LowPart as u64)
+}
+
+unsafe fn device_adapter_luid(dev: &ID3D11Device) -> Option<u64> {
+    let dxgi_dev: IDXGIDevice = dev.cast().ok()?;
+    let adapter: IDXGIAdapter = dxgi_dev.GetAdapter().ok()?;
+    let desc = adapter.GetDesc().ok()?;
+    Some(luid_to_u64(desc.AdapterLuid))
+}
+
+fn align_up_16(v: u32) -> u32 {
+    (v.saturating_add(15) & !15).max(16)
+}
+
+fn push_d3d_reason(list: &mut Vec<String>, reason: String) {
+    if list.len() < 4 && !list.contains(&reason) {
+        list.push(reason);
+    }
+}
+
+fn stage_error(stage: &'static str, error: windows::core::Error) -> String {
+    format!("{stage}:0x{:08X}", error.code().0 as u32)
+}
+
+unsafe fn bind_dxgi_manager(dev: &ID3D11Device) -> Result<IMFDXGIDeviceManager, String> {
     if let Ok(mt) = dev.cast::<ID3D11Multithread>() {
         let _ = mt.SetMultithreadProtected(true);
     }
     let mut reset_token = 0u32;
-    let mut mgr: Option<IMFDXGIDeviceManager> = None;
-    if MFCreateDXGIDeviceManager(&mut reset_token, &mut mgr).is_err() {
-        return None;
+    let mut mgr = None;
+    MFCreateDXGIDeviceManager(&mut reset_token, &mut mgr)
+        .map_err(|e| stage_error("create_manager", e))?;
+    let mgr = mgr.ok_or("missing_manager")?;
+    mgr.ResetDevice(dev, reset_token).map_err(|e| stage_error("reset_device", e))?;
+    Ok(mgr)
+}
+
+// IMFActivate caches its transform. A rejected configuration must not carry over
+// a partially set media type or D3D manager to the next compatibility attempt.
+unsafe fn discard_activation(act: &IMFActivate) {
+    if act.ShutdownObject().is_err() {
+        let _ = act.DetachObject();
     }
-    let mgr = mgr?;
-    if mgr.ResetDevice(dev, reset_token).is_err() {
-        return None;
-    }
-    Some(mgr)
 }
 
 unsafe fn create_own_d3d_device() -> Option<(ID3D11Device, ID3D11DeviceContext)> {
@@ -576,15 +661,13 @@ pub struct HwH264Encoder {
     gpu_conv: Option<GpuColorConverter>,
     pub codec: HwCodec,
     pub d3d_bound: bool,
+    pub d3d_failure: Option<String>,
+    requested_size_aligned: bool,
     async_pipeline: bool,
     width: usize,
     height: usize,
     fps: u32,
     frame_idx: u64,
-    nv12: Vec<u8>,
-    bgra_in_sample: Option<IMFSample>,
-    bgra_in_buf: Option<IMFMediaBuffer>,
-    bgra_in_cap: u32,
     out_sample: Option<IMFSample>,
     out_buf: Option<IMFMediaBuffer>,
     out_buf_cap: u32,
@@ -667,14 +750,14 @@ impl HwH264Encoder {
             apply_low_latency(mft);
         }
 
-        let out_type: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-        out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-        out_type.SetGUID(&MF_MT_SUBTYPE, subtype).map_err(|e| e.to_string())?;
-        out_type.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).map_err(|e| e.to_string())?;
-        out_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
-        out_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| e.to_string())?;
-        out_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
-        out_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
+        let out_type: IMFMediaType = MFCreateMediaType().map_err(|e| stage_error("media_type", e))?;
+        out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| stage_error("media_type", e))?;
+        out_type.SetGUID(&MF_MT_SUBTYPE, subtype).map_err(|e| stage_error("media_type", e))?;
+        out_type.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).map_err(|e| stage_error("media_type", e))?;
+        out_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| stage_error("media_type", e))?;
+        out_type.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| stage_error("media_type", e))?;
+        out_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| stage_error("media_type", e))?;
+        out_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| stage_error("media_type", e))?;
         if full_color {
             let _ = out_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
             let _ = out_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
@@ -690,7 +773,7 @@ impl HwH264Encoder {
                 let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, lvl);
             }
         }
-        if let Err(first_err) = mft.SetOutputType(0, &out_type, 0) {
+        if mft.SetOutputType(0, &out_type, 0).is_err() {
             let _ = out_type.DeleteItem(&MF_MT_MPEG2_LEVEL);
             if mft.SetOutputType(0, &out_type, 0).is_err() {
                 if codec == HwCodec::H264 && full_color {
@@ -705,19 +788,19 @@ impl HwH264Encoder {
                     let _ = out_type.DeleteItem(&MF_MT_VIDEO_PRIMARIES);
                     let _ = out_type.DeleteItem(&MF_MT_TRANSFER_FUNCTION);
                     mft.SetOutputType(0, &out_type, 0)
-                        .map_err(|e| format!("SetOutputType ({}): {first_err} / {e}", codec.as_str(false)))?;
+                        .map_err(|e| stage_error("output_type", e))?;
                 }
             }
         }
 
         let build_in_type = |with_color: bool| -> Result<IMFMediaType, String> {
-            let t: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
-            t.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| e.to_string())?;
-            t.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| e.to_string())?;
-            t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| e.to_string())?;
-            t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
+            let t: IMFMediaType = MFCreateMediaType().map_err(|e| stage_error("media_type", e))?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| stage_error("media_type", e))?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| stage_error("media_type", e))?;
+            t.SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(w, h)).map_err(|e| stage_error("media_type", e))?;
+            t.SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1)).map_err(|e| stage_error("media_type", e))?;
+            t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1)).map_err(|e| stage_error("media_type", e))?;
+            t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| stage_error("media_type", e))?;
             if with_color {
                 let _ = t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
                 let _ = t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
@@ -728,12 +811,12 @@ impl HwH264Encoder {
         };
 
         let mut in_ok = false;
-        let mut last_in_err = String::new();
+        let mut last_in_err = "build_input".to_owned();
         for with_color in [full_color, false] {
             if let Ok(t) = build_in_type(with_color) {
                 match mft.SetInputType(0, &t, 0) {
                     Ok(()) => { in_ok = true; break; }
-                    Err(e) => last_in_err = format!("SetInputType(color={with_color}): {e}"),
+                    Err(e) => last_in_err = stage_error("input_type", e),
                 }
             }
         }
@@ -748,7 +831,7 @@ impl HwH264Encoder {
                     let _ = avail.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32);
                     match mft.SetInputType(0, &avail, 0) {
                         Ok(()) => { in_ok = true; break; }
-                        Err(e) => last_in_err = format!("SetInputType(avail#{i}): {e}"),
+                        Err(e) => last_in_err = stage_error("input_available", e),
                     }
                 }
             }
@@ -837,48 +920,116 @@ impl HwH264Encoder {
                 return Err(format!("No hardware {} encoder MFT found", codec.as_str(false)));
             }
 
-            let dxgi_mgr = d3d_device.as_ref().and_then(|d| bind_dxgi_manager(d));
-            let mut errors: Vec<String> = Vec::new();
-            let mut chosen: Option<(IMFTransform, u32, bool, bool)> = None;
+            let target_luid = d3d_device.as_ref().and_then(|d| device_adapter_luid(d));
+            if let Some(dev_luid) = target_luid {
+                // Prefer hardware MFTs bound to the exact capture GPU adapter (RTX 3060 / hybrid systems).
+                candidates.sort_by_key(|(act, _)| {
+                    match act.GetUINT64(&MFT_ENUM_ADAPTER_LUID) {
+                        Ok(l) if l == dev_luid => 0u8,
+                        Ok(_) => 2u8,
+                        Err(_) => 1u8,
+                    }
+                });
+            }
 
-            // Pass 1: try D3D11 zero-copy binding across ALL candidate MFTs (never stop at first D3D bind failure!).
-            // Pass 2: if all D3D-bound configs fail, try unbound HW MFT (still ~10x faster than CPU JPEG).
-            for try_d3d in [true, false] {
-                if try_d3d && dxgi_mgr.is_none() {
-                    continue;
+            let (dxgi_mgr, mut d3d_reasons) = match d3d_device.as_ref() {
+                Some(d) => match bind_dxgi_manager(d) {
+                    Ok(mgr) => (Some(mgr), Vec::new()),
+                    Err(reason) => (None, vec![reason]),
+                },
+                None => (None, vec!["no_device".to_owned()]),
+            };
+            let mut errors: Vec<String> = Vec::new();
+            let mut chosen: Option<(IMFTransform, u32, bool, bool, u32, u32, bool)> = None;
+
+            let aligned_w = align_up_16(w);
+            let aligned_h = align_up_16(h);
+            let mut attempts: Vec<(bool, u32, u32, bool)> = Vec::with_capacity(3);
+            if dxgi_mgr.is_some() {
+                attempts.push((true, w, h, false));
+                if aligned_w != w || aligned_h != h {
+                    attempts.push((true, aligned_w, aligned_h, true));
                 }
+            }
+            attempts.push((false, w, h, false));
+
+            // Pass 1: try D3D11 zero-copy binding across ALL candidate MFTs at exact size (e.g. 1916x1080).
+            // Pass 2: if non-16-aligned D3D11 failed, retry D3D11 aligned to 16 px (GPU VideoProcessor handles it).
+            // Pass 3: fall back to unbound HW MFT (still far faster than CPU JPEG).
+            for (try_d3d, try_w, try_h, was_aligned) in attempts {
                 for (idx, (act, is_async)) in candidates.iter().enumerate() {
+                    let luid_tag = match (target_luid, act.GetUINT64(&MFT_ENUM_ADAPTER_LUID).ok()) {
+                        (Some(dl), Some(ml)) if dl == ml => "luid=match",
+                        (Some(_), Some(_)) => "luid=diff",
+                        _ => "luid=na",
+                    };
+                    let size_tag = if was_aligned { "a16" } else { "raw" };
                     for (full_color, pre_api) in [(true, true), (false, true), (false, false)] {
                         let mft = match act.ActivateObject::<IMFTransform>() {
                             Ok(m) => m,
                             Err(e) => {
-                                errors.push(format!("MFT#{idx}(async={is_async}) activate: {e}"));
+                                if try_d3d {
+                                    push_d3d_reason(
+                                        &mut d3d_reasons,
+                                        format!("mft{idx}:a{}:{size_tag}:{luid_tag}:{}", *is_async as u8, stage_error("activate", e.clone())),
+                                    );
+                                }
+                                errors.push(format!("MFT#{idx}(async={is_async},{size_tag}) activate: {e}"));
                                 break;
                             }
                         };
-                        if let Ok(attrs) = mft.GetAttributes() {
+                        let attrs = mft.GetAttributes().ok();
+                        let d3d_aware = attrs
+                            .as_ref()
+                            .and_then(|a| a.GetUINT32(&MF_SA_D3D11_AWARE).ok())
+                            .unwrap_or(0);
+                        if let Some(ref a) = attrs {
                             if *is_async {
-                                let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
+                                let _ = a.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
                             }
-                            let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
                         }
                         let mut d3d_bound = false;
                         if try_d3d {
                             if let Some(ref mgr) = dxgi_mgr {
+                                // Bind DXGI device manager BEFORE setting MF_LOW_LATENCY so strict NVENC drivers accept it.
                                 if let Err(e) = mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize) {
-                                    errors.push(format!("MFT#{idx} SetD3DManager: {e}"));
+                                    errors.push(format!("MFT#{idx}({size_tag}) SetD3DManager: {e}"));
+                                    push_d3d_reason(
+                                        &mut d3d_reasons,
+                                        format!(
+                                            "mft{idx}:a{}:aw{d3d_aware}:{size_tag}:{luid_tag}:{}",
+                                            *is_async as u8,
+                                            stage_error("set_manager", e)
+                                        ),
+                                    );
+                                    discard_activation(act);
                                     break;
                                 }
                                 d3d_bound = true;
                             }
                         }
-                        match Self::configure_mft_types(&mft, codec, &subtype, w, h, fps, bitrate_bps, full_color, pre_api) {
+                        if let Some(ref a) = attrs {
+                            let _ = a.SetUINT32(&MF_LOW_LATENCY, 1);
+                        }
+                        match Self::configure_mft_types(&mft, codec, &subtype, try_w, try_h, fps, bitrate_bps, full_color, pre_api) {
                             Ok((out_size, out_provides)) => {
-                                chosen = Some((mft, out_size, out_provides, d3d_bound));
+                                chosen = Some((mft, out_size, out_provides, d3d_bound, try_w, try_h, was_aligned));
                                 break;
                             }
                             Err(e) => {
-                                errors.push(format!("MFT#{idx}(d3d={d3d_bound},c={full_color},pre={pre_api}): {e}"));
+                                errors.push(format!("MFT#{idx}(d3d={d3d_bound},{size_tag},c={full_color},pre={pre_api}): {e}"));
+                                if d3d_bound {
+                                    push_d3d_reason(
+                                        &mut d3d_reasons,
+                                        format!(
+                                            "mft{idx}:a{}:aw{d3d_aware}:{size_tag}:{luid_tag}:c{}:p{}:{e}",
+                                            *is_async as u8,
+                                            full_color as u8,
+                                            pre_api as u8,
+                                        ),
+                                    );
+                                }
+                                discard_activation(act);
                             }
                         }
                     }
@@ -891,7 +1042,13 @@ impl HwH264Encoder {
                 }
             }
 
-            if let Some((mft, out_buf_size, out_provides_samples, d3d_bound)) = chosen {
+            let d3d_failure = if d3d_reasons.is_empty() {
+                None
+            } else {
+                Some(d3d_reasons.join("|"))
+            };
+
+            if let Some((mft, out_buf_size, out_provides_samples, d3d_bound, cw, ch, was_aligned)) = chosen {
                 let codec_api = mft.cast::<ICodecAPI>().ok();
                 let event_gen = mft.cast::<IMFMediaEventGenerator>().ok();
                 Ok(Self {
@@ -904,15 +1061,13 @@ impl HwH264Encoder {
                     gpu_conv: None,
                     codec,
                     d3d_bound,
+                    d3d_failure: if d3d_bound { None } else { d3d_failure },
+                    requested_size_aligned: was_aligned,
                     async_pipeline: false,
-                    width: w as usize,
-                    height: h as usize,
+                    width: cw as usize,
+                    height: ch as usize,
                     fps,
                     frame_idx: 0,
-                    nv12: Vec::new(),
-                    bgra_in_sample: None,
-                    bgra_in_buf: None,
-                    bgra_in_cap: 0,
                     out_sample: None,
                     out_buf: None,
                     out_buf_cap: 0,
@@ -974,6 +1129,21 @@ impl HwH264Encoder {
     #[inline]
     pub fn set_async_pipeline(&mut self, enabled: bool) {
         self.async_pipeline = enabled;
+    }
+
+    #[inline]
+    pub fn is_async_mft(&self) -> bool {
+        self.event_gen.is_some()
+    }
+
+    #[inline]
+    pub fn d3d_failure_code(&self) -> Option<&str> {
+        self.d3d_failure.as_deref()
+    }
+
+    #[inline]
+    pub fn requested_size_aligned(&self) -> bool {
+        self.requested_size_aligned
     }
 
     #[inline]
@@ -1047,7 +1217,7 @@ impl HwH264Encoder {
         }
         let conv = self.gpu_conv.as_mut().unwrap();
         conv.set_source_rect(source_rect);
-        let nv12_tex = conv.convert_ex(bgra_tex, mask_rects, force_copy)?.clone();
+        let (nv12_tex, slot) = conv.convert_ex(bgra_tex, mask_rects, force_copy)?;
 
         out_nal.clear();
         let dur_100ns = 10_000_000i64 / (self.fps.max(1) as i64);
@@ -1057,37 +1227,45 @@ impl HwH264Encoder {
         unsafe {
             let surf_buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &nv12_tex, 0, false)
                 .map_err(|e| format!("MFCreateDXGISurfaceBuffer: {e}"))?;
-            let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
+            let tracked = MFCreateTrackedSample().map_err(|e| e.to_string())?;
+            let sample: IMFSample = tracked.cast().map_err(|e| e.to_string())?;
+            let bit = 1u8 << slot;
+            let returned: IMFAsyncCallback = ReturnSurface { busy: conv.busy.clone(), bit }.into();
+            tracked.SetAllocator(&returned, None).map_err(|e| e.to_string())?;
             sample.AddBuffer(&surf_buf).map_err(|e| e.to_string())?;
             sample.SetSampleTime(ts_100ns).map_err(|e| e.to_string())?;
             sample.SetSampleDuration(dur_100ns).map_err(|e| e.to_string())?;
+            conv.busy.fetch_or(bit, Ordering::Release);
             self.submit_sample(&sample, out_nal)
         }
     }
 
-    /// CPU-masked fallback path (reuses persistent MF input/output buffers).
+    /// The asynchronous transform can retain input after ProcessInput returns.
+    /// Convert directly into an independent MF buffer, without a second NV12 copy.
     pub fn encode_bgra(&mut self, bgra: &[u8], out_nal: &mut Vec<u8>) -> Result<bool, String> {
+        self.encode_bgra_strided(bgra, self.width.saturating_mul(4), out_nal)
+    }
+
+    /// Zero-intermediate-copy sysmem fallback directly from a strided DXGI staging surface into MF.
+    pub fn encode_bgra_strided(
+        &mut self,
+        bgra: &[u8],
+        stride_bytes: usize,
+        out_nal: &mut Vec<u8>,
+    ) -> Result<bool, String> {
         out_nal.clear();
-        bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12);
         let dur_100ns = 10_000_000i64 / (self.fps.max(1) as i64);
         let ts_100ns = (self.frame_idx as i64) * dur_100ns;
         self.frame_idx += 1;
-
         unsafe {
-            let need = self.nv12.len() as u32;
-            if self.bgra_in_buf.is_none() || self.bgra_in_cap < need {
-                let mem = MFCreateMemoryBuffer(need).map_err(|e| e.to_string())?;
-                let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
-                sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
-                self.bgra_in_buf = Some(mem);
-                self.bgra_in_sample = Some(sample);
-                self.bgra_in_cap = need;
-            }
-            let mem = self.bgra_in_buf.as_ref().unwrap();
-            let sample = self.bgra_in_sample.as_ref().unwrap().clone();
+            let need = u32::try_from(self.width * self.height * 3 / 2).map_err(|_| "Frame too large")?;
+            let mem = MFCreateMemoryBuffer(need).map_err(|e| e.to_string())?;
+            let sample = MFCreateSample().map_err(|e| e.to_string())?;
+            sample.AddBuffer(&mem).map_err(|e| e.to_string())?;
             let mut ptr: *mut u8 = std::ptr::null_mut();
             mem.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
-            std::ptr::copy_nonoverlapping(self.nv12.as_ptr(), ptr, self.nv12.len());
+            let out = std::slice::from_raw_parts_mut(ptr.cast::<std::mem::MaybeUninit<u8>>(), need as usize);
+            write_nv12_strided(bgra, stride_bytes, self.width, self.height, out);
             mem.Unlock().map_err(|e| e.to_string())?;
             mem.SetCurrentLength(need).map_err(|e| e.to_string())?;
             sample.SetSampleTime(ts_100ns).map_err(|e| e.to_string())?;
@@ -1451,6 +1629,22 @@ mod tests {
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
     #[test]
+    fn align_up_16_handles_region_widths() {
+        assert_eq!(align_up_16(1916), 1920);
+        assert_eq!(align_up_16(1920), 1920);
+        assert_eq!(align_up_16(1080), 1088);
+        assert_eq!(align_up_16(2), 16);
+    }
+
+    #[test]
+    fn busy_gpu_inputs_are_never_recycled_before_release() {
+        assert_eq!(free_slot(3, 0xff), None);
+        assert_eq!(free_slot(6, 0xfb), Some(2));
+        assert_eq!(free_slot(7, 0x80), Some(0));
+        assert_eq!(free_slot(1, 0), Some(1));
+    }
+
+    #[test]
     fn encoded_backlog_preserves_references_and_reports_overflow() {
         let mut pending = std::collections::VecDeque::new();
         for frame in 0..MAX_PENDING_OUTPUTS {
@@ -1527,9 +1721,70 @@ mod tests {
     #[test]
     fn bgra_to_nv12_produces_valid_buffer_size() {
         let bgra = vec![128u8; 64 * 48 * 4];
-        let mut nv12 = Vec::new();
-        bgra_to_nv12(&bgra, 64, 48, &mut nv12);
+        let mut nv12 = vec![std::mem::MaybeUninit::uninit(); 64 * 48 * 3 / 2];
+        write_nv12(&bgra, 64, 48, &mut nv12);
+        assert!(nv12[64 * 48..].iter().all(|v| unsafe { v.assume_init() == 128 }));
         assert_eq!(nv12.len(), 64 * 48 * 3 / 2);
+
+        // Strided read must match tight read when extra padding bytes sit at each row end.
+        let mut padded = vec![0xEEu8; 48 * (64 * 4 + 32)];
+        for y in 0..48 {
+            padded[y * (64 * 4 + 32)..y * (64 * 4 + 32) + 64 * 4]
+                .copy_from_slice(&bgra[y * 64 * 4..(y + 1) * 64 * 4]);
+        }
+        let mut nv12_strided = vec![std::mem::MaybeUninit::uninit(); 64 * 48 * 3 / 2];
+        write_nv12_strided(&padded, 64 * 4 + 32, 64, 48, &mut nv12_strided);
+        let a: Vec<u8> = nv12.iter().map(|v| unsafe { v.assume_init() }).collect();
+        let b: Vec<u8> = nv12_strided.iter().map(|v| unsafe { v.assume_init() }).collect();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn hw_h264_region_1916x1080_d3d11_path_test() {
+        let mut enc = match HwH264Encoder::open_codec(HwCodec::H264, 1916, 1080, 60, 15_000_000) {
+            Ok(e) => e,
+            Err(e) => {
+                println!("1916x1080 SKIP (no HW encoder): {e}");
+                return;
+            }
+        };
+        println!(
+            "1916x1080 H.264 open: d3d_bound={}, d3d_failure={:?}, async={}",
+            enc.d3d_bound, enc.d3d_failure, enc.is_async_mft()
+        );
+        if enc.d3d_bound {
+            if let Some(dev) = enc.d3d_device.clone() {
+                let tex_desc = D3D11_TEXTURE2D_DESC {
+                    Width: 1920,
+                    Height: 1080,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut tex_opt: Option<ID3D11Texture2D> = None;
+                unsafe {
+                    dev.CreateTexture2D(&tex_desc, None, Some(&mut tex_opt)).expect("create 1920x1080 tex");
+                }
+                let tex = tex_opt.unwrap();
+                let mut nal = Vec::new();
+                let crop = Some(RECT { left: 2, top: 0, right: 1918, bottom: 1080 });
+                let mut emitted = 0usize;
+                for _ in 0..10 {
+                    if enc.encode_d3d11_texture_rect_masked(&tex, 1920, 1080, crop, &[], &mut nal).unwrap()
+                        && !nal.is_empty()
+                    {
+                        emitted += 1;
+                    }
+                }
+                assert!(emitted > 0 || { enc.drain(&mut nal); !nal.is_empty() }, "1916x1080 GPU crop produced no NAL");
+                println!("1916x1080 GPU zero-copy crop emitted={emitted}");
+            }
+        }
     }
 
     #[test]
@@ -1546,10 +1801,11 @@ mod tests {
         let (w, h) = (1920u32, 1080u32);
         // 1. CPU BT.601 BGRA -> NV12 benchmark
         let bgra = vec![0x60u8; (w * h * 4) as usize];
-        let mut nv12 = Vec::new();
+        let mut nv12 = vec![std::mem::MaybeUninit::uninit(); (w*h*3/2) as usize];
         let t_cpu = Instant::now();
         for _ in 0..5 {
-            bgra_to_nv12(&bgra, w as usize, h as usize, &mut nv12);
+            write_nv12(&bgra, w as usize, h as usize, &mut nv12);
+            std::hint::black_box(&nv12);
         }
         let cpu_ms = t_cpu.elapsed().as_secs_f64() * 1000.0 / 5.0;
 

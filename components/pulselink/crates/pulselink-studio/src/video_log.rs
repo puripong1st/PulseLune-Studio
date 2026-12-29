@@ -100,7 +100,9 @@ pub struct Timing {
 }
 impl Timing {
     pub fn add(&self, started: Instant) {
-        let us = started.elapsed().as_micros() as u64;
+        self.add_us(started.elapsed().as_micros() as u64);
+    }
+    pub fn add_us(&self, us: u64) {
         let bin = &self.bins[(us / 1000).min(31) as usize];
         bin.set(bin.get() + 1);
         self.total.set(self.total.get() + us);

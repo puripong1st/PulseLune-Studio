@@ -209,6 +209,8 @@ struct ObsApi {
     obs_enum_sources: Option<unsafe extern "C" fn(unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool, *mut c_void)>,
     obs_source_get_id: Option<unsafe extern "C" fn(*const c_void) -> *const c_char>,
     obs_source_get_name: Option<unsafe extern "C" fn(*const c_void) -> *const c_char>,
+    obs_source_showing: Option<unsafe extern "C" fn(*const c_void) -> bool>,
+    obs_source_get_width: Option<unsafe extern "C" fn(*const c_void) -> u32>,
     obs_source_get_settings: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     obs_source_set_audio_mixers: Option<unsafe extern "C" fn(*mut c_void, u32)>,
     obs_scene_from_source: Option<unsafe extern "C" fn(*const c_void) -> *mut c_void>,
@@ -444,6 +446,8 @@ unsafe fn init_obs_api() -> bool {
         obs_enum_sources: resolve_sym(hmod, b"obs_enum_sources\0"),
         obs_source_get_id: resolve_sym(hmod, b"obs_source_get_id\0"),
         obs_source_get_name: resolve_sym(hmod, b"obs_source_get_name\0"),
+        obs_source_showing: resolve_sym(hmod, b"obs_source_showing\0"),
+        obs_source_get_width: resolve_sym(hmod, b"obs_source_get_width\0"),
         obs_source_get_settings: resolve_sym(hmod, b"obs_source_get_settings\0"),
         obs_source_set_audio_mixers: resolve_sym(hmod, b"obs_source_set_audio_mixers\0"),
         obs_scene_from_source: resolve_sym(hmod, b"obs_scene_from_source\0"),
@@ -3091,6 +3095,18 @@ pub fn inspect_obs_scene_health() -> SceneHealthSnapshot {
                         let ac_str = read_c_string((api.obs_data_get_string)(settings, b"audio_channels\0".as_ptr() as *const c_char)).to_ascii_lowercase();
                         let audio_off = ac_int == 3 || ac_str.contains("disab") || ac_str == "none";
                         if !audio_off { snap.moonlight_audio_enabled = true; }
+                        if id_low == "moonlight_source" {
+                            // Moonlight's width becomes nonzero on first frame and can remain
+                            // cached after disconnect. Check its connection policy as well.
+                            let host = (api.obs_data_get_string)(settings, b"host_uuid\0".as_ptr().cast());
+                            let hidden = (api.obs_data_get_int)(settings, b"hidden_behavior\0".as_ptr().cast());
+                            snap.moonlight_video_possible |= telemetry::moonlight_may_stream(
+                                !host.is_null() && *host != 0,
+                                api.obs_source_get_width.is_some_and(|width| width(source) > 0),
+                                api.obs_source_showing.is_some_and(|showing| showing(source)),
+                                hidden,
+                            );
+                        }
                         rel_data(settings);
                     }
                 }

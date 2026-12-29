@@ -146,7 +146,7 @@ fn launch_studio_window(port: u16) {
     for exe in candidates {
         if std::path::Path::new(exe).exists() {
             let launched = Command::new(exe)
-                .arg(format!("--app={url}"))
+                .arg(format!("--app={url}/#studio-shell"))
                 .arg("--window-size=1180,800")
                 .arg(format!("--user-data-dir={}", profile_dir.display()))
                 .arg("--no-first-run")
@@ -181,6 +181,7 @@ fn perform_graceful_stop() {
     if SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
         return;
     }
+    server::close_studio_windows();
     if let Some(st) = STATE.get() {
         st.streaming.store(false, Ordering::Release);
         st.mic_test_enabled.store(false, Ordering::Release);

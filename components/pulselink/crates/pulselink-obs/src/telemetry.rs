@@ -501,9 +501,25 @@ pub struct ReturnFilterSnapshot {
 pub struct SceneHealthSnapshot {
     pub moonlight_found: bool,
     pub moonlight_audio_enabled: bool,
+    pub moonlight_video_possible: bool,
     pub moonlight_source_name: String,
     pub pulselink_audio_count: usize,
     pub pulselink_cam_count: usize,
+}
+
+pub fn moonlight_may_stream(paired: bool, had_frame: bool, showing: bool, hidden_behavior: i64) -> bool {
+    // Moonlight's KeepActive (0) keeps receiving even while the scene is hidden.
+    paired && had_frame && (showing || hidden_behavior == 0)
+}
+
+#[test]
+fn moonlight_warning_respects_hidden_disconnect_and_first_frame() {
+    assert!(moonlight_may_stream(true, true, false, 0));
+    assert!(moonlight_may_stream(true, true, true, 1));
+    assert!(!moonlight_may_stream(true, true, false, 1));
+    assert!(!moonlight_may_stream(true, true, false, 2));
+    assert!(!moonlight_may_stream(false, true, true, 0));
+    assert!(!moonlight_may_stream(true, false, true, 0));
 }
 
 pub fn snapshot_return_filters() -> Vec<ReturnFilterSnapshot> {

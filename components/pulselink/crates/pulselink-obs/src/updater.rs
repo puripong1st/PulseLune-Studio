@@ -62,9 +62,43 @@ impl Default for ObsUpdateStatus {
 }
 
 static UPDATE_STATUS: OnceLock<Mutex<ObsUpdateStatus>> = OnceLock::new();
+static LAST_CHECK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn last_update_error_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::PathBuf::from(base).join("PulseLuneStudio").join("last_update_error.txt"))
+}
+
+fn read_last_update_error() -> Option<String> {
+    let p = last_update_error_path()?;
+    let txt = std::fs::read_to_string(&p).ok()?;
+    let trimmed = txt.trim().to_string();
+    let _ = std::fs::remove_file(&p);
+    (!trimmed.is_empty()).then_some(trimmed)
+}
 
 fn status_slot() -> &'static Mutex<ObsUpdateStatus> {
-    UPDATE_STATUS.get_or_init(|| Mutex::new(ObsUpdateStatus::default()))
+    UPDATE_STATUS.get_or_init(|| {
+        let mut st = ObsUpdateStatus::default();
+        if let Some(err) = read_last_update_error() {
+            st.state = "error".to_string();
+            st.message = err;
+        }
+        Mutex::new(st)
+    })
+}
+
+/// On-demand check triggered strictly when user opens `Tools -> PulseLune Settings` (zero work on OBS boot).
+pub fn check_for_updates_if_stale() {
+    let now = crate::telemetry::uptime_ms();
+    let last = LAST_CHECK_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let busy = is_update_busy();
+    if busy {
+        return;
+    }
+    if last == 0 || now.saturating_sub(last) >= 600_000 {
+        check_for_updates_async();
+    }
 }
 
 pub fn get_update_status() -> ObsUpdateStatus {
@@ -357,6 +391,7 @@ pub fn check_for_updates_async() {
         if matches!(s.state.as_str(), "checking" | "downloading" | "applying") {
             return;
         }
+        LAST_CHECK_MS.store(crate::telemetry::uptime_ms().max(1), std::sync::atomic::Ordering::Relaxed);
         s.state = "checking".to_string();
         s.message = "Checking GitHub Releases...".to_string();
     }
@@ -449,6 +484,89 @@ fn request_graceful_obs_close() {
     }
 }
 
+fn build_obs_launcher_script(
+    pid: u32,
+    src: &str,
+    dst: &str,
+    elev_ps: &str,
+    obs_exe: &str,
+    obs_dir: &str,
+    err_log: &str,
+) -> String {
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+$obsPid = {pid}
+$src = '{src}'
+$dst = '{dst}'
+$elevPs = '{elev_ps}'
+$obsExe = '{obs_exe}'
+$obsDir = '{obs_dir}'
+$errLog = '{err_log}'
+
+# 1. Wait cleanly for OBS Studio to exit and unlock pulselune-obs.dll (max 25s)
+$exited = $false
+for ($i = 0; $i -lt 100; $i++) {{
+    if (-not (Get-Process -Id $obsPid -ErrorAction SilentlyContinue)) {{ $exited = $true; break }}
+    Start-Sleep -Milliseconds 250
+}}
+if (-not $exited) {{
+    Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $elevPs -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+    exit 1
+}}
+Start-Sleep -Milliseconds 300
+
+# 2. Run exactly the same verified atomic transaction, elevating only for access denied.
+$copied = $false
+$errMsg = ''
+try {{
+    & $elevPs
+    $copied = $true
+}} catch {{
+    $cause = $_.Exception
+    while ($cause.InnerException) {{ $cause = $cause.InnerException }}
+    if ($cause -is [UnauthorizedAccessException]) {{
+        try {{
+            $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $elevPs + '"'))
+            if ($p.ExitCode -eq 0) {{ $copied = $true }} else {{ $errMsg = "Update failed (exit $($p.ExitCode))" }}
+        }} catch {{
+            $errMsg = 'Update cancelled or elevation denied'
+        }}
+    }} else {{
+        $errMsg = 'Update failed during atomic DLL replacement'
+    }}
+}}
+if (-not $copied -and $errLog) {{
+    try {{
+        $errParent = Split-Path -Parent $errLog
+        if (-not (Test-Path -LiteralPath $errParent)) {{ New-Item -ItemType Directory -Force -Path $errParent | Out-Null }}
+        Set-Content -LiteralPath $errLog -Value $errMsg -Encoding UTF8
+    }} catch {{}}
+}} elseif ($copied -and $errLog) {{
+    Remove-Item -LiteralPath $errLog -Force -ErrorAction SilentlyContinue
+}}
+
+# 3. Relaunch OBS Studio visibly in its original working directory
+if (Test-Path -LiteralPath $obsExe) {{
+    Start-Process -FilePath $obsExe -WorkingDirectory $obsDir -WindowStyle Normal
+}}
+
+# 4. Cleanup staged files
+Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $elevPs -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+"#,
+        pid = pid,
+        src = escape_ps_single(src),
+        dst = escape_ps_single(dst),
+        elev_ps = escape_ps_single(elev_ps),
+        obs_exe = escape_ps_single(obs_exe),
+        obs_dir = escape_ps_single(obs_dir),
+        err_log = escape_ps_single(err_log),
+    )
+}
+
 /// Download `pulselink-obs.dll`, verify SHA-256 against `SHA256SUMS.txt`, stage safe swapper, and restart OBS.
 pub fn download_and_apply_update_async() -> Result<(), String> {
     if crate::is_obs_busy_live() {
@@ -518,61 +636,17 @@ pub fn download_and_apply_update_async() -> Result<(), String> {
             let elevate_script = build_obs_replace_script(
                 &staged_dll.display().to_string(), &target_dll.display().to_string(), &actual_hash);
             std::fs::write(&elevated_ps, elevate_script).map_err(|e| e.to_string())?;
-            let script = format!(
-                r#"$ErrorActionPreference = 'Stop'
-$obsPid = {pid}
-$src = '{src}'
-$dst = '{dst}'
-$elevPs = '{elev_ps}'
-$obsExe = '{obs_exe}'
-$obsDir = '{obs_dir}'
-
-# 1. Wait cleanly for OBS Studio to exit and unlock pulselune-obs.dll (max 25s)
-$exited = $false
-for ($i = 0; $i -lt 100; $i++) {{
-    if (-not (Get-Process -Id $obsPid -ErrorAction SilentlyContinue)) {{ $exited = $true; break }}
-    Start-Sleep -Milliseconds 250
-}}
-if (-not $exited) {{
-    Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $elevPs -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-    exit 1
-}}
-Start-Sleep -Milliseconds 300
-
-# 2. Run exactly the same verified atomic transaction, elevating only for access denied.
-$copied = $false
-try {{
-    & $elevPs
-    $copied = $true
-}} catch {{
-    $cause = $_.Exception
-    while ($cause.InnerException) {{ $cause = $cause.InnerException }}
-    if ($cause -is [UnauthorizedAccessException]) {{
-        try {{
-            $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $elevPs + '"'))
-            if ($p.ExitCode -eq 0) {{ $copied = $true }}
-        }} catch {{}}
-    }}
-}}
-
-# 3. Relaunch OBS Studio cleanly in its original working directory
-if (Test-Path -LiteralPath $obsExe) {{
-    Start-Process -FilePath $obsExe -WorkingDirectory $obsDir -WindowStyle Hidden
-}}
-
-# 4. Cleanup staged files
-Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $elevPs -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-"#,
-                pid = pid,
-                src = escape_ps_single(&staged_dll.display().to_string()),
-                dst = escape_ps_single(&target_dll.display().to_string()),
-                elev_ps = escape_ps_single(&elevated_ps.display().to_string()),
-                obs_exe = escape_ps_single(&obs_exe.display().to_string()),
-                obs_dir = escape_ps_single(&obs_dir.display().to_string()),
+            let err_log = last_update_error_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            let script = build_obs_launcher_script(
+                pid,
+                &staged_dll.display().to_string(),
+                &target_dll.display().to_string(),
+                &elevated_ps.display().to_string(),
+                &obs_exe.display().to_string(),
+                &obs_dir.display().to_string(),
+                &err_log,
             );
             std::fs::write(&ps_path, script).map_err(|e| e.to_string())?;
 
@@ -715,6 +789,14 @@ mod update_regression_tests {
         assert!(!verify_sha256_manifest(&good, "pulselune-obs.dll", &"b".repeat(64)));
         assert!(!verify_sha256_manifest(&(good.clone() + &good), "pulselune-obs.dll", &hash));
     }
+    #[test]
+    fn obs_launcher_reopens_obs_visibly_and_records_error() {
+        let script = build_obs_launcher_script(1234, "new.dll", "dst.dll", "elev.ps1", "obs64.exe", "obs", "err.txt");
+        assert!(script.contains("Start-Process -FilePath $obsExe -WorkingDirectory $obsDir -WindowStyle Normal"));
+        assert!(!script.contains("-FilePath $obsExe -WorkingDirectory $obsDir -WindowStyle Hidden"));
+        assert!(script.contains("Set-Content -LiteralPath $errLog"));
+    }
+
     #[test]
     fn obs_atomic_helper_preserves_original_on_bad_hash_and_post_replace_failure() {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
