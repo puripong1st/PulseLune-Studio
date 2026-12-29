@@ -56,7 +56,7 @@
 
 ## จุดเด่นพร้อมภาพหน้าจอจริง
 
-> *ภาพหน้าจอด้านล่างจับจาก **`v4.0.0`** โดยใช้ **สัญญาณจำลอง (`simulated live telemetry`)** เพื่อแสดงหลอดเสียง VU, ป้ายสถานะ LIVE และป้ายชี้จุดเด่นให้เห็นรายละเอียดชัดเจน*
+> *ภาพหน้าจอด้านล่างจับจาก **`v4.1.1`** (หน้าแรก, ตั้งค่า, กล้อง &amp; Deck, **Visual Deck Editor 3 คอลัมน์**, **Mobile Deck 4 แท็บ** และปลั๊กอิน OBS) รวมถึงภาพหน้าเสียง/ไมค์/แชร์จอจาก `v4.0.0` โดยใช้ **สัญญาณจำลอง (`simulated live telemetry`)***
 
 ### 1. มิกเซอร์ 4-Bus เฟดเดอร์แนวตั้งเรียลไทม์ + แยกเสียงรายแอป (ไม่ใช้ VoiceMeeter)
 
@@ -112,24 +112,33 @@
 
 <table>
   <tr>
-    <td align="center" width="23%">
-      <img src="assets/screenshots/th/deck-mobile-keys.png" alt="PulseLune Mobile Deck แนวตั้งบนมือถือ ปุ่มควบคุม 6 ปุ่มสไตล์ Keycap" width="100%" /><br />
-      <sub><strong>Deck · ปุ่มคุม</strong> (390×844)</sub>
+    <td align="center" width="20%">
+      <img src="assets/screenshots/th/deck-mobile-keys.png" alt="PulseLune Mobile Deck v4.1.1 แท็บ PulseLune 4 แท็บพร้อมปุ่ม BRB" width="100%" /><br />
+      <sub><strong>Deck · PulseLune</strong></sub>
     </td>
-    <td align="center" width="23%">
-      <img src="assets/screenshots/th/deck-mobile-mixer.png" alt="PulseLune Mobile Deck มิกเซอร์ฟีดเดอร์แนวตั้ง 4 ช่องพร้อมหลอด VU" width="100%" /><br />
-      <sub><strong>Deck · มิกเซอร์</strong> (390×844)</sub>
+    <td align="center" width="20%">
+      <img src="assets/screenshots/th/deck-mobile-mixer.png" alt="PulseLune Mobile Deck v4.1.1 มิกเซอร์ฟีดเดอร์แนวตั้ง 4 ช่อง" width="100%" /><br />
+      <sub><strong>Deck · มิกเซอร์</strong></sub>
     </td>
-    <td align="center" width="54%">
-      <img src="assets/screenshots/th/deck-landscape-844x390.png" alt="PulseLune Mobile Deck แนวนอน 844x390" width="100%" /><br />
-      <sub><strong>Deck · แนวนอน</strong> (844×390)</sub>
+    <td align="center" width="20%">
+      <img src="assets/screenshots/th/deck-mobile-apps.png" alt="PulseLune Mobile Deck v4.1.1 แท็บแอป เปิดโปรแกรม โฟลเดอร์ URL และคีย์ลัดระบบ" width="100%" /><br />
+      <sub><strong>Deck · แอป</strong></sub>
+    </td>
+    <td align="center" width="40%">
+      <img src="assets/screenshots/th/deck-landscape-844x390.png" alt="PulseLune Mobile Deck v4.1.1 แนวนอนพร้อมแท็บฉาก OBS ในตัว" width="100%" /><br />
+      <sub><strong>Deck · แนวนอน + ฉาก OBS</strong> (844×390)</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="assets/screenshots/th/desktop-media-deck.png" alt="หน้ากล้องและจัดการ PulseLune Deck พร้อม QR และสิทธิ์อุปกรณ์" width="84%" /><br />
-  <sub><strong>กล้อง &amp; จัดการ Deck</strong> — กล้องเว็บแคม, สิทธิ์ QR รายหมวด &amp; แก้ไขผังปุ่ม</sub>
+  <img src="assets/screenshots/th/desktop-deck-editor.png" alt="PulseLune Studio v4.1.1 Visual Deck Editor 3 คอลัมน์สไตล์ UR-DECK พร้อม Action Palette พรีวิวจอมือถือ ไอคอน SVG และจัดการแชทสตรีม" width="100%" /><br />
+  <sub><strong>Visual Deck Editor 3 คอลัมน์ (`v4.1.0+`)</strong> — Action Palette, พรีวิวจอมือถือสด, ไอคอน SVG Grid, ปลายทาง `Sender`/`OBS`/`Both` &amp; จัดการแชทสตรีม</sub>
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/th/desktop-media-deck.png" alt="หน้ากล้องและจัดการ PulseLune Deck v4.1.1 พร้อมสิทธิ์เปิดแอปและปุ่มเปิด Deck Editor 3 คอลัมน์" width="84%" /><br />
+  <sub><strong>กล้อง &amp; จัดการ Deck</strong> — กล้องเว็บแคม, สิทธิ์ QR รายหมวด (รวม `เปิดแอป / System`) &amp; ปุ่มเปิด Editor 3 คอลัมน์</sub>
 </p>
 
 ---

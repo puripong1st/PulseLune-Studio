@@ -56,7 +56,7 @@
 
 ## Feature Walkthrough
 
-> *Screenshots below were captured from `v4.0.0` using **simulated live streaming telemetry** (`OBS Connected`, active `60 fps` stream, live audio levels) so every meter, status pill, and callout is easy to inspect.*
+> *Screenshots below reflect **`v4.1.1`** (Overview, Settings, Camera &amp; Deck, **3-Col Visual Deck Editor**, **4-Tab Mobile Deck**, and OBS Control Center) plus `v4.0.0` Audio/Mic/Screen views captured using **simulated live streaming telemetry** so every meter, status pill, and panel is easy to inspect.*
 
 ### 1. Real-Time 4-Bus Vertical Fader Console & Per-App WASAPI Router
 
@@ -112,24 +112,33 @@ Pair any phone or tablet over your home LAN with a **single-use 6-digit PIN or l
 
 <table>
   <tr>
-    <td align="center" width="23%">
-      <img src="assets/screenshots/deck-mobile-keys.png" alt="PulseLune Mobile Stream Deck portrait keycap grid with Mic Toggle, Cam Privacy, Save Replay, Record, BRB, and Go Live" width="100%" /><br />
-      <sub><strong>Deck · Keys</strong> (390×844)</sub>
+    <td align="center" width="20%">
+      <img src="assets/screenshots/deck-mobile-keys.png" alt="PulseLune Mobile Stream Deck v4.1.1 4-tab layout showing PulseLune controls and BRB button" width="100%" /><br />
+      <sub><strong>Deck · PulseLune</strong></sub>
     </td>
-    <td align="center" width="23%">
-      <img src="assets/screenshots/deck-mobile-mixer.png" alt="PulseLune Mobile Stream Deck vertical 4-bus tactile faders with live VU meters" width="100%" /><br />
-      <sub><strong>Deck · Mixer</strong> (390×844)</sub>
+    <td align="center" width="20%">
+      <img src="assets/screenshots/deck-mobile-mixer.png" alt="PulseLune Mobile Stream Deck v4.1.1 4-tab vertical 4-bus tactile faders" width="100%" /><br />
+      <sub><strong>Deck · Mixer</strong></sub>
     </td>
-    <td align="center" width="54%">
-      <img src="assets/screenshots/deck-landscape-844x390.png" alt="PulseLune Mobile Stream Deck landscape phone layout at 844x390" width="100%" /><br />
-      <sub><strong>Deck · Landscape</strong> (844×390)</sub>
+    <td align="center" width="20%">
+      <img src="assets/screenshots/deck-mobile-apps.png" alt="PulseLune Mobile Stream Deck v4.1.1 Apps tab showing PC-allowlisted launchers and system macros" width="100%" /><br />
+      <sub><strong>Deck · Apps</strong></sub>
+    </td>
+    <td align="center" width="40%">
+      <img src="assets/screenshots/deck-landscape-844x390.png" alt="PulseLune Mobile Stream Deck v4.1.1 landscape phone layout with OBS Scenes pill" width="100%" /><br />
+      <sub><strong>Deck · Landscape + OBS Scenes</strong> (844×390)</sub>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="assets/screenshots/desktop-media-deck.png" alt="PulseLune Studio Camera and Mobile Deck settings with webcam relay, scoped QR permissions, and device management" width="84%" /><br />
-  <sub><strong>Camera &amp; Deck Manager</strong> — Webcam relay, scoped QR permissions &amp; layout editor</sub>
+  <img src="assets/screenshots/desktop-deck-editor.png" alt="PulseLune Studio v4.1.1 3-column UR-DECK-style Visual Deck Editor with searchable Action Palette, live phone preview, SVG icon grid, and Stream Chat manager" width="100%" /><br />
+  <sub><strong>3-Column Visual Deck Editor (`v4.1.0+`)</strong> — Action Palette, live phone preview, SVG icon grid, `Sender`/`OBS`/`Both` target &amp; Stream Chat manager</sub>
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/desktop-media-deck.png" alt="PulseLune Studio v4.1.1 Camera and Mobile Deck settings with webcam relay, scoped QR permissions including Apps, and Deck Editor launcher" width="84%" /><br />
+  <sub><strong>Camera &amp; Deck Manager</strong> — Webcam relay, scoped QR permissions (incl. `Apps / System`) &amp; Visual Editor trigger</sub>
 </p>
 
 ---
