@@ -60,8 +60,27 @@ try {
   await cdp('Page.enable');
   await cdp('Page.navigate',{url:base});
   await waitFor('typeof initialized !== "undefined" && initialized && displayReady', 'initialization and display enumeration');
-  await evaluate('showWizard(2); $("wizPreviewScreenBtn").click();');
+  assert.equal(await evaluate('state?.config?.setup_completed'), false, 'fresh profile starts with wizard open');
+  assert.equal(await evaluate('wizStep'), 1);
+  await evaluate('$("wizNextBtn").click();');
+  await waitFor('wizStep===2', 'wizard step 1 -> 2');
+  await evaluate('$("wizPreviewScreenBtn").click();');
   await waitFor('!$("wizScreenPreview").hidden && $("wizScreenPreview").naturalWidth>0', 'wizard preview');
+  await evaluate('$("wizNextBtn").click();');
+  await waitFor('wizStep===3', 'wizard step 2 -> 3');
+  await evaluate('refresh(true)');
+  assert.equal(await evaluate('wizStep'), 3, 'refresh(true) must not reset wizard step 3 -> 1');
+  await evaluate('$("wizVoice").value="crisp"; $("wizNextBtn").click();');
+  await waitFor('wizStep===4', 'wizard step 3 -> 4');
+  await evaluate('refresh(true)');
+  await pause(250);
+  assert.equal(await evaluate('wizStep'), 4, 'wizard step 3 -> 4 must not bounce back to step 1');
+  assert.equal(await evaluate('!$("firstRunWizard").hidden'), true);
+  await evaluate('$("wizNextBtn").click();');
+  await waitFor('wizStep===5', 'wizard step 4 -> 5');
+  await evaluate('refresh(true)');
+  await pause(250);
+  assert.equal(await evaluate('wizStep'), 5, 'wizard step 4 -> 5 must not bounce back to step 1');
   await evaluate('$("wizSkipAllBtn").click();');
   await waitFor('state?.config?.setup_completed===true', 'wizard completion');
   await evaluate('setPage("screen"); $("reqScreenPreviewBtn").click();');
@@ -72,13 +91,13 @@ try {
   let previousOrigin = await evaluate('performance.timeOrigin');
   await cdp('Page.reload');
   await waitFor(`performance.timeOrigin>${previousOrigin}`, 'new document after first reload');
-  await waitFor('typeof initialized !== "undefined" && initialized && state?.config?.screen?.bitrate_kbps===12000', 'saved bitrate reload');
+  await waitFor('typeof initialized !== "undefined" && initialized && displayReady && state?.config?.screen?.bitrate_kbps===12000', 'saved bitrate reload');
   assert.equal(await evaluate('$("adaptive").checked'),false);
   await evaluate('(async()=>{$("adaptive").checked=true;await saveScreen();await refresh(true)})()');
   previousOrigin = await evaluate('performance.timeOrigin');
   await cdp('Page.reload');
   await waitFor(`performance.timeOrigin>${previousOrigin}`, 'new document after second reload');
-  await waitFor('typeof initialized !== "undefined" && initialized && state?.config?.screen?.adaptive===true', 'adaptive reload');
+  await waitFor('typeof initialized !== "undefined" && initialized && displayReady && state?.config?.screen?.adaptive===true', 'adaptive reload');
   assert.equal(await evaluate('state.config.screen.bitrate_kbps'),12000);
   const notices = await evaluate(`(()=>{
     const result = [null, {moonlight_needs_stop:true}, {moonlight_needs_stop:true,streaming:true},

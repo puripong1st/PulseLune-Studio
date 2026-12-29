@@ -1,6 +1,6 @@
 # PulseLune Studio · จุดเริ่มสำหรับ AI ผู้รับช่วง
 
-**ล่าสุด 2026-12-29** [3.28](docs/phases/3.28-stream-and-moonlight.md) ติดตั้ง OBS 4.1.3 แล้ว ดูสถานะเผยแพร่ท้ายไฟล์ รอทดสอบสองเครื่องจริง
+**ล่าสุด 2026-12-29** [3.31](docs/phases/3.31-release-4.1.4-and-setup-guides.md) เตรียมเผยแพร่ **`v4.1.4`** (รวม [3.29](docs/phases/3.29-wizard-step-reset-fix.md) Wizard fix + [3.30](docs/phases/3.30-dxgi-cadence-and-120fps-telemetry.md) DXGI 120 FPS cadence/telemetry/HEVC probe) + คู่มือไทยแยกเครื่องพร้อมภาพ 20 ภาพ ([docs/guides/README.md](docs/guides/README.md)) · ผ่าน 167 tests, `libobs 33.0.3` 4/4 `v4.1.4`, `test-stream-smoothness.py --ui --logs` PASS (`idle 0.0% CPU`) · รอทดสอบเกม 15 นาทีสองเครื่องจริงหลังอัปเดตทั้งคู่
 
 
 ## [สถานะล่าสุด 3.27](docs/phases/3.27-alt-tab-flicker-and-audio-latency-fix.md)

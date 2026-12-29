@@ -318,9 +318,10 @@ fn run_rx_thread(
     pli_req: Arc<AtomicBool>,
     frame_w: Arc<AtomicU32>,
     frame_h: Arc<AtomicU32>,
-    _unused: (),
+    obs_adapter_wrap: AdapterSend,
 ) {
     let _ = (frame_w, frame_h);
+    let obs_adapter = obs_adapter_wrap.0;
     let Some(api) = OBS_API.get() else { return };
     set_thread_above_normal();
     let mut hdr_buf = [0u8; CAM_HEADER_SIZE];
@@ -412,7 +413,20 @@ fn run_rx_thread(
             .map(|(_, p)| format!("X-PulseLune-UDP-Video: {p}\r\n"))
             .unwrap_or_default();
         let caps = pulselink_proto::video_capabilities_flags(true);
-        let hevc_ok = video_decoder::hevc_decode_supported();
+        let (hevc_ok, hevc_reason) = video_decoder::hevc_decode_probe_on_adapter(obs_adapter.as_ref());
+        if let Ok(mut r) = shared.metrics.hevc_probe_reason.lock() {
+            *r = hevc_reason.clone();
+        }
+        if !hevc_ok {
+            let reason_c = std::ffi::CString::new(hevc_reason.as_str()).unwrap_or_default();
+            unsafe {
+                (api.blog)(
+                    LOG_INFO,
+                    b"[PulseLune] HEVC HW decode disabled (%s); negotiating H.264\0".as_ptr() as *const c_char,
+                    reason_c.as_ptr(),
+                );
+            }
+        }
         let req = format!(
             "GET {path} HTTP/1.1\r\nHost: {target_ip}:{port}\r\nX-PulseLune-Caps: {caps}\r\nX-PulseLune-H264: 1\r\nX-PulseLune-HEVC: {}\r\n{udp_hdr_line}Connection: close\r\n\r\n",
             if hevc_ok { "1" } else { "0" }
@@ -486,6 +500,8 @@ fn run_rx_thread(
         let mut last_pli_sent = Instant::now() - Duration::from_secs(1);
         let mut last_tcp_probe = Instant::now();
         let mut last_udp_rx = Instant::now();
+        let mut rx_fps_win = Instant::now();
+        let mut rx_fps_frames = 0u32;
         let udp_start = Instant::now();
         let mut got_any_udp = false;
         let mut disconnect_reason = String::from("loop-exit");
@@ -570,6 +586,7 @@ fn run_rx_thread(
                                     }
                                     let next_tmp = pop_free_buf(&q_pair);
                                     let payload = std::mem::replace(&mut tmp, next_tmp);
+                                    rx_fps_frames += 1;
                                     let overflow = push_decode_packet(
                                         &q_pair,
                                         DecodedInputPacket {
@@ -585,6 +602,13 @@ fn run_rx_thread(
                                         send_pli(usock, ctrl_addr, &mut last_pli_sent, &mut pli_backoff_ms, done.frame_id);
                                     } else {
                                         pli_backoff_ms = pli_base_ms;
+                                    }
+                                    let dt_rx = rx_fps_win.elapsed().as_secs_f32();
+                                    if dt_rx >= 1.0 {
+                                        let rx_x10 = ((rx_fps_frames as f32 / dt_rx) * 10.0).round() as u32;
+                                        shared.metrics.rx_fps_x10.store(rx_x10, Ordering::Relaxed);
+                                        rx_fps_frames = 0;
+                                        rx_fps_win = Instant::now();
                                     }
                                 }
                             }
@@ -699,6 +723,7 @@ fn run_rx_thread(
         clear_mailbox(&mailbox);
         shared.metrics.connected.store(false, Ordering::Relaxed);
         shared.metrics.fps_x10.store(0, Ordering::Relaxed);
+        shared.metrics.rx_fps_x10.store(0, Ordering::Relaxed);
         shared.metrics.bitrate_kbps.store(0, Ordering::Relaxed);
         shared.metrics.width.store(0, Ordering::Relaxed);
         shared.metrics.height.store(0, Ordering::Relaxed);
@@ -1212,8 +1237,9 @@ pub unsafe extern "C" fn screen_zc_create(settings: *mut c_void, _source: *mut c
     let rx_pli = pli_req.clone();
     let rx_fw = frame_w.clone();
     let rx_fh = frame_h.clone();
+    let rx_adapter = AdapterSend(obs_adapter.clone());
     let rx_worker = thread::spawn(move || {
-        run_rx_thread(rx_shared, rx_q, rx_mb, rx_pli, rx_fw, rx_fh, ());
+        run_rx_thread(rx_shared, rx_q, rx_mb, rx_pli, rx_fw, rx_fh, rx_adapter);
     });
 
     let dec_shared = shared.clone();

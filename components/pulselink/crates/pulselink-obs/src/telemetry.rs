@@ -300,6 +300,7 @@ pub struct CamSourceMetrics {
     pub width: AtomicU32,
     pub height: AtomicU32,
     pub fps_x10: AtomicU32,
+    pub rx_fps_x10: AtomicU32,
     pub bitrate_kbps: AtomicU32,
     /// 0=JPEG, 1=H.264, 2=HEVC
     pub codec_id: AtomicU32,
@@ -315,6 +316,7 @@ pub struct CamSourceMetrics {
     pub frame_interval_avg_us: AtomicU32,
     pub frame_interval_max_us: AtomicU32,
     pub last_frame_ms: AtomicU64,
+    pub hevc_probe_reason: Mutex<String>,
     pub last_error: Mutex<String>,
 }
 
@@ -328,6 +330,7 @@ impl CamSourceMetrics {
             width: AtomicU32::new(0),
             height: AtomicU32::new(0),
             fps_x10: AtomicU32::new(0),
+            rx_fps_x10: AtomicU32::new(0),
             bitrate_kbps: AtomicU32::new(0),
             codec_id: AtomicU32::new(0),
             transport_id: AtomicU32::new(0),
@@ -341,6 +344,7 @@ impl CamSourceMetrics {
             frame_interval_avg_us: AtomicU32::new(0),
             frame_interval_max_us: AtomicU32::new(0),
             last_frame_ms: AtomicU64::new(0),
+            hevc_probe_reason: Mutex::new(String::new()),
             last_error: Mutex::new(String::new()),
         })
     }
@@ -499,6 +503,7 @@ pub struct CamSourceSnapshot {
     pub width: u32,
     pub height: u32,
     pub fps: f32,
+    pub rx_fps: f32,
     pub bitrate_kbps: u32,
     pub codec: &'static str,
     pub transport: &'static str,
@@ -512,6 +517,7 @@ pub struct CamSourceSnapshot {
     pub frame_interval_avg_us: u32,
     pub frame_interval_max_us: u32,
     pub last_frame_ms: u64,
+    pub hevc_probe_reason: String,
     pub last_error: String,
 }
 
@@ -642,6 +648,7 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                     width: m.width.load(Ordering::Relaxed),
                     height: m.height.load(Ordering::Relaxed),
                     fps: (m.fps_x10.load(Ordering::Relaxed) as f32) / 10.0,
+                    rx_fps: (m.rx_fps_x10.load(Ordering::Relaxed) as f32) / 10.0,
                     bitrate_kbps: m.bitrate_kbps.load(Ordering::Relaxed),
                     codec: match m.codec_id.load(Ordering::Relaxed) {
                         2 => "HEVC",
@@ -663,6 +670,7 @@ pub fn snapshot_sources() -> (Vec<AudioSourceSnapshot>, Vec<CamSourceSnapshot>) 
                     frame_interval_avg_us: m.frame_interval_avg_us.load(Ordering::Relaxed),
                     frame_interval_max_us: m.frame_interval_max_us.load(Ordering::Relaxed),
                     last_frame_ms: m.last_frame_ms.load(Ordering::Relaxed),
+                    hevc_probe_reason: m.hevc_probe_reason.lock().map(|g| g.clone()).unwrap_or_default(),
                     last_error: m.last_error.lock().map(|g| g.clone()).unwrap_or_default(),
                 })
                 .collect()

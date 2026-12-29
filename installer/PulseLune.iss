@@ -1,7 +1,7 @@
-; PulseLune Studio Windows Installer v4.1.3 (Inno Setup 6.7.3)
+; PulseLune Studio Windows Installer v4.1.4 (Inno Setup 6.7.3)
 ; Obsidian Dark theme + explicit RadioButton Role selection + OBS auto-detection + LocalSubnet Firewall (Private+Public Wi-Fi)
 
-#define AppVersion "4.1.3"
+#define AppVersion "4.1.4"
 #define Stage "..\dist\stage"
 #define DefaultObsExe "{commonpf64}\obs-studio\bin\64bit\obs64.exe"
 

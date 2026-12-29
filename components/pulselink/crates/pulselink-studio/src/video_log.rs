@@ -128,12 +128,19 @@ pub struct Stats {
     pub acquire: Timing,
     pub encode: Timing,
     pub send: Timing,
+    pub enqueue: Timing,
+    pub processing: Timing,
     pub work: Timing,
+    pub last_acquire_us: Cell<u64>,
     pub merged: Cell<u64>,
     pub waits: Cell<u64>,
     pub drops: Cell<u64>,
     pub pending: Cell<u64>,
     pub idle: Cell<u64>,
+    pub cursor_emitted: Cell<u64>,
+    pub cursor_skipped: Cell<u64>,
+    pub encoded: Cell<u64>,
+    pub sent: Cell<u64>,
     pub pli: Cell<u64>,
     pub retries: Cell<u64>,
     pub packets: Cell<u64>,
@@ -190,13 +197,64 @@ impl Trace {
     }
     pub fn sample(&self, mut row: Value) {
         let s = &self.stats;
-        row["timing"] = json!({"dxgi_wait":s.acquire.take(),"encoder_call":s.encode.take(),
-            "transport":s.send.take(),"tick_before_sleep":s.work.take()});
-        row["counts"] = json!({"captured":s.captured.replace(0),"dxgi_merged":s.merged.replace(0),
-            "dxgi_timeout":s.waits.replace(0),"cursor_only":s.idle.replace(0),"encoder_pending":s.pending.replace(0),
-            "udp_sent":s.packets.replace(0),"udp_local_drop":s.drops.replace(0),"udp_retry":s.retries.replace(0),
-            "pli":s.pli.replace(0),"faults":s.resets.replace(0),"over_budget":s.late.replace(0),
-            "udp_keyframes":s.keyframes.replace(0)});
+        let window_s = row["window_ms"].as_f64().unwrap_or(1000.0).max(1.0) / 1000.0;
+        let captured = s.captured.replace(0);
+        let merged = s.merged.replace(0);
+        let waits = s.waits.replace(0);
+        let idle = s.idle.replace(0);
+        let cursor_emitted = s.cursor_emitted.replace(0);
+        let cursor_skipped = s.cursor_skipped.replace(0);
+        let encoded = s.encoded.replace(0);
+        let sent = s.sent.replace(0);
+        let late = s.late.replace(0);
+        let source_updates = captured.saturating_add(merged);
+        let source_fps = ((source_updates as f64 / window_s) * 10.0).round() / 10.0;
+        let capture_fps = ((captured as f64 / window_s) * 10.0).round() / 10.0;
+        let encode_fps = ((encoded as f64 / window_s) * 10.0).round() / 10.0;
+        let send_fps = ((sent as f64 / window_s) * 10.0).round() / 10.0;
+        let cursor_emitted_fps = ((cursor_emitted as f64 / window_s) * 10.0).round() / 10.0;
+        row["timing"] = json!({
+            "dxgi_wait": s.acquire.take(),
+            "encoder_call": s.encode.take(),
+            "enqueue_wait": s.enqueue.take(),
+            "transport": s.send.take(),
+            "processing": s.processing.take(),
+            "tick_before_sleep": s.work.take(),
+        });
+        row["counts"] = json!({
+            "captured": captured,
+            "dxgi_merged": merged,
+            "dxgi_timeout": waits,
+            "cursor_only": idle,
+            "cursor_only_emitted": cursor_emitted,
+            "cursor_only_skipped": cursor_skipped,
+            "encoded": encoded,
+            "sent": sent,
+            "encoder_pending": s.pending.replace(0),
+            "udp_sent": s.packets.replace(0),
+            "udp_local_drop": s.drops.replace(0),
+            "udp_retry": s.retries.replace(0),
+            "pli": s.pli.replace(0),
+            "faults": s.resets.replace(0),
+            "over_budget": late,
+            "udp_keyframes": s.keyframes.replace(0),
+        });
+        row["fps_detail"] = json!({
+            "source_fps": source_fps,
+            "capture_fps": capture_fps,
+            "encode_fps": encode_fps,
+            "send_fps": send_fps,
+            "cursor_emitted_fps": cursor_emitted_fps,
+        });
+        let target_fps = row["target_fps"].as_f64().unwrap_or(60.0);
+        row["cadence_state"] = json!(classify_cadence(
+            target_fps,
+            source_fps,
+            capture_fps,
+            cursor_emitted,
+            waits,
+            late,
+        ));
         self.emit("sample", row);
     }
 }
@@ -207,9 +265,45 @@ impl Drop for Trace {
     }
 }
 
+/// Classify why observed output FPS differs from target FPS (no fake frames).
+pub fn classify_cadence(
+    target_fps: f64,
+    source_fps: f64,
+    capture_fps: f64,
+    cursor_emitted: u64,
+    dxgi_timeout: u64,
+    over_budget: u64,
+) -> &'static str {
+    let tgt = target_fps.max(1.0);
+    if capture_fps >= tgt * 0.95 {
+        return "on_target";
+    }
+    if over_budget > 0 {
+        return "capture_bottleneck";
+    }
+    if dxgi_timeout > 0 && source_fps < 5.0 {
+        return "static_desktop";
+    }
+    if cursor_emitted as f64 > capture_fps.max(1.0) && source_fps < tgt * 0.65 {
+        return "cursor_driven";
+    }
+    if source_fps < tgt * 0.95 {
+        return "source_limited";
+    }
+    "on_target"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cadence_classification_separates_source_static_cursor_and_bottleneck() {
+        assert_eq!(classify_cadence(120.0, 165.0, 120.0, 0, 0, 0), "on_target");
+        assert_eq!(classify_cadence(120.0, 62.0, 62.0, 0, 57, 0), "source_limited");
+        assert_eq!(classify_cadence(120.0, 2.0, 2.0, 20, 90, 0), "static_desktop");
+        assert_eq!(classify_cadence(120.0, 20.0, 20.0, 80, 18, 0), "cursor_driven");
+        assert_eq!(classify_cadence(120.0, 140.0, 85.0, 0, 0, 12), "capture_bottleneck");
+    }
     #[test]
     fn timing_resets_between_windows() {
         let t = Timing::default();

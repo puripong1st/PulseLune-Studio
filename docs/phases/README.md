@@ -76,3 +76,9 @@
 [3.27 Alt-Tab Flicker, FPS Drop, Audio Latency & Twitch Chat Fix](3.27-alt-tab-flicker-and-audio-latency-fix.md) — `v4.1.2` ผ่านในเครื่อง (161 tests, build, libobs 4/4, Twitch URL check) · กำลังเผยแพร่ Release
 
 [3.28 Stream และ Moonlight](3.28-stream-and-moonlight.md)
+
+[3.29 แก้ Wizard เด้งกลับขั้น 1](3.29-wizard-step-reset-fix.md) — `implemented / tested` ในเครื่อง (รอรวมบั๊กอื่นก่อน bump release)
+
+[3.30 แก้ DXGI Cadence 120 FPS & Telemetry](3.30-dxgi-cadence-and-120fps-telemetry.md) — `implemented / tested` ในเครื่อง (167 tests, libobs 4/4, JSONL ใหม่ผ่าน · รวมปล่อยใน `v4.1.4`)
+
+[3.31 ปล่อย `v4.1.4` & คู่มือแยกเครื่องพร้อมรูปภาพ](3.31-release-4.1.4-and-setup-guides.md) — `tested` ในเครื่อง (167 tests, libobs 4/4, 20 screenshots, 26 links OK · กำลังเผยแพร่ GitHub Release)

@@ -5,6 +5,15 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.1.4` — 2026-12-29 ([Phase 3.29](docs/phases/3.29-wizard-step-reset-fix.md), [Phase 3.30](docs/phases/3.30-dxgi-cadence-and-120fps-telemetry.md))
+
+- **แก้ตัวช่วยตั้งค่า (First-Run Wizard) เด้งกลับขั้น 1:** เรียก `showWizard(1)` เฉพาะตอนเปิดหน้าครั้งแรก (`firstInit`) ไม่รีเซ็ตกลับขั้น 1 เมื่อ `refresh(true)` หรือ `/api/meters` ตรวจพบการเปลี่ยน `config_version` ระหว่างกดถัดไปที่ขั้น 2/3/4
+- **DXGI Capture Cadence 120 FPS & False `over_budget` Fix (`screen.rs`, `video_log.rs`):** สำรอง headroom `2 ms` ให้ `AcquireNextFrame` (`6 ms` ที่ 120 Hz / `14 ms` ที่ 60 Hz), คง phase ของ slot ตอน idle timeout เพื่อกัน spin/drift, และวัด `over_budget` / `Pacing::observe` จากเวลาประมวลผลจริง (`tick - dxgi_wait`) ไม่รวมเวลารอเฟรมต้นทาง (ไม่มีการสร้างเฟรมซ้ำ)
+- **Telemetry แยกสาเหตุละเอียด (`video_log.rs`, `screen.rs`, `screen_zerocopy.rs`, `telemetry.rs`):** เพิ่ม `monitor_hz` (`EnumDisplaySettingsW`), `fps_detail.{source_fps, capture_fps, encode_fps, send_fps, cursor_emitted_fps}`, `cursor_only_emitted` / `cursor_only_skipped`, `timing.enqueue_wait`, `timing.processing`, `cadence_state`, และแยก `rx_fps` กับ decode `fps` ฝั่ง OBS
+- **Wi-Fi Auto 1080p120 & HEVC Decode Probe:** ขยายเพดาน Wi-Fi Auto `>=90 fps` ถึง 4 ขั้น (`26 Mbps` เมื่อสัญญาณสะอาดและใช้บิตเรตสูง), เพิ่ม `hevc_decode_probe_on_adapter()` ตรวจบน `IDXGIAdapter1` จริงของ OBS, แยกเหตุผล (`dxva_hevc_main_missing` / `hevc_mft_open_failed`), retry ได้หลัง 30 วินาที และ log สาเหตุเมื่อ `peer_hevc=false`
+- **คู่มือติดตั้ง/จับคู่/ตั้งค่าแบบแยกเครื่องพร้อมภาพประกอบ:** เพิ่มคู่มือไทยแยกฝั่งเครื่องเล่นเกม (`docs/guides/gaming-pc-setup-th.md`) และฝั่งเครื่องสตรีม (`docs/guides/streaming-pc-setup-th.md`) ตั้งแต่หน้าติดตั้ง Install
+- ยังไม่ยืนยันเกมเคลื่อนไหวต่อเนื่อง 15 นาทีสองเครื่องจริง (`>=114 FPS`, `A/V <=40 ms`, `P95 <=100 ms`) หลังติดตั้ง `v4.1.4`
+
 ## `v4.1.3` — 2026-12-29 ([Phase 3.28](docs/phases/3.28-stream-and-moonlight.md))
 
 - หน้าแรกเครื่องเกมแจ้งเมื่อพบหน้าต่าง Moonlight ให้กดปิดได้ หรือหยุดแหล่งภาพ Moonlight ผ่าน OBS Bridge ที่จับคู่แล้วเมื่อไม่ได้ไลฟ์หรือบันทึก

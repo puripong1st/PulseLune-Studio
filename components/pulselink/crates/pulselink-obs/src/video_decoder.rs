@@ -355,19 +355,58 @@ pub struct MfVideoDecoder {
     _teardown: MfComGuard,
 }
 
-/// Fast lazy check whether this PC supports HEVC hardware decode (DXVA probe first, then MF check).
-pub fn hevc_decode_supported() -> bool {
-    static HEVC_OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *HEVC_OK.get_or_init(|| {
-        unsafe {
-            if let Some((dev, _, _)) = create_d3d11_for_decode(None) {
+/// Probe HEVC hardware decode on OBS's actual DXGI adapter (never permanently caches a transient
+/// failure; retries after 30 s if false, caches true permanently) and returns an explicit reason.
+pub fn hevc_decode_probe_on_adapter(
+    obs_adapter: Option<&windows::Win32::Graphics::Dxgi::IDXGIAdapter1>,
+) -> (bool, String) {
+    use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+    static STATE: AtomicU8 = AtomicU8::new(0); // 0=unknown, 1=ok, 2=failed
+    static LAST_FAIL_MS: AtomicU64 = AtomicU64::new(0);
+    static LAST_REASON: std::sync::OnceLock<std::sync::Mutex<String>> = std::sync::OnceLock::new();
+    let reason_slot = LAST_REASON.get_or_init(|| std::sync::Mutex::new(String::new()));
+    let now_ms = crate::telemetry::uptime_ms();
+    match STATE.load(Ordering::Acquire) {
+        1 => return (true, String::new()),
+        2 if now_ms.saturating_sub(LAST_FAIL_MS.load(Ordering::Relaxed)) < 30_000 => {
+            let r = reason_slot.lock().map(|g| g.clone()).unwrap_or_default();
+            return (false, r);
+        }
+        _ => {}
+    }
+    let (ok, reason) = unsafe {
+        match create_d3d11_for_decode(obs_adapter) {
+            Some((dev, _, _)) => {
                 if !crate::d3d11_zerocopy::probe_hevc_dxva_on_device(&dev) {
-                    return false;
+                    (false, "dxva_hevc_main_missing".to_string())
+                } else {
+                    match MfVideoDecoder::open_with_adapter(VideoCodec::Hevc, 1920, 1080, 60, obs_adapter) {
+                        Ok(_) => (true, String::new()),
+                        Err(e) => (false, format!("hevc_mft_open_failed: {e}")),
+                    }
                 }
             }
+            None => (false, "d3d11_decode_device_failed".to_string()),
         }
-        MfVideoDecoder::open_with_fps(VideoCodec::Hevc, 1920, 1080, 60).is_ok()
-    })
+    };
+    if ok {
+        if let Ok(mut g) = reason_slot.lock() {
+            g.clear();
+        }
+        STATE.store(1, Ordering::Release);
+    } else {
+        if let Ok(mut g) = reason_slot.lock() {
+            *g = reason.clone();
+        }
+        LAST_FAIL_MS.store(now_ms.max(1), Ordering::Relaxed);
+        STATE.store(2, Ordering::Release);
+    }
+    (ok, reason)
+}
+
+/// Fast lazy check whether this PC supports HEVC hardware decode (DXVA probe first, then MF check).
+pub fn hevc_decode_supported() -> bool {
+    hevc_decode_probe_on_adapter(None).0
 }
 
 /// Zero-readback GPU frame returned directly from `IMFDXGIBuffer` (for `D3D11ZeroCopy`).

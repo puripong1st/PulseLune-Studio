@@ -31,10 +31,11 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
 };
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFOEXW,
-    MONITOR_DEFAULTTONEAREST, ROP_CODE, SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    EnumDisplaySettingsW, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromWindow, ReleaseDC,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DEVMODEW, DIB_RGB_COLORS,
+    ENUM_CURRENT_SETTINGS, HBITMAP, HDC, HGDIOBJ, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    ROP_CODE, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::Win32::System::Threading::{
@@ -384,12 +385,33 @@ pub struct Display {
     pub id: String,
     pub width: u32,
     pub height: u32,
+    pub refresh_hz: u32,
     pub left: i32,
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
     adapter: IDXGIAdapter1,
     output: IDXGIOutput1,
+}
+
+fn query_display_refresh_hz(device_name: &str) -> u32 {
+    let mut wide: Vec<u16> = device_name.encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        let mut dm = DEVMODEW::default();
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        if EnumDisplaySettingsW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            ENUM_CURRENT_SETTINGS,
+            &mut dm,
+        )
+        .as_bool()
+            && dm.dmDisplayFrequency >= 24
+        {
+            return dm.dmDisplayFrequency;
+        }
+    }
+    0
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -435,11 +457,13 @@ fn displays() -> Result<Vec<Display>, String> {
                 let width = (r.right - r.left).max(0) as u32;
                 let height = (r.bottom - r.top).max(0) as u32;
                 if width > 0 && height > 0 {
+                    let refresh_hz = query_display_refresh_hz(&id);
                     list.push(Display {
                         index: (list.len() + 1) as u32,
                         id,
                         width,
                         height,
+                        refresh_hz,
                         left: r.left,
                         top: r.top,
                         right: r.right,
@@ -463,6 +487,7 @@ pub fn display_list() -> Result<Vec<serde_json::Value>, String> {
                 "id": d.id,
                 "width": d.width,
                 "height": d.height,
+                "refresh_hz": d.refresh_hz,
                 "left": d.left,
                 "top": d.top,
             })
@@ -1000,7 +1025,11 @@ impl Capture {
             if let Some(t) = monitor { t.stage(vl::CAPTURE); }
             let start = Instant::now();
             let acquired = self.duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource);
-            if let Some(t) = monitor { t.stats.acquire.add(start); }
+            let acq_us = start.elapsed().as_micros() as u64;
+            if let Some(t) = monitor {
+                t.stats.last_acquire_us.set(acq_us);
+                t.stats.acquire.add_us(acq_us);
+            }
             match acquired {
                 Ok(()) => (),
                 Err(e) if e.code().0 as u32 == 0x887A0027 => {
@@ -1030,9 +1059,11 @@ impl Capture {
                         self.last_cursor_drawn,
                     )
                 {
+                    if let Some(t) = monitor { inc(&t.stats.cursor_skipped, 1); }
                     let _ = self.duplication.ReleaseFrame();
                     return Ok(FrameResult::NoDesktopUpdate);
                 }
+                if let Some(t) = monitor { inc(&t.stats.cursor_emitted, 1); }
             }
             let res = (|| -> Result<FrameResult, String> {
                 let texture: ID3D11Texture2D = if is_cursor_only {
@@ -1237,7 +1268,11 @@ impl Capture {
             if let Some(t) = monitor { t.stage(vl::CAPTURE); }
             let start = Instant::now();
             let acquired = self.duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource);
-            if let Some(t) = monitor { t.stats.acquire.add(start); }
+            let acq_us = start.elapsed().as_micros() as u64;
+            if let Some(t) = monitor {
+                t.stats.last_acquire_us.set(acq_us);
+                t.stats.acquire.add_us(acq_us);
+            }
             match acquired {
                 Ok(()) => (),
                 Err(e) if e.code().0 as u32 == 0x887A0027 => {
@@ -1255,7 +1290,10 @@ impl Capture {
             let _ = self.cursor.update_from_dxgi(&self.duplication, &info);
             // Skip cursor-only / uninitialized first-frame DXGI wakes (all-zero black surface).
             if info.LastPresentTime == 0 && info.AccumulatedFrames == 0 {
-                if let Some(t) = monitor { inc(&t.stats.idle, 1); }
+                if let Some(t) = monitor {
+                    inc(&t.stats.idle, 1);
+                    inc(&t.stats.cursor_skipped, 1);
+                }
                 let _ = self.duplication.ReleaseFrame();
                 return Ok(None);
             }
@@ -1786,13 +1824,29 @@ fn video_wifi(mode: &str, local: bool, remote: bool) -> bool {
     }
 }
 
+/// Reserve ~2 ms inside each frame slot for GPU encode/enqueue so DXGI timeout overshoot
+/// does not push the capture loop past the next deadline (6 ms @ 120 FPS, 14 ms @ 60 FPS).
+#[inline]
+fn acquire_timeout_ms(fps: u32) -> u32 {
+    let period_ms = 1000 / fps.max(1);
+    period_ms.saturating_sub(2).clamp(4, 14)
+}
+
 // Pace submitted pictures, including asynchronous MFT inputs. Never repay a long
-// stall with an unbounded burst or charge an idle DXGI timeout as a picture.
+// stall with an unbounded burst or spin aggressively on idle DXGI timeouts.
 fn capture_deadline(last: Instant, now: Instant, period: Duration, submitted: bool) -> Instant {
     // A small late wake (e.g. 9 ms for 120 Hz) should not shift every later frame.
     // Carry at most a quarter period of debt. Rebase completely after a missed slot.
     let target = last + period;
-    if !submitted || now >= target + period {
+    if !submitted {
+        // Keep phase aligned if the timeout finished early, otherwise rebase to avoid busy loops.
+        return if target > now && target.duration_since(now) <= Duration::from_millis(2) {
+            target
+        } else {
+            now
+        };
+    }
+    if now >= target + period {
         now
     } else if now > target + period / 4 {
         now - period / 4
@@ -1854,7 +1908,7 @@ impl StreamAdaptation {
         if !eligible || drops > 0 || plis > 0 || self.resolution_step != 0 || self.bitrate_scale < 1.0 {
             self.wifi_quality_windows = 0;
         } else if busy_video {
-            self.wifi_quality_windows = (self.wifi_quality_windows + 1).min(18);
+            self.wifi_quality_windows = (self.wifi_quality_windows + 1).min(24);
         }
     }
 
@@ -2318,13 +2372,21 @@ impl UdpSendWorker {
             interleaved,
             allow_1392,
         };
-        let deadline = Instant::now() + Duration::from_micros((1_000_000 / fps.max(1) as u64) / 2).max(Duration::from_millis(2));
+        let enqueue_t0 = Instant::now();
+        let deadline = enqueue_t0 + Duration::from_micros((1_000_000 / fps.max(1) as u64) / 2).max(Duration::from_millis(2));
         loop {
             match tx.try_send(job) {
-                Ok(()) => return true,
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
+                Ok(()) => {
+                    trace.stats.enqueue.add(enqueue_t0);
+                    return true;
+                }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                    trace.stats.enqueue.add(enqueue_t0);
+                    return false;
+                }
                 Err(std::sync::mpsc::TrySendError::Full(returned)) => {
                     if Instant::now() >= deadline {
+                        trace.stats.enqueue.add(enqueue_t0);
                         // Avoid corrupting decoder state silently: request an IDR on the next tick.
                         self.stats.drops.fetch_add(1, Ordering::Relaxed);
                         self.stats.need_keyframe.store(true, Ordering::Release);
@@ -2717,6 +2779,7 @@ pub fn serve_slot_ex(
             }
         }
         let tick = Instant::now();
+        trace.stats.last_acquire_us.set(0);
         if let Some(tx) = udp_tx.as_ref() {
             if tx.take_need_keyframe() {
                 if let Some(enc) = hw_enc.as_mut() {
@@ -2975,6 +3038,8 @@ pub fn serve_slot_ex(
                                 break;
                             }
                             ACTIVE_CODEC.store(if is_hevc { 3 } else { 2 }, Ordering::Relaxed);
+                            inc(&trace.stats.encoded, 1);
+                            inc(&trace.stats.sent, 1);
                             if is_primary {
                                 FRAMES.fetch_add(1, Ordering::Relaxed);
                                 WIDTH.store(width as u32, Ordering::Relaxed);
@@ -2997,7 +3062,7 @@ pub fn serve_slot_ex(
                     break;
                 }
                 if !zc_failed_this_tick {
-                let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
+                let acq_to = acquire_timeout_ms(cfg.fps);
                 match c.frame_zero_copy(&studio_snapshot, &cfg, acq_to, zc_crop.as_ref(), enc, &mut nal_buf, &trace) {
                     Ok(FrameResult::Frame(width, height)) => {
                         emitted_zc = true;
@@ -3033,7 +3098,10 @@ pub fn serve_slot_ex(
                                 break;
                             }
                             ACTIVE_CODEC.store(if is_hevc { 3 } else { 2 }, Ordering::Relaxed);
-                            pacing.observe(&cfg, tick.elapsed());
+                            inc(&trace.stats.encoded, 1);
+                            inc(&trace.stats.sent, 1);
+                            let proc_dur = tick.elapsed().saturating_sub(Duration::from_micros(trace.stats.last_acquire_us.get()));
+                            pacing.observe(&cfg, proc_dur);
                             if is_primary {
                                 QUALITY.store(actual as u32, Ordering::Relaxed);
                                 FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -3088,6 +3156,8 @@ pub fn serve_slot_ex(
                                     } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
                                         break;
                                     }
+                                    inc(&trace.stats.encoded, 1);
+                                    inc(&trace.stats.sent, 1);
                                     if is_primary {
                                         FRAMES.fetch_add(1, Ordering::Relaxed);
                                         WIDTH.store(width as u32, Ordering::Relaxed);
@@ -3202,7 +3272,7 @@ pub fn serve_slot_ex(
                 }
             }
         }
-        let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
+        let acq_to = acquire_timeout_ms(cfg.fps);
         let mut direct_res: Option<Result<bool, String>> = None;
         let result = if !need_jpeg && hw_enc.is_some() {
             let mut direct_slot = Some((hw_enc.as_mut().unwrap(), &mut nal_buf, &mut direct_res));
@@ -3340,7 +3410,12 @@ pub fn serve_slot_ex(
                     } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, payload) {
                         break;
                     }
-                    pacing.observe(&cfg, tick.elapsed());
+                    let proc_dur = tick.elapsed().saturating_sub(Duration::from_micros(trace.stats.last_acquire_us.get()));
+                    pacing.observe(&cfg, proc_dur);
+                    if used_hw {
+                        inc(&trace.stats.encoded, 1);
+                    }
+                    inc(&trace.stats.sent, 1);
                     if is_primary {
                         QUALITY.store(actual as u32, Ordering::Relaxed);
                         FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -3444,8 +3519,18 @@ pub fn serve_slot_ex(
         }
         }
         cfg.quality = requested;
-        trace.stats.work.add(tick);
-        if !idle_capture && tick.elapsed().as_secs_f64() * cfg.fps as f64 > 1.0 { inc(&trace.stats.late, 1); }
+        let tick_elapsed = tick.elapsed();
+        let acq_dur = Duration::from_micros(trace.stats.last_acquire_us.get());
+        let proc_dur = tick_elapsed.saturating_sub(acq_dur);
+        trace.stats.work.add_us(tick_elapsed.as_micros() as u64);
+        if !idle_capture {
+            trace.stats.processing.add_us(proc_dur.as_micros() as u64);
+            // Measure over_budget strictly on active Sender processing time (exclude blocking DXGI wait
+            // so a 60 FPS source inside a 120 FPS capture loop does not report false over-budget spikes).
+            if proc_dur.as_secs_f64() * cfg.fps as f64 > 1.0 {
+                inc(&trace.stats.late, 1);
+            }
+        }
         let elapsed = sample_start.elapsed().as_secs_f64();
         if elapsed >= 1.0 {
             if let Some(tx) = udp_tx.as_ref() {
@@ -3467,6 +3552,7 @@ pub fn serve_slot_ex(
             let gpu_path = can_zero_copy && hw_enc.is_some() && !zc_d3d_unsupported;
             let mut row = serde_json::json!({
                 "window_ms":(elapsed*1000.0) as u64,"target_fps":cfg.fps,"fps":fps_x10 as f64/10.0,
+                "monitor_hz":capture.as_ref().map(|cap| cap.display.refresh_hz).unwrap_or(0),
                 "frames":sample_frames,"output_size":dims,"width_limit":cfg.max_width,
                 "codec":codec,"encoder_backend":encoder_backend,"gpu_path":gpu_path,
                 "encoder_target_kbps":if hw_enc.is_some(){hw_enc_bps/1000}else{0},
@@ -3561,12 +3647,33 @@ mod tests {
     }
 
     #[test]
+    fn acquire_timeout_reserves_encode_headroom() {
+        assert_eq!(acquire_timeout_ms(120), 6);
+        assert_eq!(acquire_timeout_ms(90), 9);
+        assert_eq!(acquire_timeout_ms(60), 14);
+        assert_eq!(acquire_timeout_ms(30), 14);
+        assert_eq!(acquire_timeout_ms(240), 4);
+    }
+
+    #[test]
+    fn idle_timeout_keeps_phase_without_busy_spin() {
+        let start = Instant::now();
+        let period = Duration::from_secs_f64(1.0 / 120.0);
+        // Timed out at 6.5 ms -> wait remaining 1.83 ms to stay phase-locked at 120 Hz.
+        let early = start + Duration::from_micros(6500);
+        assert_eq!(capture_deadline(start, early, period, false), start + period);
+        // Timed out past the slot -> rebase immediately to `now` (never spin/burst).
+        let late = start + Duration::from_micros(9000);
+        assert_eq!(capture_deadline(start, late, period, false), late);
+    }
+
+    #[test]
     fn high_fps_auto_wifi_only_expands_under_clean_load() {
         let mut cfg = ScreenConfig { fps: 120, max_width: 1920, bitrate_kbps: 0, adaptive: true, ..ScreenConfig::default() };
         let mut a = StreamAdaptation::default();
-        for _ in 0..18 { a.observe_wifi_quality(true, false, 0, 0); }
+        for _ in 0..24 { a.observe_wifi_quality(true, false, 0, 0); }
         assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), 18_000_000);
-        for expected in [20_000_000, 22_000_000, 24_000_000] {
+        for expected in [20_000_000, 22_000_000, 24_000_000, 24_883_200] {
             for _ in 0..6 { a.observe_wifi_quality(true, true, 0, 0); }
             assert_eq!(a.bitrate(&cfg, 1920, 1080, true, false), expected);
         }
