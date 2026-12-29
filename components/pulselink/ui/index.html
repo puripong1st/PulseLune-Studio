@@ -80,7 +80,7 @@
     <div class="row"><input id="wizBridgePin" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="Bridge PIN 6 หลัก" style="max-width:140px"><button type="button" class="btn sm" id="wizBridgePairBtn">จับคู่ด้วย PIN</button><button type="button" class="btn sm" id="wizBridgeLocalBtn">เครื่องเดียวกัน</button></div>
    </details>
    <details><summary>ยังไม่มีปลั๊กอิน OBS หรือเชื่อมต่อไม่ได้?</summary>
-    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.0.6-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
+    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.0.7-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
     <p class="hint" data-no-i18n>Ports: Gaming TCP 48380 / UDP 48303, 48309 · Streaming TCP 48286 / UDP 48300–48302, 48304, 48309 + obs64.exe UDP</p>
    </details>
   </div>
@@ -150,7 +150,7 @@
 <!-- MAIN CONSOLE SHELL -->
 <div class="app-shell">
  <aside class="rail">
-  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.0.6</small></div></div>
+  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.0.7</small></div></div>
   <nav class="rail-nav" aria-label="เมนูหลัก">
    <button type="button" data-page="overview" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>หน้าแรก</span></button>
    <button type="button" data-page="screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><span>หน้าจอ</span></button>
@@ -160,7 +160,7 @@
   </nav>
   <div class="rail-foot">
    <button type="button" class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer" data-no-i18n>v4.0.6</div>
+   <div class="rail-ver" id="railVer" data-no-i18n>v4.0.7</div>
   </div>
  </aside>
 
@@ -553,7 +553,7 @@
   <section class="page" id="page-system" hidden>
    <div class="page-head">
     <div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div>
-    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.0.6</span></div>
+    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.0.7</span></div>
    </div>
    <div class="panel stack" data-setting-card="preset quick wifi lan eco ตั้งค่าด่วน">
     <div class="panel-head"><h2>ตั้งค่าด่วนในคลิกเดียว</h2><label class="switch"><input id="advancedMode" type="checkbox"><span>โหมดขั้นสูง</span></label></div>
@@ -591,6 +591,7 @@
       <p class="hint" id="updateStatus" role="status" aria-live="polite">พร้อมตรวจอัปเดตจาก GitHub สาธารณะ (ฟรี)</p>
       <div class="row"><button type="button" class="btn" id="checkUpdateBtn">ตรวจอัปเดต</button><button type="button" class="btn accent-outline" id="installUpdateBtn" hidden>อัปเดตทันที</button></div>
       <div class="divider stack" style="gap:8px">
+       <div class="row"><button type="button" class="btn sm" id="exportVideoLogs">ส่งออก Logs</button><span class="hint" id="logResult" role="status">ไฟล์วิเคราะห์ FPS และเครือข่ายจากเครื่องนี้</span></div>
        <div class="row"><button type="button" class="btn sm" id="probeHwBtn">ตรวจ GPU</button><button type="button" class="btn sm" id="preflightNetBtn">ทดสอบความหน่วง</button><button type="button" class="btn sm accent-outline" id="applyRecBtn" hidden>ปรับค่าที่แนะนำอัตโนมัติ</button></div>
        <div id="hwDiagCard" class="diag-card" hidden><span id="hwDiagText" class="hint"></span><span id="hwDiagBadge" class="badge ok"></span></div>
        <div id="netDiagCard" class="diag-card" hidden><span id="netDiagText" class="hint"></span><span id="netDiagBadge" class="badge ok"></span></div>
@@ -1186,7 +1187,7 @@ function renderStatus(s){
  $("modeTag").textContent=({lan:"LAN",wifi:"Wi-Fi"})[s.config.network_mode==="auto"?s.companion.detected_link_type:s.config.network_mode]||"LAN/Wi-Fi";
  $("gameIp").textContent=$("netIp").textContent=$("ovGameIpInline").textContent=ip||"—";$("port").textContent=port;$("hostName").textContent=s.companion.hostname||"—";
  $("deckUrl").textContent=ip?("http://"+ip+":"+port+"/deck"):"http://127.0.0.1:"+port+"/deck";
- $("version").textContent=$("railVer").textContent="v"+(s.version||"4.0.6");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"4.0.7");
  $("audioStream").querySelector("span").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
  $("audioStream").className=s.streaming?"btn lg danger":"btn lg live-btn";
  $("undoProfile").disabled=!s.can_undo;
@@ -1647,6 +1648,16 @@ async function savePrivacyShield(){const kws=$("psKeywords").value.split(",").ma
 $("psEnabled").onchange=$("psAutoSensitive").onchange=()=>run(savePrivacyShield);
 
 /* Settings Search Filter */
+$("exportVideoLogs").onclick=()=>run(async()=>{
+ const res=await fetch("/api/logs/sender-video",{cache:"no-store"});
+ const result=$("logResult");
+ if(res.status===204){result.textContent=t("ยังไม่มี Logs กรุณาเริ่มแชร์จอและเชื่อมกับ OBS ก่อน");return}
+ if(!res.ok)throw Error(t("อ่านไฟล์ Logs ไม่ได้"));
+ const a=document.createElement("a"),url=URL.createObjectURL(await res.blob());
+ a.href=url;a.download="PulseLune-Sender-"+new Date().toISOString().replace(/[:.]/g,"-")+".jsonl";
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+ result.textContent=t("ดูไฟล์ในรายการดาวน์โหลด")+" · "+a.download;
+},$("exportVideoLogs"));
 $("settingsSearch").oninput=()=>{const q=$("settingsSearch").value.trim().toLowerCase();let vis=0;document.querySelectorAll("[data-setting-card]").forEach(el=>{const ok=!q||el.dataset.settingCard.toLowerCase().includes(q)||el.innerText.toLowerCase().includes(q);el.hidden=!ok;if(ok)vis++});$("settingsNoMatch").hidden=vis>0};
 
 $("addRule").onclick=()=>run(async()=>{const e=$("gameExe").value.trim();if(!e||!e.toLowerCase().endsWith(".exe"))throw Error("ระบุชื่อไฟล์ .exe");await api("/api/game_rule/add",{exe_name:e,profile_id:$("gameProfile").value});$("gameExe").value="";await refresh(true);toast("เพิ่มรายการแล้ว","ok")},$("addRule"));

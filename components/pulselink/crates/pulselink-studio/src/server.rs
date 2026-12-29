@@ -905,6 +905,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
         }
 
         let ok = match (method.as_str(), path) {
+            ("GET", "/api/logs/sender-video") => match crate::video_log::export() {
+                Ok(data) if data.is_empty() => send(&mut stream,"204 No Content","text/plain",b"",false,keep_alive),
+                Ok(data) => send_with_headers(&mut stream,"200 OK","application/x-ndjson",&data,false,keep_alive,
+                    "Content-Disposition: attachment; filename=PulseLune-Sender.jsonl\r\n"),
+                Err(_) => send(&mut stream,"500 Internal Server Error","text/plain",b"Log unavailable",false,keep_alive),
+            },
             ("GET", "/api/identity") => send(
                 &mut stream, "200 OK", "application/json",
                 br#"{"product":"pulselune-studio","api":1}"#, false, keep_alive,

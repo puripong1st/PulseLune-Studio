@@ -93,6 +93,7 @@ def main():
     parser.add_argument("--ui", action="store_true")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--check-update", action="store_true", help="Read-only GitHub release check; never downloads/applies updates")
+    parser.add_argument("--logs",action="store_true",help="Test loopback stream and Edge log download with --ui")
     args = parser.parse_args()
     exe = args.exe.resolve()
     import re
@@ -161,7 +162,7 @@ def main():
                         fixture.wait(timeout=5)
                 if args.ui:
                     subprocess.run(["node", str(ROOT / "scripts/test-studio-ui.mjs"),
-                                    f"http://127.0.0.1:{DEFAULT_PORT}"], check=True)
+                                    f"http://127.0.0.1:{DEFAULT_PORT}", *(["--logs"] if args.logs else [])], check=True)
                     report["checks"].append("headless_ui_preview_and_adaptive_persistence")
                 if args.check_update:
                     status, _, raw = request(DEFAULT_PORT, "/api/check_update", {})

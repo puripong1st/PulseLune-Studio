@@ -14,6 +14,7 @@ mod mixer;
 mod obs_bridge;
 mod privacy_shield;
 mod screen;
+mod video_log;
 mod server;
 mod updater;
 

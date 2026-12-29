@@ -1,6 +1,7 @@
 // Local headless integration check. Uses a dedicated browser profile and closes only that browser.
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {createSocket} from "node:dgram";
+import {readdirSync, existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
@@ -22,13 +23,14 @@ const pending = new Map(), errors = [];
 function cdp(method, params={}) {
   return new Promise((resolve, reject) => {
     const id = ++serial;
-    const timer = setTimeout(() => {pending.delete(id); reject(new Error(`${method} timeout`));}, 10000);
+    const timer = setTimeout(() => {pending.delete(id); reject(new Error(`${method} timeout`));}, 25000);
     pending.set(id, {resolve, reject, timer});
     socket.send(JSON.stringify({id, method, params}));
   });
 }
 async function evaluate(expression) {
-  const result = await cdp('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true});
+  const result = await cdp('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true})
+    .catch(e=>{throw new Error(e.message+' at '+expression.slice(0,55));});
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
   return result.result.value;
 }
@@ -78,6 +80,39 @@ try {
   await waitFor(`performance.timeOrigin>${previousOrigin}`, 'new document after second reload');
   await waitFor('typeof initialized !== "undefined" && initialized && state?.config?.screen?.adaptive===true', 'adaptive reload');
   assert.equal(await evaluate('state.config.screen.bitrate_kbps'),12000);
+  if (process.argv.includes('--logs')) {
+    assert.equal(new URL(base).hostname,'127.0.0.1');
+    assert.equal(await evaluate('state.config.target_ip'),'127.0.0.1');
+    assert.equal((await fetch(base+'/api/logs/sender-video')).status,204);
+    const sink=createSocket('udp4');
+    await new Promise(resolve=>sink.bind(0,'127.0.0.1',resolve));
+    let packets=0;
+    sink.on('message',()=>{packets++});
+    const post=(path,data)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const controller=new AbortController();
+    try {
+      assert.equal((await post('/api/screen/start',{target_ip:'127.0.0.1',display:''})).status,200);
+      const stream=await fetch(base+'/stream/screen',{signal:controller.signal,
+        headers:{'X-PulseLune-H264':'1','X-PulseLune-UDP-Video':String(sink.address().port)}});
+      assert(stream.ok);
+      await pause(4200);
+    } finally {
+      await post('/api/screen/stop',{});
+      controller.abort();
+      sink.close();
+    }
+    await cdp('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
+    await evaluate('setPage("system"); $("exportVideoLogs").click()');
+    const file=()=>readdirSync(profile).find(f=>/^PulseLune-Sender-.*[.]jsonl$/.test(f));
+    for(let i=0;i<100&&!file();i++)await pause(100);
+    assert(file(),'expected downloaded log');
+    const text=readFileSync(join(profile,file()),'utf8');
+    assert(!/127[.]0[.]0[.]1|target_ip|hwnd|pairing|token|window_title/i.test(text));
+    const samples=text.trim().split('\n').map(line=>JSON.parse(line)).filter(r=>r.event==='sample');
+    assert(samples.length>=2 && packets>0);
+    assert(samples.some(s=>s.timing.dxgi_wait.count>0 && s.counts.udp_sent>0));
+    console.log(JSON.stringify({download:'PASS',packets,samples:samples.length,first:samples[0]}));
+  }
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ui:'PASS',wizard_preview:true,preview,adaptive_persistence:true,js_errors:errors}));
 } finally {

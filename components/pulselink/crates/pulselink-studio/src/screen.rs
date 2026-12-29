@@ -1,6 +1,7 @@
 //! On-demand Windows screen, window, and region capture for PulseLune OBS receivers.
 //! Enforces global visual privacy masking, Alt+Tab window lock, multi-source slots
 //! (advanced mode), and atomic stage/commit transitions before JPEG encoding.
+use crate::video_log::{self as vl, inc, Trace};
 use crate::config::{
     AppRoute, CaptureSourceKind, ScreenConfig, ScreenRegion, SharedState, StudioConfig,
 };
@@ -963,6 +964,7 @@ impl Capture {
         crop: Option<&ScreenRegion>,
         enc: &mut crate::h264_mf::HwH264Encoder,
         out_nal: &mut Vec<u8>,
+        trace: &Trace,
     ) -> Result<FrameResult, String> {
         if studio_cfg.panic_active {
             return Err("Panic Mode active".into());
@@ -970,16 +972,28 @@ impl Capture {
         unsafe {
             let mut info = Default::default();
             let mut resource = None;
-            match self
-                .duplication
-                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
-            {
+            let monitor = Some(trace);
+            if let Some(t) = monitor { t.stage(vl::CAPTURE); }
+            let start = Instant::now();
+            let acquired = self.duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource);
+            if let Some(t) = monitor { t.stats.acquire.add(start); }
+            match acquired {
                 Ok(()) => (),
-                Err(e) if e.code().0 as u32 == 0x887A0027 => return Ok(FrameResult::NoDesktopUpdate),
+                Err(e) if e.code().0 as u32 == 0x887A0027 => {
+                    if let Some(t) = monitor { inc(&t.stats.waits, 1); }
+                    return Ok(FrameResult::NoDesktopUpdate);
+                }
                 Err(e) => return Err(format!("Acquire frame: {e}")),
+            }
+            if let Some(t) = monitor {
+                if info.LastPresentTime != 0 || info.AccumulatedFrames != 0 {
+                    inc(&t.stats.captured, 1);
+                    inc(&t.stats.merged, info.AccumulatedFrames.saturating_sub(1) as u64);
+                }
             }
             // Skip cursor-only DXGI wakes (no desktop pixel change).
             if info.LastPresentTime == 0 && info.AccumulatedFrames == 0 {
+                if let Some(t) = monitor { inc(&t.stats.idle, 1); }
                 let _ = self.duplication.ReleaseFrame();
                 return Ok(FrameResult::NoDesktopUpdate);
             }
@@ -1046,17 +1060,22 @@ impl Capture {
                     PRIVACY_MASKS_APPLIED.fetch_add(self.mask_rects_scratch.len() as u64, Ordering::Relaxed);
                 }
                 let (ow, oh) = scaled_size(eff_w as usize, eff_h as usize, cfg.max_width as usize);
-                if enc.encode_d3d11_texture_rect_masked(
+                trace.stage(vl::ENCODE);
+                let begin = Instant::now();
+                let output = enc.encode_d3d11_texture_rect_masked(
                     &texture,
                     desc.Width,
                     desc.Height,
                     source_rect,
                     &self.mask_rects_scratch,
                     out_nal,
-                )? && !out_nal.is_empty()
+                );
+                trace.stats.encode.add(begin);
+                if output? && !out_nal.is_empty()
                 {
                     Ok(FrameResult::Frame(ow as u16, oh as u16))
                 } else {
+                    inc(&trace.stats.pending, 1);
                     Ok(FrameResult::EncPending)
                 }
             })();
@@ -1098,6 +1117,7 @@ impl Capture {
         cfg: &ScreenConfig,
         timeout_ms: u32,
         encode_jpeg: bool,
+        trace: Option<&Trace>,
     ) -> Result<Option<(u16, u16)>, String> {
         if studio_cfg.panic_active {
             return Err("Panic Mode active".into());
@@ -1118,16 +1138,28 @@ impl Capture {
         unsafe {
             let mut info = Default::default();
             let mut resource = None;
-            match self
-                .duplication
-                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
-            {
+            let monitor = trace;
+            if let Some(t) = monitor { t.stage(vl::CAPTURE); }
+            let start = Instant::now();
+            let acquired = self.duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource);
+            if let Some(t) = monitor { t.stats.acquire.add(start); }
+            match acquired {
                 Ok(()) => (),
-                Err(e) if e.code().0 as u32 == 0x887A0027 => return Ok(None),
+                Err(e) if e.code().0 as u32 == 0x887A0027 => {
+                    if let Some(t) = monitor { inc(&t.stats.waits, 1); }
+                    return Ok(None);
+                }
                 Err(e) => return Err(format!("Acquire frame: {e}")),
+            }
+            if let Some(t) = monitor {
+                if info.LastPresentTime != 0 || info.AccumulatedFrames != 0 {
+                    inc(&t.stats.captured, 1);
+                    inc(&t.stats.merged, info.AccumulatedFrames.saturating_sub(1) as u64);
+                }
             }
             // Skip cursor-only / uninitialized first-frame DXGI wakes (all-zero black surface).
             if info.LastPresentTime == 0 && info.AccumulatedFrames == 0 {
+                if let Some(t) = monitor { inc(&t.stats.idle, 1); }
                 let _ = self.duplication.ReleaseFrame();
                 return Ok(None);
             }
@@ -1577,7 +1609,7 @@ pub fn capture_preview_jpeg(
 
     if let Ok(mut cap) = Capture::open(&preview_cfg.display) {
         for _ in 0..3 {
-            match cap.frame(studio_cfg, &preview_cfg, 50, true) {
+            match cap.frame(studio_cfg, &preview_cfg, 50, true, None) {
                 Ok(Some(_)) if !cap.jpeg.is_empty() => {
                     return Ok(PreviewFrame {
                         jpeg: cap.jpeg,
@@ -2057,6 +2089,8 @@ pub fn serve_slot_ex(
     let mut obs_mtu_1392 = false;
     let mut adaptation = StreamAdaptation::default();
     let mut last_abr_eval = Instant::now();
+    let trace = Trace::new(my_gen, is_primary);
+    let mut running = false;
     let local_drops = std::cell::Cell::new(0u64);
     let udp_bytes = std::cell::Cell::new(0u64);
     let mut local_plis = 0u64;
@@ -2077,6 +2111,9 @@ pub fn serve_slot_ex(
                             allow_1392: bool,
                             pacer: &ScreenHiResTimer|
      -> bool {
+        trace.stage(vl::SEND);
+        let sending = Instant::now();
+        if is_kf && !payload.is_empty() { inc(&trace.stats.keyframes, 1); }
         let fid = *seq;
         *seq = seq.wrapping_add(1);
         let fec_k: u8 = if any_wifi { 4 } else { 8 };
@@ -2118,6 +2155,7 @@ pub fn serve_slot_ex(
                         if e.kind() == std::io::ErrorKind::WouldBlock
                             || e.kind() == std::io::ErrorKind::Interrupted =>
                     {
+                        inc(&trace.stats.retries, 1);
                         retries += 1;
                         if retries <= 6 {
                             std::thread::yield_now();
@@ -2140,6 +2178,9 @@ pub fn serve_slot_ex(
                 }
             }
         }
+        trace.stats.send.add(sending);
+        inc(&trace.stats.packets, sent);
+        inc(&trace.stats.drops, n as u64 - sent);
         udp_bytes.set(udp_bytes.get() + bytes);
         local_drops.set(local_drops.get() + n as u64 - sent);
         UDP_SHARDS_SENT.fetch_add(sent, Ordering::Relaxed);
@@ -2150,7 +2191,12 @@ pub fn serve_slot_ex(
         tx_buf.clear();
         tx_buf.extend_from_slice(&hdr.encode());
         tx_buf.extend_from_slice(body);
-        stream.write_all(tx_buf).is_ok()
+        trace.stage(vl::SEND);
+        let sending = Instant::now();
+        let ok = stream.write_all(tx_buf).is_ok();
+        trace.stats.send.add(sending);
+        if !ok { trace.fault("tcp_write"); }
+        ok
     };
 
     let mut capture: Option<Capture> = None;
@@ -2242,6 +2288,11 @@ pub fn serve_slot_ex(
             heartbeat = Instant::now();
         }
         if !is_active() || studio_snapshot.panic_active {
+            if running {
+                trace.stage(vl::IDLE);
+                trace.emit("paused", serde_json::json!({}));
+                running = false;
+            }
             // Release WLAN streaming mode when idle/stopped so OS roaming & power save behave normally!
             wlan_guard = None;
             if capture.is_some() || hw_enc.is_some() {
@@ -2263,8 +2314,20 @@ pub fn serve_slot_ex(
                 }
                 heartbeat = Instant::now();
             }
+            trace.stage(vl::IDLE);
             std::thread::sleep(Duration::from_millis(100));
             continue;
+        }
+        if !running || settings_changed {
+            trace.stage(vl::OPEN);
+            trace.emit("configured", serde_json::json!({
+                "target_fps":cfg.fps,"max_width":cfg.max_width,"bitrate_kbps":cfg.bitrate_kbps,
+                "adaptive":cfg.adaptive,"peer_h264":prefer_h264,"peer_hevc":prefer_hevc,
+                "udp":udp_sock.is_some(),"wifi":any_wifi,
+                "capture_kind":match cfg.source_kind {CaptureSourceKind::Display=>"display", CaptureSourceKind::Window=>"window",CaptureSourceKind::Region=>"region"},
+                "requested_codec":match cfg.codec.as_str() {"h264"=>"h264","hevc"=>"hevc","jpeg"=>"jpeg",_=>"auto"}
+            }));
+            running = true;
         }
         // Enable active-only WLAN media streaming mode strictly while streaming over Wi-Fi!
         if any_wifi && wlan_guard.is_none() {
@@ -2277,6 +2340,7 @@ pub fn serve_slot_ex(
             hw_enc = None;
             zc_d3d_unsupported = false;
             zc_consec_fails = 0;
+            trace.stage(vl::OPEN);
             match Capture::open(&cfg.display) {
                 Ok(c) => {
                     capture = Some(c);
@@ -2289,6 +2353,7 @@ pub fn serve_slot_ex(
                     }
                 }
                 Err(e) => {
+                    trace.fault("capture_open");
                     if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
                         break;
                     }
@@ -2335,6 +2400,7 @@ pub fn serve_slot_ex(
                                         if let Some(enc) = hw_enc.as_mut() {
                                             enc.request_keyframe();
                                         }
+                                        inc(&trace.stats.pli, 1);
                                         local_plis += 1;
                                         PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
                                     }
@@ -2431,6 +2497,7 @@ pub fn serve_slot_ex(
                 }
             }
             if hw_enc.is_none() || hw_enc_size != target_key {
+                trace.stage(vl::OPEN);
                 let mut open_res = crate::h264_mf::HwH264Encoder::open_with_device(
                     codec,
                     Some(c.device.clone()),
@@ -2442,6 +2509,7 @@ pub fn serve_slot_ex(
                 );
                 if open_res.is_err() && codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 {
                     hevc_enc_failed = true;
+                    trace.fault("hevc_unavailable");
                     set_hw_fallback_reason("HEVC HW encoder unavailable; switched to HW H.264");
                     codec = crate::h264_mf::HwCodec::H264;
                     is_hevc = false;
@@ -2479,6 +2547,7 @@ pub fn serve_slot_ex(
                     }
                     Err(e) => {
                         hw_enc = None;
+                        trace.fault("encoder_open");
                         set_hw_fallback_reason(format!("HW encoder open failed: {e}"));
                         zc_disabled_until = Some(Instant::now() + Duration::from_secs(3));
                         zc_failed_this_tick = true;
@@ -2490,6 +2559,7 @@ pub fn serve_slot_ex(
                 // Drain pipelined outputs BEFORE blocking in AcquireNextFrame so frame N-1 ships immediately.
                 let mut pre_send_failed = false;
                 for _ in 0..4 {
+                    trace.stage(vl::POLL);
                     match enc.poll_output(&mut nal_buf) {
                         Ok(true) if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) => {
                             let is_kf = enc.last_frame_is_keyframe()
@@ -2528,6 +2598,7 @@ pub fn serve_slot_ex(
                         }
                         Ok(_) => break,
                         Err(e) => {
+                            trace.fault("pre_poll");
                             set_hw_fallback_reason(format!("Zero-copy pre-poll error: {e}"));
                             zc_failed_this_tick = true;
                             break;
@@ -2539,7 +2610,7 @@ pub fn serve_slot_ex(
                 }
                 if !zc_failed_this_tick {
                 let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
-                match c.frame_zero_copy(&studio_snapshot, &cfg, acq_to, zc_crop.as_ref(), enc, &mut nal_buf) {
+                match c.frame_zero_copy(&studio_snapshot, &cfg, acq_to, zc_crop.as_ref(), enc, &mut nal_buf, &trace) {
                     Ok(FrameResult::Frame(width, height)) => {
                         emitted_zc = true;
                         zc_consec_fails = 0;
@@ -2601,6 +2672,7 @@ pub fn serve_slot_ex(
                             let got_output = match enc.poll_output(&mut nal_buf) {
                                 Ok(got) => got,
                                 Err(e) => {
+                                    trace.fault("poll_output");
                                     set_hw_fallback_reason(format!("Zero-copy poll_output error: {e}"));
                                     zc_failed_this_tick = true;
                                     zc_no_update = false;
@@ -2655,6 +2727,7 @@ pub fn serve_slot_ex(
                         if is_capture_device_error(&e) {
                             capture = None;
                             hw_enc = None;
+                            trace.fault("dxgi_reset");
                             set_hw_fallback_reason(format!("DXGI capture reset: {e}"));
                             std::thread::sleep(Duration::from_millis(40));
                             continue;
@@ -2662,6 +2735,7 @@ pub fn serve_slot_ex(
                         // Drop D3D-bound encoder cleanly; retry zero-copy or drop HEVC->H.264 before sysmem HW fallback.
                         hw_enc = None;
                         zc_consec_fails = zc_consec_fails.saturating_add(1);
+                        trace.fault("encoder_reset");
                         set_hw_fallback_reason(format!("Zero-copy encode reset ({zc_consec_fails}): {e}"));
                         if codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 && zc_consec_fails >= 2 {
                             hevc_enc_failed = true;
@@ -2685,7 +2759,7 @@ pub fn serve_slot_ex(
         if !emitted_zc && !zc_no_update {
         let need_jpeg = hw_disabled || want_codec.is_none();
         let acq_to = (1000 / cfg.fps.max(1)).clamp(4, 16);
-        let result = c.frame(&studio_snapshot, &cfg, acq_to, need_jpeg);
+        let result = c.frame(&studio_snapshot, &cfg, acq_to, need_jpeg, Some(&trace));
         cfg.quality = requested;
         match result {
             Ok(Some((width, height))) => {
@@ -2739,6 +2813,7 @@ pub fn serve_slot_ex(
                                 } else {
                                     hw_disabled = true;
                                     hw_retry_at = Some(Instant::now() + Duration::from_secs(5));
+                                    trace.fault("jpeg_fallback");
                                     set_hw_fallback_reason(format!("HW encoder unavailable (JPEG fallback): {e}"));
                                     ACTIVE_CODEC.store(0, Ordering::Relaxed);
                                 }
@@ -2746,7 +2821,11 @@ pub fn serve_slot_ex(
                         }
                     }
                     if let Some(enc) = hw_enc.as_mut() {
-                        match enc.encode_bgra(&c.pixels, &mut nal_buf) {
+                        trace.stage(vl::ENCODE);
+                        let start = Instant::now();
+                        let result = enc.encode_bgra(&c.pixels, &mut nal_buf);
+                        trace.stats.encode.add(start);
+                        match result {
                             Ok(true) if !nal_buf.is_empty() => {
                                 sent_is_kf = enc.last_frame_is_keyframe()
                                     || is_annexb_keyframe(enc.codec.flag_bit(), &nal_buf[..nal_buf.len().min(256)]);
@@ -2759,6 +2838,7 @@ pub fn serve_slot_ex(
                             Ok(_) => {}
                             Err(e) => {
                                 hw_enc = None;
+                                trace.fault("encode_bgra");
                                 set_hw_fallback_reason(format!("HW encode_bgra error: {e}"));
                                 if codec == crate::h264_mf::HwCodec::Hevc && prefer_h264 {
                                     hevc_enc_failed = true;
@@ -2833,6 +2913,7 @@ pub fn serve_slot_ex(
                 }
             }
             Err(e) => {
+                trace.fault("capture_read");
                 if !send_blank_now(&mut stream, &mut frame_seq, &mut shard_pool) {
                     break;
                 }
@@ -2852,6 +2933,8 @@ pub fn serve_slot_ex(
         }
         }
         cfg.quality = requested;
+        trace.stats.work.add(tick);
+        if tick.elapsed().as_secs_f64() * cfg.fps as f64 > 1.0 { inc(&trace.stats.late, 1); }
         let elapsed = sample_start.elapsed().as_secs_f64();
         if elapsed >= 1.0 {
             let fps_x10 = (sample_frames as f64 * 10.0 / elapsed) as u32;
@@ -2861,6 +2944,19 @@ pub fn serve_slot_ex(
                 UDP_KBPS.store((udp_bytes.get() as f64 * 0.008 / elapsed) as u32, Ordering::Relaxed);
                 KBPS.store(kbps, Ordering::Relaxed);
             }
+            let (percent, step, reason) = adaptation.telemetry(cfg.adaptive);
+            let codec = if hw_enc.is_none() { "jpeg" } else if hw_enc_size.3 == 1 { "hevc" } else { "h264" };
+            let dims = slots_map().lock().unwrap_or_else(|e| e.into_inner())
+                .get(&source_id).map(|m| [m.width,m.height]);
+            trace.sample(serde_json::json!({
+                "window_ms":(elapsed*1000.0) as u64,"target_fps":cfg.fps,"fps":fps_x10 as f64/10.0,
+                "frames":sample_frames,"output_size":dims,"width_limit":cfg.max_width,
+                "codec":codec,"gpu_path":can_zero_copy && hw_enc.is_some() && !zc_d3d_unsupported,
+                "encoder_target_kbps":if hw_enc.is_some(){hw_enc_bps/1000}else{0},
+                "payload_kbps":kbps,"udp_kbps":(udp_bytes.get() as f64 * 0.008 / elapsed) as u32,
+                "udp":udp_sock.is_some(),"wifi":any_wifi,"fec_group":if any_wifi {4}else{8},
+                "abr_percent":percent,"resolution_step":step,"adaptation":reason
+            }));
             if let Some(m) = slots_map().lock().unwrap().get_mut(&source_id) {
                 m.fps = fps_x10 as f32 / 10.0;
                 m.kbps = kbps;
