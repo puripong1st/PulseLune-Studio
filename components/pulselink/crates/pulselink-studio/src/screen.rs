@@ -1369,9 +1369,14 @@ impl Capture {
                     } else {
                         self.pixels.resize(w * h * 4, 0);
                         let base = mapped.pData as *const u8;
+                        let pitch = mapped.RowPitch as usize;
+                        let start_x = cx * 4;
                         for (y, dst) in self.pixels.chunks_exact_mut(w * 4).enumerate() {
-                            let row = std::slice::from_raw_parts(base.add(y * mapped.RowPitch as usize), sw * 4);
-                            dst.copy_from_slice(&row[..cw * 4]);
+                            let sy = (cy + y).min(sh.saturating_sub(1));
+                            let row = std::slice::from_raw_parts(base.add(sy * pitch), sw * 4);
+                            let end_x = (start_x + cw * 4).min(row.len());
+                            let copy_len = dst.len().min(end_x.saturating_sub(start_x));
+                            dst[..copy_len].copy_from_slice(&row[start_x..start_x + copy_len]);
                         }
                         Ok(())
                     }
@@ -1839,8 +1844,9 @@ fn capture_deadline(last: Instant, now: Instant, period: Duration, submitted: bo
     // Carry at most a quarter period of debt. Rebase completely after a missed slot.
     let target = last + period;
     if !submitted {
-        // Keep phase aligned if the timeout finished early, otherwise rebase to avoid busy loops.
-        return if target > now && target.duration_since(now) <= Duration::from_millis(2) {
+        // Stay phase-aligned whenever the early idle/cursor wake sits inside the current frame slot
+        // (fixes 120 Hz AcquireNextFrame(6) leaving 2.33 ms > 2 ms and Monitor-2 cursor busy-spins).
+        return if target > now && target.duration_since(now) <= period {
             target
         } else {
             now
@@ -2038,7 +2044,6 @@ impl StreamAdaptation {
             let raw = if any_wifi {
                 let steps = if cfg.adaptive && cfg.fps >= 90 { self.wifi_quality_windows / 6 } else { 0 };
                 let mut ceiling = 18_000_000 + u64::from(steps) * 2_000_000;
-                // Cap auto bitrate by measured LAN capacity minus audio (2.5 Mbps) + FEC + protocol headroom.
                 let meas_bps = crate::net_bench::measured_capacity_bps();
                 if meas_bps > 0 {
                     let usable = ((meas_bps as f32 * 0.80) - 2_500_000.0).max(4_000_000.0);
@@ -2047,7 +2052,14 @@ impl StreamAdaptation {
                 }
                 (px_fps / 10).clamp(6_000_000, ceiling)
             } else {
-                (px_fps / 5).clamp(8_000_000, 55_000_000)
+                let mut ceiling = 55_000_000u64;
+                let meas_bps = crate::net_bench::measured_capacity_bps();
+                if meas_bps > 0 {
+                    let usable = ((meas_bps as f32 * 0.85) - 2_500_000.0).max(6_000_000.0);
+                    let safe_vid = (usable / pulselink_proto::fec_overhead_ratio(self.fec_k)) as u64;
+                    ceiling = ceiling.min(safe_vid.max(6_000_000));
+                }
+                (px_fps / 5).clamp(8_000_000, ceiling)
             };
             (raw as f32 * if is_hevc { 0.85 } else { 1.0 }) as u32
         };
@@ -2294,11 +2306,21 @@ struct UdpVideoJob {
     any_wifi: bool,
     interleaved: bool,
     allow_1392: bool,
+    enqueued_at: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnqueueOutcome {
+    Enqueued,
+    DroppedFull,
+    Disconnected,
 }
 
 #[derive(Default)]
 struct UdpSendStats {
     packets: AtomicU64,
+    frames_sent: AtomicU64,
+    frames_dropped: AtomicU64,
     drops: AtomicU64,
     retries: AtomicU64,
     bytes: AtomicU64,
@@ -2331,13 +2353,13 @@ fn udp_pace_plan(any_wifi: bool, is_kf: bool, shard_count: usize, fps: u16) -> O
         let pace_us = (budget_us / groups).clamp(min_us, max_us);
         Some((pace_every, pace_us, budget_us))
     } else {
-        if shard_count <= 48 {
+        if shard_count <= 24 {
             return None;
         }
         let pace_every = 8usize;
         let groups = (shard_count / pace_every).max(1) as u64;
         let budget_us = (slot_us * 3) / 4;
-        let pace_us = (budget_us / groups).clamp(60, 180);
+        let pace_us = (budget_us / groups).clamp(40, 160);
         Some((pace_every, pace_us, budget_us))
     }
 }
@@ -2363,10 +2385,17 @@ impl UdpSendWorker {
                 let mut shards: Vec<Vec<u8>> = Vec::new();
                 let mut seq: u32 = 1;
                 while let Ok(mut job) = rx.recv() {
-                    let sending = Instant::now();
-                    if job.is_kf && !job.payload.is_empty() {
-                        st.keyframes.fetch_add(1, Ordering::Relaxed);
+                    let is_real_video = !job.payload.is_empty();
+                    // Latency-budget stale frame guard: drop queued P-frames older than 45 ms instead of bursting.
+                    if is_real_video && !job.is_kf && job.enqueued_at.elapsed() > Duration::from_millis(45) {
+                        st.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                        st.drops.fetch_add(1, Ordering::Relaxed);
+                        st.need_keyframe.store(true, Ordering::Release);
+                        job.payload.clear();
+                        let _ = free_tx.try_send((job.payload, 0));
+                        continue;
                     }
+                    let sending = Instant::now();
                     let fid = seq;
                     seq = seq.wrapping_add(1);
                     let fec_k: u8 = job.fec_k.clamp(2, 32);
@@ -2451,6 +2480,17 @@ impl UdpSendWorker {
                         st.bytes.fetch_add(bytes, Ordering::Relaxed);
                         UDP_SHARDS_SENT.fetch_add(sent, Ordering::Relaxed);
                     }
+                    if is_real_video {
+                        if dropped == 0 && sent == n as u64 {
+                            st.frames_sent.fetch_add(1, Ordering::Relaxed);
+                            if job.is_kf {
+                                st.keyframes.fetch_add(1, Ordering::Relaxed);
+                            }
+                            crate::video_log::note_udp_tx_progress();
+                        } else {
+                            st.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
                     if dropped > 0 {
                         st.drops.fetch_add(dropped, Ordering::Relaxed);
                     }
@@ -2497,11 +2537,11 @@ impl UdpSendWorker {
         allow_1392: bool,
         pacer: &ScreenHiResTimer,
         trace: &Trace,
-    ) -> bool {
+    ) -> EnqueueOutcome {
         if self.stats.fatal_err.load(Ordering::Acquire) {
-            return false;
+            return EnqueueOutcome::Disconnected;
         }
-        let Some(ref tx) = self.tx else { return false };
+        let Some(ref tx) = self.tx else { return EnqueueOutcome::Disconnected };
         let mut buf = self.drain_completions(trace).unwrap_or_else(|| Vec::with_capacity(payload.len().max(64 * 1024)));
         buf.clear();
         buf.extend_from_slice(payload);
@@ -2516,6 +2556,7 @@ impl UdpSendWorker {
             any_wifi,
             interleaved,
             allow_1392,
+            enqueued_at: Instant::now(),
         };
         let enqueue_t0 = Instant::now();
         let deadline = enqueue_t0 + Duration::from_micros((1_000_000 / fps.max(1) as u64) / 2).max(Duration::from_millis(2));
@@ -2523,19 +2564,22 @@ impl UdpSendWorker {
             match tx.try_send(job) {
                 Ok(()) => {
                     trace.stats.enqueue.add(enqueue_t0);
-                    return true;
+                    return EnqueueOutcome::Enqueued;
                 }
                 Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                     trace.stats.enqueue.add(enqueue_t0);
-                    return false;
+                    return EnqueueOutcome::Disconnected;
                 }
                 Err(std::sync::mpsc::TrySendError::Full(returned)) => {
                     if Instant::now() >= deadline {
                         trace.stats.enqueue.add(enqueue_t0);
-                        // Avoid corrupting decoder state silently: request an IDR on the next tick.
+                        // Request an IDR on next tick and report true drop outcome (never fake sent!).
                         self.stats.drops.fetch_add(1, Ordering::Relaxed);
+                        if !returned.payload.is_empty() {
+                            self.stats.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                        }
                         self.stats.need_keyframe.store(true, Ordering::Release);
-                        return true;
+                        return EnqueueOutcome::DroppedFull;
                     }
                     job = returned;
                     pacer.wait_us(200);
@@ -2549,13 +2593,15 @@ impl UdpSendWorker {
     }
 
     fn flush_stats(&self, trace: &Trace, local_drops: &std::cell::Cell<u64>, udp_bytes: &std::cell::Cell<u64>) {
-        // enqueue drains the bounded completion queue and reuses its payload buffer.
-        // Draining here discarded the reusable allocation before every capture tick.
+        // Count actual socket-transmitted video frames (after send_to completes for all shards).
+        let frames_sent = self.stats.frames_sent.swap(0, Ordering::Relaxed);
         let pkts = self.stats.packets.swap(0, Ordering::Relaxed);
         let drops = self.stats.drops.swap(0, Ordering::Relaxed);
+        let _frames_dropped = self.stats.frames_dropped.swap(0, Ordering::Relaxed);
         let retries = self.stats.retries.swap(0, Ordering::Relaxed);
         let bytes = self.stats.bytes.swap(0, Ordering::Relaxed);
         let kfs = self.stats.keyframes.swap(0, Ordering::Relaxed);
+        if frames_sent > 0 { inc(&trace.stats.sent, frames_sent); }
         if pkts > 0 { inc(&trace.stats.packets, pkts); }
         if drops > 0 { inc(&trace.stats.drops, drops); local_drops.set(local_drops.get() + drops); }
         if retries > 0 { inc(&trace.stats.retries, retries); }
@@ -2714,10 +2760,14 @@ pub fn serve_slot_ex(
     let mut abr_warmup_until = Instant::now() + Duration::from_secs(3);
     let mut last_feedback: Option<pulselink_proto::ReceiverFeedbackPacket> = None;
     let mut last_feedback_at: Option<Instant> = None;
+    let mut last_fb_seq: Option<u32> = None;
+    let mut fb_consumed = true;
+    let mut last_wifi_q_eval = Instant::now();
     let mut last_ping_sent = Instant::now();
     let ping_origin = Instant::now();
     let mut last_rtt_us: u32 = 0;
     let mut win_pli_count: u64 = 0;
+    let mut pli_backoff_step: u32 = 0;
     let cur_fec_k = std::cell::Cell::new(8u8);
     let obs_ctrl_addr = udp_video_port.zip(peer).map(|(p, ip)| SocketAddr::new(ip, p));
     let trace = Trace::new(my_gen, is_primary);
@@ -2740,6 +2790,7 @@ pub fn serve_slot_ex(
                             pacer: &ScreenHiResTimer|
      -> bool {
         tx.enqueue(cam_flags, is_kf, w, h, fps, cur_fec_k.get(), payload, any_wifi, interleaved, allow_1392, pacer, &trace)
+            != EnqueueOutcome::Disconnected
     };
 
     let write_tcp_frame = |stream: &mut TcpStream, tx_buf: &mut Vec<u8>, hdr: &CamFrameHeader, body: &[u8]| -> bool {
@@ -2828,6 +2879,14 @@ pub fn serve_slot_ex(
             last_abr_eval = Instant::now();
             abr_warmup_until = Instant::now() + Duration::from_secs(3);
             local_plis = 0;
+            win_pli_count = 0;
+            pli_backoff_step = 0;
+            last_feedback = None;
+            last_feedback_at = None;
+            last_fb_seq = None;
+            fb_consumed = true;
+            hw_disabled = !prefer_h264 && !prefer_hevc;
+            hw_retry_at = None;
             hevc_enc_failed = false;
             zc_d3d_unsupported = false;
             d3d_fallback_code = None;
@@ -2844,6 +2903,14 @@ pub fn serve_slot_ex(
             last_abr_eval = Instant::now();
             abr_warmup_until = Instant::now() + Duration::from_secs(3);
             local_plis = 0;
+            win_pli_count = 0;
+            pli_backoff_step = 0;
+            last_feedback = None;
+            last_feedback_at = None;
+            last_fb_seq = None;
+            fb_consumed = true;
+            last_rtt_us = 0;
+            received_hello = false;
             hevc_enc_failed = false;
             zc_d3d_unsupported = false;
             d3d_fallback_code = None;
@@ -2973,15 +3040,24 @@ pub fn serve_slot_ex(
                             && ctrl_buf[0..4] == pulselink_proto::MAGIC_VIDEO_STATS
                         {
                             if let Some(fb) = pulselink_proto::ReceiverFeedbackPacket::decode(&ctrl_buf[..n]) {
-                                if (fb.flags & pulselink_proto::VSTAT_FLAG_PING_ECHO) != 0 && fb.echo_ts_us > 0 {
+                                // Reject duplicate/reordered PLKS packets using wrapping sequence comparison.
+                                let is_fresh_seq = match last_fb_seq {
+                                    None => true,
+                                    Some(prev) => (fb.seq.wrapping_sub(prev) as i32) > 0 || (fb.seq < 4 && prev > 1000),
+                                };
+                                if (fb.flags & pulselink_proto::VSTAT_FLAG_PING_ECHO) != 0 {
                                     let now_us = (ping_origin.elapsed().as_micros() & 0xFFFF_FFFF) as u32;
                                     let rtt = now_us.wrapping_sub(fb.echo_ts_us);
-                                    if rtt > 0 && rtt < 2_000_000 {
+                                    if rtt < 2_000_000 {
                                         last_rtt_us = rtt;
                                     }
                                 }
-                                last_feedback = Some(fb);
-                                last_feedback_at = Some(Instant::now());
+                                if is_fresh_seq {
+                                    last_fb_seq = Some(fb.seq);
+                                    last_feedback = Some(fb);
+                                    last_feedback_at = Some(Instant::now());
+                                    fb_consumed = false;
+                                }
                                 if is_primary {
                                     UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
                                 }
@@ -3002,12 +3078,28 @@ pub fn serve_slot_ex(
                                         UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
                                     }
                                 }
+                                pulselink_proto::VKIND_PONG => {
+                                    let now_us = (ping_origin.elapsed().as_micros() & 0xFFFF_FFFF) as u32;
+                                    let rtt = now_us.wrapping_sub(ctrl.ts_us);
+                                    if rtt < 2_000_000 {
+                                        last_rtt_us = rtt;
+                                    }
+                                    if is_primary {
+                                        UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
+                                    }
+                                }
                                 VKIND_PLI => {
                                     if is_primary {
                                         UDP_HELLO_SEEN.store(true, Ordering::Relaxed);
                                     }
-                                    let pli_cd = if any_wifi { 300 } else { 200 };
+                                    let base_cd = if any_wifi { 300u64 } else { 200u64 };
+                                    let pli_cd = (base_cd << pli_backoff_step.min(2)).min(if any_wifi { 1200 } else { 800 });
                                     if last_pli_exec.elapsed() >= Duration::from_millis(pli_cd) {
+                                        if last_pli_exec.elapsed() > Duration::from_secs(3) {
+                                            pli_backoff_step = 0;
+                                        } else {
+                                            pli_backoff_step = (pli_backoff_step + 1).min(2);
+                                        }
                                         last_pli_exec = Instant::now();
                                         if let Some(enc) = hw_enc.as_mut() {
                                             enc.request_keyframe();
@@ -3016,6 +3108,8 @@ pub fn serve_slot_ex(
                                         local_plis += 1;
                                         win_pli_count += 1;
                                         PLI_REQUESTS.fetch_add(1, Ordering::Relaxed);
+                                    } else {
+                                        inc(&trace.stats.pli_suppressed, 1);
                                     }
                                 }
                                 VKIND_BYE => {
@@ -3040,7 +3134,8 @@ pub fn serve_slot_ex(
         let requested = cfg.quality;
         let actual = pacing.quality(&cfg);
         cfg.quality = actual;
-        // Smart ABR: prefer fresh OBS `PLKS` receiver feedback every 250 ms; fall back to 1500 ms legacy mode.
+        // Smart ABR: consume each fresh OBS `PLKS` packet EXACTLY ONCE (prevents 1 loss packet
+        // from triggering 8 consecutive cuts across the 2 s freshness window!).
         let fresh_fb = last_feedback.as_ref().filter(|_| last_feedback_at.is_some_and(|t| t.elapsed() < Duration::from_secs(2)));
         let abr_interval = if fresh_fb.is_some() { Duration::from_millis(250) } else { Duration::from_millis(1500) };
         if last_abr_eval.elapsed() >= abr_interval {
@@ -3048,17 +3143,33 @@ pub fn serve_slot_ex(
             let raw_plis = std::mem::take(&mut local_plis);
             let in_warmup = Instant::now() < abr_warmup_until;
             if let Some(fb) = fresh_fb {
-                adaptation.observe_feedback(cfg.adaptive, any_wifi, drops, if in_warmup && drops == 0 { None } else { Some(fb) }, Instant::now());
+                if !fb_consumed {
+                    fb_consumed = true;
+                    if in_warmup && drops == 0 {
+                        // Still let Adaptive FEC see real loss during ABR warmup without cutting bitrate scale.
+                        let target_k = pulselink_proto::adaptive_fec_k(any_wifi, fb.loss_pct(), fb.burst_loss, false);
+                        if target_k < adaptation.fec_k {
+                            adaptation.fec_k = target_k;
+                        }
+                    } else {
+                        adaptation.observe_feedback(cfg.adaptive, any_wifi, drops, Some(fb), Instant::now());
+                    }
+                } else if drops > 0 {
+                    adaptation.observe_feedback(cfg.adaptive, any_wifi, drops, None, Instant::now());
+                }
             } else {
                 let plis = effective_abr_plis(in_warmup, drops, raw_plis);
                 adaptation.observe(cfg.adaptive, drops, plis);
             }
             cur_fec_k.set(if cfg.adaptive { adaptation.fec_k } else if any_wifi { 8 } else { 16 });
-            adaptation.observe_wifi_quality(
-                any_wifi && received_hello && cfg.adaptive && cfg.bitrate_kbps == 0 && cfg.fps >= 90,
-                hw_enc_bps > 0 && last_payload_kbps >= hw_enc_bps / 1_000 * 7 / 10,
-                drops, raw_plis,
-            );
+            if last_wifi_q_eval.elapsed() >= Duration::from_secs(1) {
+                last_wifi_q_eval = Instant::now();
+                adaptation.observe_wifi_quality(
+                    any_wifi && received_hello && cfg.adaptive && cfg.bitrate_kbps == 0 && cfg.fps >= 90,
+                    hw_enc_bps > 0 && last_payload_kbps >= hw_enc_bps / 1_000 * 7 / 10,
+                    drops, raw_plis,
+                );
+            }
             last_abr_eval = Instant::now();
         }
         cfg.max_width = adaptation.max_width(&cfg);
@@ -3240,10 +3351,11 @@ pub fn serve_slot_ex(
                             } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
                                 pre_send_failed = true;
                                 break;
+                            } else {
+                                inc(&trace.stats.sent, 1);
                             }
                             ACTIVE_CODEC.store(if is_hevc { 3 } else { 2 }, Ordering::Relaxed);
                             inc(&trace.stats.encoded, 1);
-                            inc(&trace.stats.sent, 1);
                             if is_primary {
                                 FRAMES.fetch_add(1, Ordering::Relaxed);
                                 WIDTH.store(width as u32, Ordering::Relaxed);
@@ -3300,10 +3412,11 @@ pub fn serve_slot_ex(
                                 }
                             } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
                                 break;
+                            } else {
+                                inc(&trace.stats.sent, 1);
                             }
                             ACTIVE_CODEC.store(if is_hevc { 3 } else { 2 }, Ordering::Relaxed);
                             inc(&trace.stats.encoded, 1);
-                            inc(&trace.stats.sent, 1);
                             let proc_dur = tick.elapsed().saturating_sub(Duration::from_micros(trace.stats.last_acquire_us.get()));
                             pacing.observe(&cfg, proc_dur);
                             if is_primary {
@@ -3328,6 +3441,7 @@ pub fn serve_slot_ex(
                         zc_no_update = true;
                         // Drain ALL ready encoded outputs on idle/pending ticks so zero frames strand in MFT FIFO!
                         let mut drained_any = false;
+                        let mut idle_send_failed = false;
                         for _ in 0..4 {
                             let got_output = match enc.poll_output(&mut nal_buf) {
                                 Ok(got) => got,
@@ -3350,18 +3464,21 @@ pub fn serve_slot_ex(
                                     let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
                                     if let Some(tx) = udp_tx.as_ref() {
                                         if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                                            idle_send_failed = true;
                                             break;
                                         }
                                         if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
                                             let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
-                                            if stream.write_all(&ka.encode()).is_err() { break; }
+                                            if stream.write_all(&ka.encode()).is_err() { idle_send_failed = true; break; }
                                             last_tcp_ka = Instant::now();
                                         }
                                     } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
+                                        idle_send_failed = true;
                                         break;
+                                    } else {
+                                        inc(&trace.stats.sent, 1);
                                     }
                                     inc(&trace.stats.encoded, 1);
-                                    inc(&trace.stats.sent, 1);
                                     if is_primary {
                                         FRAMES.fetch_add(1, Ordering::Relaxed);
                                         WIDTH.store(width as u32, Ordering::Relaxed);
@@ -3375,6 +3492,9 @@ pub fn serve_slot_ex(
                             } else {
                                 break;
                             }
+                        }
+                        if idle_send_failed {
+                            break;
                         }
                         if !drained_any && heartbeat.elapsed() >= Duration::from_millis(800) {
                             if let Some(tx) = udp_tx.as_ref() {
@@ -3451,7 +3571,10 @@ pub fn serve_slot_ex(
                             } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
                                 pre_send_failed = true;
                                 break;
+                            } else {
+                                inc(&trace.stats.sent, 1);
                             }
+                            inc(&trace.stats.encoded, 1);
                             ACTIVE_CODEC.store(if enc.codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
                             if is_primary {
                                 FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -3499,7 +3622,7 @@ pub fn serve_slot_ex(
                     let codec_id = if codec == crate::h264_mf::HwCodec::Hevc { 1u8 } else { 0u8 };
                     let bitrate = adaptation.bitrate(&cfg, width as u32, height as u32, any_wifi, codec == crate::h264_mf::HwCodec::Hevc);
                     let target_key = (width as u32, height as u32, cfg.fps, codec_id);
-                    if direct_res.is_none() && hw_enc_size == target_key {
+                    if hw_enc_size == target_key {
                         let can_reopen = last_bitrate_reopen.elapsed() >= Duration::from_secs(4);
                         if update_encoder_bitrate(
                             &mut hw_enc,
@@ -3613,13 +3736,12 @@ pub fn serve_slot_ex(
                         }
                     } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, payload) {
                         break;
+                    } else {
+                        inc(&trace.stats.sent, 1);
                     }
                     let proc_dur = tick.elapsed().saturating_sub(Duration::from_micros(trace.stats.last_acquire_us.get()));
                     pacing.observe(&cfg, proc_dur);
-                    if used_hw {
-                        inc(&trace.stats.encoded, 1);
-                    }
-                    inc(&trace.stats.sent, 1);
+                    inc(&trace.stats.encoded, 1);
                     if is_primary {
                         QUALITY.store(actual as u32, Ordering::Relaxed);
                         FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -3641,6 +3763,7 @@ pub fn serve_slot_ex(
                 idle_capture = true;
                 if let Some(enc) = hw_enc.as_mut() {
                     if !hw_disabled && want_codec.is_some() {
+                        let mut poll_send_failed = false;
                         for _ in 0..4 {
                             match enc.poll_output(&mut nal_buf) {
                                 Ok(true) if !nal_buf.is_empty() && is_active() && generation == SESSION.load(Ordering::Acquire) => {
@@ -3653,16 +3776,21 @@ pub fn serve_slot_ex(
                                     let header = CamFrameHeader { flags, width, height, fps: cfg.fps as u16, sync_offset_ms: 0, payload_len: nal_buf.len() as u32 };
                                     if let Some(tx) = udp_tx.as_ref() {
                                         if !send_udp_payload(tx, header.flags, is_kf, width, height, header.fps, &nal_buf, any_wifi, obs_interleaved, obs_mtu_1392, &hi_timer) {
+                                            poll_send_failed = true;
                                             break;
                                         }
                                         if last_tcp_ka.elapsed() >= Duration::from_secs(1) {
                                             let ka = CamFrameHeader { flags: 0, width: 0, height: 0, fps: header.fps, sync_offset_ms: 0, payload_len: 0 };
-                                            if stream.write_all(&ka.encode()).is_err() { break; }
+                                            if stream.write_all(&ka.encode()).is_err() { poll_send_failed = true; break; }
                                             last_tcp_ka = Instant::now();
                                         }
                                     } else if !write_tcp_frame(&mut stream, &mut tcp_tx_buf, &header, &nal_buf) {
+                                        poll_send_failed = true;
                                         break;
+                                    } else {
+                                        inc(&trace.stats.sent, 1);
                                     }
+                                    inc(&trace.stats.encoded, 1);
                                     ACTIVE_CODEC.store(if enc.codec == crate::h264_mf::HwCodec::Hevc { 4 } else { 1 }, Ordering::Relaxed);
                                     if is_primary {
                                         FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -3681,6 +3809,9 @@ pub fn serve_slot_ex(
                                     break;
                                 }
                             }
+                        }
+                        if poll_send_failed {
+                            break;
                         }
                     }
                 }
@@ -3851,7 +3982,10 @@ mod tests {
         let pacer = ScreenHiResTimer::new();
         let trace = Trace::new(9999, false);
         let payload = vec![0xABu8; 2048];
-        assert!(worker.enqueue(CAM_FLAG_H264, true, 1920, 1080, 60, 8, &payload, false, false, false, &pacer, &trace));
+        assert_eq!(
+            worker.enqueue(CAM_FLAG_H264, true, 1920, 1080, 60, 8, &payload, false, false, false, &pacer, &trace),
+            EnqueueOutcome::Enqueued
+        );
         let mut buf = [0u8; 2048];
         let (n, _) = rx.recv_from(&mut buf).unwrap();
         assert!(n > 0);
@@ -3871,7 +4005,8 @@ mod tests {
                 at = capture_deadline(at, at + Duration::from_millis(2), period, true);
             }
             assert!(at.duration_since(start).abs_diff(Duration::from_secs(1)) < Duration::from_micros(1));
-            assert_eq!(capture_deadline(at, at, period, false), at);
+            // Early idle/cursor wake at `at` waits one full slot `at + period` (prevents spin loop).
+            assert_eq!(capture_deadline(at, at, period, false), at + period);
             assert_eq!(capture_deadline(start, at, period, true), at);
         }
     }
@@ -3911,7 +4046,8 @@ mod tests {
         let kf = udp_pace_plan(true, true, 60, 120).expect("60-shard Wi-Fi IDR should pace");
         assert_eq!(kf.0, 4);
         assert!((150..=450).contains(&kf.1));
-        assert_eq!(udp_pace_plan(false, false, 32, 120), None);
+        assert_eq!(udp_pace_plan(false, false, 24, 120), None);
+        assert!(udp_pace_plan(false, false, 32, 120).is_some());
         assert!(udp_pace_plan(false, true, 60, 120).is_some());
         assert_eq!(effective_abr_plis(true, 0, 2), 0);
         assert_eq!(effective_abr_plis(true, 1, 2), 2);
@@ -4046,10 +4182,13 @@ mod tests {
     fn idle_timeout_keeps_phase_without_busy_spin() {
         let start = Instant::now();
         let period = Duration::from_secs_f64(1.0 / 120.0);
-        // Timed out at 6.5 ms -> wait remaining 1.83 ms to stay phase-locked at 120 Hz.
-        let early = start + Duration::from_micros(6500);
-        assert_eq!(capture_deadline(start, early, period, false), start + period);
-        // Timed out past the slot -> rebase immediately to `now` (never spin/burst).
+        // Timed out at 6.0 ms (acquire_timeout_ms(120)) -> wait remaining 2.33 ms, never spin!
+        let early6 = start + Duration::from_micros(6000);
+        assert_eq!(capture_deadline(start, early6, period, false), start + period);
+        // Skipped cursor wake at 0.1 ms (Monitor 2 movement) -> wait remaining 8.23 ms, never hot-spin!
+        let early_cursor = start + Duration::from_micros(100);
+        assert_eq!(capture_deadline(start, early_cursor, period, false), start + period);
+        // Timed out past the slot -> rebase immediately to `now` (never burst).
         let late = start + Duration::from_micros(9000);
         assert_eq!(capture_deadline(start, late, period, false), late);
     }

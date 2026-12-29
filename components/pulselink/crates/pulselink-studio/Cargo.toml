@@ -1,6 +1,6 @@
 [package]
 name = "pulselink-studio"
-version = "4.1.5"
+version = "4.1.7"
 edition = "2021"
 
 [[bin]]

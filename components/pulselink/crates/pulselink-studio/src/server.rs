@@ -934,7 +934,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 subscribe_shell(stream);
                 return;
             }
-            ("GET", "/api/logs/sender-video") => match crate::video_log::export() {
+            ("GET", "/api/logs/sender-video") | ("GET", "/api/logs/sender") => match crate::video_log::export() {
                 Ok(data) if data.is_empty() => send(&mut stream,"204 No Content","text/plain",b"",false,keep_alive),
                 Ok(data) => send_with_headers(&mut stream,"200 OK","application/x-ndjson",&data,false,keep_alive,
                     "Content-Disposition: attachment; filename=PulseLune-Sender.jsonl\r\n"),
@@ -956,7 +956,125 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     )
                 }
             }
+            ("GET", "/api/logs/audio") => {
+                let snap = {
+                    let c = state.config.lock().unwrap_or_else(|e| e.into_inner());
+                    serde_json::json!({
+                        "event": "audio_snapshot",
+                        "unix_ms": crate::video_log::unix_ms_now(),
+                        "frame_ms": c.frame_ms,
+                        "return_enabled": c.return_enabled,
+                        "return_active": state.return_active.load(Ordering::Relaxed),
+                        "return_packets_recv": state.return_packets_recv.load(Ordering::Relaxed),
+                        "mic_enabled": !c.mic_muted && !c.mic_device_id.is_empty(),
+                        "rnnoise_enabled": c.mic_dsp.rnnoise_enabled,
+                        "last_error": crate::video_log::redact_text(&state.last_error.lock().map(|e| e.clone()).unwrap_or_default()),
+                        "av_sync_measured": false,
+                    })
+                };
+                let mut data = crate::video_log::export_audio().unwrap_or_default();
+                data.extend_from_slice(snap.to_string().as_bytes());
+                data.push(b'\n');
+                send_with_headers(
+                    &mut stream,
+                    "200 OK",
+                    "application/x-ndjson",
+                    &data,
+                    false,
+                    keep_alive,
+                    "Content-Disposition: attachment; filename=PulseLune-Audio.jsonl\r\n",
+                )
+            }
+            ("GET", "/api/logs/obs") => {
+                let (b_host, b_port, b_tok) = resolve_obs_bridge_target(&state);
+                if b_host.trim().is_empty() || b_tok.trim().is_empty() {
+                    send(&mut stream, "503 Service Unavailable", "application/json",
+                        br#"{"ok":false,"error":"OBS Control Bridge not paired"}"#, false, keep_alive)
+                } else {
+                    match crate::obs_bridge::call_bridge(&b_host, b_port, serde_json::json!({
+                        "op": "export_logs",
+                        "token": b_tok,
+                        "request_id": format!("logs-obs-{}", crate::video_log::unix_ms_now()),
+                        "issued_at_ms": crate::video_log::unix_ms_now(),
+                    })) {
+                        Ok(v) if v["ok"].as_bool() == Some(true) => {
+                            let bytes = serde_json::to_vec_pretty(&v).unwrap_or_default();
+                            send_with_headers(&mut stream, "200 OK", "application/json", &bytes, false, keep_alive,
+                                "Content-Disposition: attachment; filename=PulseLune-OBS-Receiver.json\r\n")
+                        }
+                        Ok(v) => send(&mut stream, "502 Bad Gateway", "application/json", v.to_string().as_bytes(), false, keep_alive),
+                        Err(e) => {
+                            let err = serde_json::json!({"ok": false, "error": format!("OBS unreachable: {e}")});
+                            send(&mut stream, "503 Service Unavailable", "application/json", err.to_string().as_bytes(), false, keep_alive)
+                        }
+                    }
+                }
+            }
+            ("GET", "/api/logs/bundle") => {
+                let sender_video = crate::video_log::export().unwrap_or_default();
+                let sender_events = crate::video_log::export_sender_events().unwrap_or_default();
+                let network = crate::net_bench::export_network_jsonl();
+                let bench_hist = crate::net_bench::export_benchmark_history_json();
+                let audio_log = crate::video_log::export_audio().unwrap_or_default();
+                let (b_host, b_port, b_tok) = resolve_obs_bridge_target(&state);
+                let (obs_bytes, obs_included) = if !b_host.trim().is_empty() && !b_tok.trim().is_empty() {
+                    match crate::obs_bridge::call_bridge(&b_host, b_port, serde_json::json!({
+                        "op": "export_logs",
+                        "token": b_tok,
+                        "request_id": format!("logs-zip-{}", crate::video_log::unix_ms_now()),
+                        "issued_at_ms": crate::video_log::unix_ms_now(),
+                    })) {
+                        Ok(v) if v["ok"].as_bool() == Some(true) => (serde_json::to_vec_pretty(&v).unwrap_or_default(), true),
+                        Ok(v) => (format!("OBS export error: {}\n", v["error"].as_str().unwrap_or("unknown")).into_bytes(), false),
+                        Err(e) => (format!("OBS unreachable: {e}\n").into_bytes(), false),
+                    }
+                } else {
+                    (b"OBS Control Bridge not paired\n".to_vec(), false)
+                };
+                let sanitized_cfg = {
+                    let c = state.config.lock().unwrap_or_else(|e| e.into_inner());
+                    serde_json::to_vec_pretty(&serde_json::json!({
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "network_mode": c.network_mode,
+                        "frame_ms": c.frame_ms,
+                        "fps": c.screen.fps,
+                        "max_width": c.screen.max_width,
+                        "codec": c.screen.codec,
+                        "bitrate_kbps": c.screen.bitrate_kbps,
+                        "adaptive": c.screen.adaptive,
+                        "private_audio_count": c.private_audio_apps.len(),
+                        "private_video_count": c.private_video_apps.len(),
+                        "return_enabled": c.return_enabled,
+                        "mic_enabled": !c.mic_muted && !c.mic_device_id.is_empty(),
+                    })).unwrap_or_default()
+                };
+                let manifest = serde_json::to_vec_pretty(&serde_json::json!({
+                    "schema": 1,
+                    "product": "PulseLune Studio",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "generated_unix_ms": crate::video_log::unix_ms_now(),
+                    "lost_log_records": crate::video_log::lost_log_records(),
+                    "obs_included": obs_included,
+                    "redacted": ["tokens", "pins", "passwords", "stream_keys", "ssids", "bssids", "user_paths", "private_app_names"],
+                })).unwrap_or_default();
+                let obs_entry_name = if obs_included { "obs-receiver.json" } else { "obs-unavailable.txt" };
+                let zip = crate::video_log::build_zip_store(&[
+                    ("manifest.json", &manifest),
+                    ("sanitized-config.json", &sanitized_cfg),
+                    ("sender-video.jsonl", &sender_video),
+                    ("sender-events.jsonl", &sender_events),
+                    ("network.jsonl", &network),
+                    ("benchmark-history.json", &bench_hist),
+                    ("audio.jsonl", &audio_log),
+                    (obs_entry_name, &obs_bytes),
+                ]);
+                let fname = format!("PulseLune-Diagnostics-{}.zip", crate::video_log::unix_ms_now());
+                let hdr = format!("Content-Disposition: attachment; filename={fname}\r\n");
+                send_with_headers(&mut stream, "200 OK", "application/zip", &zip, false, keep_alive, &hdr)
+            }
             ("GET", "/api/net/metrics") => {
+                let (b_host, _, _) = resolve_obs_bridge_target(&state);
+                crate::net_bench::validate_capacity_context(&b_host);
                 let (streaming, is_wifi, is_hevc) = {
                     let c = state.config.lock().unwrap_or_else(|e| e.into_inner());
                     let s = screen::status();
@@ -990,6 +1108,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                 struct BenchReq {
                     duration_ms: Option<u64>,
                     target_mbps: Option<u32>,
+                    adaptive: Option<bool>,
                     confirm_during_live: Option<bool>,
                 }
                 let req: BenchReq = serde_json::from_str(&body).unwrap_or_default();
@@ -1004,12 +1123,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<SharedState>) {
                     )
                 } else {
                     let (b_host, b_port, b_tok) = resolve_obs_bridge_target(&state);
-                    match crate::net_bench::start_network_benchmark(
+                    let adaptive = req.adaptive.unwrap_or(true);
+                    match crate::net_bench::start_network_benchmark_ex(
                         b_host,
                         b_port,
                         b_tok,
-                        req.duration_ms.unwrap_or(3000),
-                        req.target_mbps.unwrap_or(40),
+                        req.duration_ms.unwrap_or(if adaptive { 1200 } else { 3000 }),
+                        req.target_mbps.unwrap_or(200),
+                        adaptive,
                     ) {
                         Ok(()) => send(&mut stream, "200 OK", "application/json", br#"{"ok":true,"started":true}"#, false, keep_alive),
                         Err(e) => send_bad_request(&mut stream, &e, keep_alive),
@@ -2801,7 +2922,8 @@ fn query_windows_net_health() -> serde_json::Value {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let ps = "$p = @(Get-NetConnectionProfile | Where-Object { $_.IPv4Connectivity -ne 'Disconnected' } | ForEach-Object { @{name=$_.Name; alias=$_.InterfaceAlias; category=[string]$_.NetworkCategory} }); \
+        // Never export Wi-Fi SSID ($_.Name) — expose only InterfaceAlias and NetworkCategory.
+        let ps = "$p = @(Get-NetConnectionProfile | Where-Object { $_.IPv4Connectivity -ne 'Disconnected' } | ForEach-Object { @{name='[redacted]'; alias=$_.InterfaceAlias; category=[string]$_.NetworkCategory} }); \
                   $r = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'PulseLune*' -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' } | ForEach-Object { @{name=$_.DisplayName; profile=[string]$_.Profile; action=[string]$_.Action} }); \
                   @{profiles=$p; rules=$r} | ConvertTo-Json -Compress -Depth 3";
         if let Ok(out) = std::process::Command::new("powershell.exe")

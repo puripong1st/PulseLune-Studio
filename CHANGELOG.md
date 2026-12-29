@@ -5,6 +5,19 @@ See [README.md](README.md) (English) or [README.th.md](README.th.md) (ภาษ�
 
 ---
 
+## `v4.1.7` — 2026-12-29 ([Phase 3.34](docs/phases/3.34-production-dual-pc-hardening.md)) · *Local Build (ยังไม่ publish)*
+
+- **OBS Tools Panel (`tools_panel.rs`):** แก้ wrong-window focus bug จาก OBS log จริง (`reuse_existing && html_served`), เพิ่ม `launching` guard, ปรับ accept loop sleep `2 → 25 ms`, เพิ่ม `GET /api/logs/export` และปุ่มดาวน์โหลดใน `tools_ui.html`
+- **Adaptive LAN UDP Benchmark (`net_bench.rs`, `control_bridge.rs`, `win_rt.rs`):** ไล่ระดับ `10..200 Mbps` (micro-batching ลบเพดาน `80 µs`), congestion stop, baseline RTT/bufferbloat, `reached_test_ceiling`, `validate_capacity_context` invalidate ค่าเก่าเมื่อเปลี่ยน adapter/IP/peer/TTL, `RCVBUF=4 MB`, 64-bit `seen_bitmap`, `query_link_for_peer()` แยก Ethernet/Wi-Fi/VPN/Virtual + `location_services_denied`, redact SSID ใน `query_windows_net_health()`
+- **Smart ABR / FEC / Protocol (`pulselink-proto`, `screen.rs`):** `PLKS.session_id`, `VKIND_PONG` แยกจาก `take_window_stats()`, wrapping `last_fb_seq` + consume-once (แก้ 1 loss ตัด ABR 8 รอบ), anti-spiral `adaptive_fec_k`, `UdpVideoFecAssembler` restart/duplicate/stale-eviction guards, LAN `measured_capacity_bps()` ceiling, exponential PLI backoff (`pli_suppressed`)
+- **Frame Accounting & Gaming PC Perf (`screen.rs`, `nvenc.rs`, `h264_mf.rs`, `cursor.rs`):** แก้ `capture_deadline()` busy-spin (`120 Hz` 6 ms timeout & Monitor-2 cursor wake), `EnqueueOutcome` post-socket-send accounting, stale P-frame drop `>45 ms`, แก้ `direct_hw` crop+ABR, เก็บ `NvencEncoder.pic_buf` + `SetMultithreadProtected(true)` + คืน `force_idr`, `std::mem::swap` ใน `h264_mf.rs`, cache `D3DCompile` ด้วย `OnceLock`
+- **OBS Receiver & Audio Sync (`screen_zerocopy.rs`, `video_decoder.rs`, `audio.rs`, `pulselink-dsp`, `lib.rs`):** `GpuJitterFifo` วัด jitter deviation, หยุด flush บน normal GOP KF, KF input timeout `>= 80 ms`, retry `MF_E_TRANSFORM_STREAM_CHANGE`, `audio.rs` `SILENT` resampler phase + `BUS_RETURN` peer check/QoS/`Option<u32>`, `ClockDriftAsrc::process_i16_f32`, `JitterFecReceiver` underrun/overrun/resync counters
+- **Persistent Rotating Logs & Dashboard (`video_log.rs`, `server.rs`, `ui/index.html`):** `BufWriter` rotating `3×4 MB`, emit-time `unix_ms`/`mono_ms`/`log_seq`, sub-ms `p50_us`/`p95_us`/`p99_us`, redaction, 5 export endpoints (`sender`, `network`, `audio`, `obs`, `bundle` `.zip` pure-Rust), แสดง `"ยังไม่มีข้อมูล"` เมื่อยังไม่วัด
+
+## `v4.1.6` — 2026-12-29 ([Phase 3.33](docs/phases/3.33-obs-tools-panel-launch-fix.md)) · *Local Build*
+
+- เพิ่ม OBS logging (`log_info`/`log_warn`), แก้ `ObsFrontendAddToolsMenuItemFn` ABI, เพิ่ม `html_served` check + browser fallback Edge → Chrome → `ShellExecuteW` รองรับ `obs64.exe` `RUNASADMIN`
+
 ## `v4.1.5` — 2026-12-29 ([Phase 3.32](docs/phases/3.32-wifi-pacing-and-pli-freeze-fix.md))
 
 - **P0 Network Optimization แก้อาการกระตุกหนักจาก Logs `v4.1.4`:**

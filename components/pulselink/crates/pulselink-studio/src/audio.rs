@@ -960,9 +960,17 @@ fn spawn_loopback_worker(
                             if cap_fmt.sample_rate == SAMPLE_RATE || cap_fmt.sample_rate == 0 {
                                 num_frames as usize
                             } else {
-                                ((num_frames as f64) * (SAMPLE_RATE as f64)
-                                    / (cap_fmt.sample_rate as f64))
-                                    .round() as usize
+                                // Advance fractional phase cleanly on silent packets to avoid drift/clicks on resume.
+                                let step = (cap_fmt.sample_rate as f64) / (SAMPLE_RATE as f64);
+                                let avail = num_frames as f64;
+                                let mut produced = 0usize;
+                                while rs_phase < avail {
+                                    rs_phase += step;
+                                    produced += 1;
+                                }
+                                rs_phase = (rs_phase - avail).max(0.0);
+                                rs_prev = [0.0, 0.0];
+                                produced
                             };
                         temp.clear();
                         temp.resize(out_frames * 2, 0.0);
@@ -2344,7 +2352,8 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
     let mut player: Option<LocalMicMonitor> = None;
     let mut last_player_try = Instant::now() - Duration::from_secs(5);
     let mut last_audio_at = Instant::now() - Duration::from_secs(10);
-    let mut latest_seq: u32 = 0;
+    let mut latest_seq: Option<u32> = None;
+    let mut _qos_guard: Option<pulselink_proto::win_rt::QosFlowGuard> = None;
 
     let mut rx_buf = [0u8; 4096];
     let mut pcm_scratch = Vec::<u8>::with_capacity(4096);
@@ -2355,6 +2364,7 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
     let mut cached_muted = false;
     let mut cached_vol_pct = 85.0f32;
     let mut cached_port = bound_port;
+    let mut cached_peer_ip: Option<std::net::IpAddr> = None;
 
     loop {
         let cur_ver = state.config_version.load(Ordering::Acquire);
@@ -2365,10 +2375,17 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
             cached_muted = c.return_muted;
             cached_vol_pct = c.return_volume_pct;
             cached_port = c.return_port;
+            cached_peer_ip = c.target_ip.trim().parse::<std::net::IpAddr>().ok()
+                .or_else(|| c.obs_bridge_host.trim().parse::<std::net::IpAddr>().ok());
         }
         if cached_port != bound_port || sock.is_none() {
             bound_port = cached_port;
             sock = bind_blocking(bound_port);
+            jitter.reset();
+            latest_seq = None;
+            _qos_guard = sock.as_ref().map(|s| {
+                pulselink_proto::win_rt::QosFlowGuard::attach_udp(s, None, pulselink_proto::win_rt::QosTraffic::Voice)
+            });
             if sock.is_none() {
                 thread::sleep(Duration::from_millis(500));
                 continue;
@@ -2379,6 +2396,7 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
         if player.is_some() && last_audio_at.elapsed() >= Duration::from_secs(2) {
             player = None;
             jitter.reset();
+            latest_seq = None;
             state.return_active.store(false, Ordering::Relaxed);
             SharedState::set_f32(&state.return_peak_bits, 0.0);
         }
@@ -2391,6 +2409,12 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
 
         match s.recv_from(&mut rx_buf) {
             Ok((n, src)) if n >= HEADER_SIZE => {
+                // Reject unsolicited LAN audio when Streaming PC IP is explicitly configured.
+                if let Some(exp) = cached_peer_ip {
+                    if src.ip() != exp && !src.ip().is_loopback() {
+                        continue;
+                    }
+                }
                 if let Some((_req_bus, _flags, ts_us)) = decode_hello_with_flags(&rx_buf[..n]) {
                     let pong = encode_pong(BUS_RETURN, ts_us);
                     let _ = s.send_to(&pong, src);
@@ -2408,8 +2432,9 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
 
                 let payload = &rx_buf[HEADER_SIZE..n];
                 if hdr.flags == FLAG_PCM || hdr.flags == pulselink_proto::FLAG_XOR_PARITY {
-                    if seq_is_newer(hdr.seq, Some(latest_seq)) || hdr.seq < 16 && latest_seq > 1000 {
-                        latest_seq = hdr.seq;
+                    let restart = matches!(latest_seq, Some(prev) if hdr.seq < 16 && prev > 16);
+                    if latest_seq.is_none() || seq_is_newer(hdr.seq, latest_seq) || restart {
+                        latest_seq = Some(hdr.seq);
                     }
                     if hdr.flags == FLAG_PCM {
                         state.return_packets_recv.fetch_add(1, Ordering::Relaxed);
@@ -2418,8 +2443,9 @@ fn run_audio_return_loop(state: Arc<SharedState>) {
                     }
                 }
                 jitter.push_packet(hdr, payload);
+                let lseq = latest_seq.unwrap_or(hdr.seq);
 
-                while let Some(ch) = pop_ready_return_frame(&mut jitter, latest_seq, &mut pcm_scratch) {
+                while let Some(ch) = pop_ready_return_frame(&mut jitter, lseq, &mut pcm_scratch) {
                     let gain = if cached_muted {
                         0.0
                     } else {

@@ -84,3 +84,7 @@
 [3.31 ปล่อย `v4.1.4` & คู่มือแยกเครื่องพร้อมรูปภาพ](3.31-release-4.1.4-and-setup-guides.md) — **Released `v4.1.4`** (167 tests, libobs 4/4, 6 assets verified, 20 screenshots, 26 links OK · รอติดตั้งจริงและทดสอบเกม 15 นาทีสองเครื่อง)
 
 [3.32 P0 Network Optimization (`v4.1.5`)](3.32-wifi-pacing-and-pli-freeze-fix.md) — **Released `v4.1.5`** (`2780bf6`, 6 assets verified, local OBS DLL updated `d9a9c241...`, 173 tests, `libobs 33.0.3` 4/4 · รออัปเดตเครื่องเกมและทดสอบ 15 นาทีสองเครื่องจริง)
+
+[3.33 แก้ไข `Tools → PulseLune Settings` เปิดไม่ขึ้นใน OBS (`v4.1.6`)](3.33-obs-tools-panel-launch-fix.md) — `implemented / tested / installed locally` (174 tests, 0 warnings, `libobs 33.0.3` 4/4 `v4.1.6`, ล้างและติดตั้ง DLL ใหม่สะอาด `a59fdcf4...` · พบ bug wrong-window focus ใน OBS log จริง → แก้ต่อใน `3.34`)
+
+[3.34 ยกระดับ PulseLune Studio สู่ Production Dual-PC (`v4.1.7`)](3.34-production-dual-pc-hardening.md) — `implemented / tested in local / installer built` (`177 tests`, `0 warnings`, `libobs 33.0.3` 4/4 `v4.1.7`, `test-stream-smoothness.py` PASS, live `/api/net/metrics` + `.zip` bundle PASS, Setup `02bd2d917d...`, OBS Profile `Untitled` → `60 FPS` · รอติดตั้ง Admin 2 เครื่อง + ทดสอบ 15 นาทีจริง)

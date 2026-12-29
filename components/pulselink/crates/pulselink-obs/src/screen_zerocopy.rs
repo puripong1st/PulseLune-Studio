@@ -82,6 +82,7 @@ struct GpuJitterFifo {
     jitter_count: usize,
     jitter_idx: usize,
     last_arrival_ns: Option<u64>,
+    last_delta_ns: Option<u64>,
     current_delay_ns: u64,
 }
 
@@ -94,6 +95,7 @@ impl GpuJitterFifo {
             jitter_count: 0,
             jitter_idx: 0,
             last_arrival_ns: None,
+            last_delta_ns: None,
             current_delay_ns: MIN_SMOOTH_DELAY_NS,
         }
     }
@@ -102,6 +104,7 @@ impl GpuJitterFifo {
         self.fifo.clear();
         self.latched = None;
         self.last_arrival_ns = None;
+        self.last_delta_ns = None;
     }
 
     fn reserved_mask(&self) -> u32 {
@@ -122,12 +125,17 @@ impl GpuJitterFifo {
     fn push(&mut self, frame: GpuSlotFrame) -> u32 {
         if let Some(prev) = self.last_arrival_ns {
             let delta = frame.arrival_ns.saturating_sub(prev);
+            // Measure inter-arrival JITTER deviation, not raw frame period (which falsely added 16-20 ms on clean LAN!).
             if delta > 0 && delta <= 50_000_000 {
-                self.jitter_ns[self.jitter_idx] = delta;
-                self.jitter_idx = (self.jitter_idx + 1) % JITTER_WINDOW;
-                if self.jitter_count < JITTER_WINDOW {
-                    self.jitter_count += 1;
+                if let Some(prev_d) = self.last_delta_ns {
+                    let jitter = delta.abs_diff(prev_d);
+                    self.jitter_ns[self.jitter_idx] = jitter;
+                    self.jitter_idx = (self.jitter_idx + 1) % JITTER_WINDOW;
+                    if self.jitter_count < JITTER_WINDOW {
+                        self.jitter_count += 1;
+                    }
                 }
+                self.last_delta_ns = Some(delta);
             }
         }
         self.last_arrival_ns = Some(frame.arrival_ns);
@@ -252,7 +260,8 @@ fn push_decode_packet(
 ) -> bool {
     let mut overflow = false;
     if let Ok(mut q) = q_pair.0.lock() {
-        if is_kf && !q.items.is_empty() {
+        // On a normal GOP keyframe, drop stale queued pre-KF frames without forcing decoder flush!
+        if is_kf && q.items.len() >= 2 {
             while let Some(old) = q.items.pop_front() {
                 if q.free_bufs.len() < 8 {
                     let mut b = old.payload;
@@ -260,7 +269,6 @@ fn push_decode_packet(
                     q.free_bufs.push(b);
                 }
             }
-            q.clear_signal = true;
         }
         if q.items.len() >= 6 {
             // Bounded 6-slot queue prevents decode backlog while tolerating Wi-Fi bursts without IDR freezes!
@@ -609,6 +617,7 @@ fn run_rx_thread(
                 decode_queue_delay_us: qdelay_us,
                 echo_ts_us: echo_ts_us.unwrap_or(0),
                 seq: *seq,
+                session_id: 0,
             };
             let _ = usock.send_to(&pkt.encode(), ctrl_addr);
             shared.metrics.loss_ppm.store(loss_ppm, Ordering::Relaxed);
@@ -669,26 +678,15 @@ fn run_rx_thread(
                         Ok((n, src)) if src.ip() == sock_addr.ip() && n >= pulselink_proto::VIDEO_CTRL_SIZE && udp_pkt_buf[0..4] == pulselink_proto::MAGIC_VIDEO_CTRL => {
                             if let Some(ctrl) = VideoCtrlPacket::decode(&udp_pkt_buf[..n]) {
                                 if ctrl.kind == VKIND_PING {
-                                    // Echo Sender ping timestamp immediately via PLKS for exact live video RTT.
-                                    let dt = last_stats_sent.elapsed().as_secs_f64();
-                                    send_stats(
-                                        usock,
-                                        ctrl_addr,
-                                        &mut udp_asm,
-                                        &mut stats_seq,
-                                        dt,
-                                        stats_win_bytes,
-                                        stats_win_frames,
-                                        jitter_us_est as u32,
-                                        pending_pli_reason,
-                                        Some(ctrl.ts_us),
-                                    );
-                                    if dt >= 0.25 {
-                                        last_stats_sent = Instant::now();
-                                        stats_win_bytes = 0;
-                                        stats_win_frames = 0;
-                                        pending_pli_reason = PLI_REASON_NONE;
-                                    }
+                                    // Reply with lightweight VKIND_PONG without calling take_window_stats(),
+                                    // preserving exact 250 ms PLKS loss/bitrate accounting!
+                                    let pong = VideoCtrlPacket {
+                                        kind: pulselink_proto::VKIND_PONG,
+                                        flags: 0,
+                                        last_frame_id: 0,
+                                        ts_us: ctrl.ts_us,
+                                    };
+                                    let _ = usock.send_to(&pong.encode(), ctrl_addr);
                                 }
                             }
                         }
@@ -710,11 +708,15 @@ fn run_rx_thread(
                                     }
                                     if let Some(prev) = last_rx_inst {
                                         let gap = now_pkt.duration_since(prev).as_micros() as f64;
-                                        if let Some(pg) = last_frame_gap_us {
-                                            let d = (gap - pg).abs().min(50_000.0);
-                                            jitter_us_est += (d - jitter_us_est) / 16.0;
+                                        // Ignore VFR/static-desktop pauses > 2x nominal frame interval so they aren't misreported as jitter.
+                                        let nom_us = 1_000_000.0 / (done.fps.max(1) as f64);
+                                        if gap <= nom_us * 2.5 {
+                                            if let Some(pg) = last_frame_gap_us {
+                                                let d = (gap - pg).abs().min(50_000.0);
+                                                jitter_us_est += (d - jitter_us_est) / 16.0;
+                                            }
+                                            last_frame_gap_us = Some(gap);
                                         }
-                                        last_frame_gap_us = Some(gap);
                                     }
                                     last_rx_inst = Some(now_pkt);
                                     let next_tmp = pop_free_buf(&q_pair);

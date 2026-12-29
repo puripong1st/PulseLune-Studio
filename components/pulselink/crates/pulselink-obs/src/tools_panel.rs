@@ -114,6 +114,8 @@ fn random_hex_token() -> String {
 
 struct PanelState {
     stop: AtomicBool,
+    html_served: AtomicBool,
+    launching: AtomicBool,
     port: AtomicU16,
     last_ping_ms: AtomicU64,
     close_requested_ms: AtomicU64,
@@ -179,38 +181,59 @@ fn panel_slot() -> &'static Mutex<Option<Arc<PanelState>>> {
 /// Starts the on-demand loopback UI server (if not running) and opens the Obsidian Control Center window.
 pub fn open_panel() {
     updater::check_for_updates_if_stale();
-    let url = {
+    let (panel, url, reuse_existing) = {
         let mut slot = panel_slot().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref st) = *slot {
             if !st.stop.load(Ordering::Acquire) {
                 st.last_ping_ms.store(telemetry::uptime_ms().max(1), Ordering::Relaxed);
                 st.close_requested_ms.store(0, Ordering::Relaxed);
-                format!("http://127.0.0.1:{}/", st.port.load(Ordering::Acquire))
+                let url = format!("http://127.0.0.1:{}/", st.port.load(Ordering::Acquire));
+                let served = st.html_served.load(Ordering::Acquire);
+                (st.clone(), url, served)
             } else {
                 *slot = None;
                 match spawn_server() {
                     Ok((st, port)) => {
-                        *slot = Some(st);
-                        format!("http://127.0.0.1:{port}/")
+                        *slot = Some(st.clone());
+                        (st, format!("http://127.0.0.1:{port}/"), false)
                     }
-                    Err(_) => return,
+                    Err(e) => {
+                        crate::log_warn(&format!("Tools panel server failed to start: {e}"));
+                        return;
+                    }
                 }
             }
         } else {
             match spawn_server() {
                 Ok((st, port)) => {
-                    *slot = Some(st);
-                    format!("http://127.0.0.1:{port}/")
+                    *slot = Some(st.clone());
+                    (st, format!("http://127.0.0.1:{port}/"), false)
                 }
-                Err(_) => return,
+                Err(e) => {
+                    crate::log_warn(&format!("Tools panel server failed to start: {e}"));
+                    return;
+                }
             }
         }
     };
-    if let Some(child) = launch_app_window(&url) {
-        if let Some(st) = panel_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            *st.app.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-        }
+    crate::log_info(&format!("Tools panel server ready at {url}"));
+    // Avoid double-click race launching duplicate browser windows.
+    if panel
+        .launching
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
     }
+    if !reuse_existing {
+        panel.html_served.store(false, Ordering::Release);
+    }
+    thread::spawn(move || {
+        if let Some(child) = launch_app_window(&url, &panel, reuse_existing) {
+            *panel.app.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+        }
+        panel.launching.store(false, Ordering::Release);
+    });
 }
 
 // A dedicated app-mode page holds one authenticated request. The cloned socket
@@ -276,6 +299,8 @@ fn spawn_server() -> Result<(Arc<PanelState>, u16), String> {
     }
     let st = Arc::new(PanelState {
         stop: AtomicBool::new(false),
+        html_served: AtomicBool::new(false),
+        launching: AtomicBool::new(false),
         port: AtomicU16::new(port),
         last_ping_ms: AtomicU64::new(telemetry::uptime_ms().max(1)),
         close_requested_ms: AtomicU64::new(0),
@@ -318,7 +343,7 @@ fn server_loop(listener: TcpListener, st: Arc<PanelState>) {
                 thread::spawn(move || handle_client(stream, &st_c));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(2));
+                thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
                 thread::sleep(Duration::from_millis(120));
@@ -384,12 +409,12 @@ fn apply_app_window_icon_once() {
 
 fn focus_existing_panel_window() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        FindWindowW, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
     let title: Vec<u16> = PANEL_WINDOW_TITLE.encode_utf16().collect();
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if hwnd != 0 {
+        if hwnd != 0 && (IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) != 0) {
             ShowWindow(hwnd, SW_RESTORE);
             SetForegroundWindow(hwnd);
             return true;
@@ -398,8 +423,50 @@ fn focus_existing_panel_window() -> bool {
     false
 }
 
-fn launch_app_window(url: &str) -> Option<std::process::Child> {
-    if focus_existing_panel_window() {
+fn should_try_next_browser(html_served: bool, exited_code: Option<i32>, waited_ms: u64) -> bool {
+    if html_served {
+        return false;
+    }
+    match exited_code {
+        Some(code) if code != 0 => true,
+        // Elevated Edge may de-elevate and exit stub PID with 0 while real window loads.
+        Some(_) => waited_ms >= 2_000,
+        None => waited_ms >= 3_500,
+    }
+}
+
+fn open_with_shell_execute(url: &str) -> bool {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let wurl: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    let rc = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            wurl.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    rc > 32
+}
+
+fn launch_app_window(url: &str, st: &Arc<PanelState>, reuse_existing: bool) -> Option<std::process::Child> {
+    // Only focus an existing window when THIS active server instance already served its HTML;
+    // otherwise a stale/hidden window from a prior session with an old port/token blocks launch!
+    if reuse_existing && focus_existing_panel_window() {
+        crate::log_info("Focused existing PulseLune Settings window");
         return None;
     }
     let profile_dir = std::env::var("LOCALAPPDATA")
@@ -416,31 +483,68 @@ fn launch_app_window(url: &str) -> Option<std::process::Child> {
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     ];
     for exe in candidates {
-        if Path::new(exe).is_file() {
-            let arg_app = format!("--app={url}#obs-shell");
-            if let Ok(child) = Command::new(exe)
-                .args([
-                    arg_app.as_str(),
-                    "--window-size=1140,800",
-                    profile_arg.as_str(),
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-extensions",
-                    "--disable-background-mode",
-                    "--disable-background-networking",
-                    "--disable-component-update",
-                    "--disable-sync",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-            {
+        if !Path::new(exe).is_file() {
+            continue;
+        }
+        let arg_app = format!("--app={url}#obs-shell");
+        match Command::new(exe)
+            .args([
+                arg_app.as_str(),
+                "--window-size=1140,800",
+                profile_arg.as_str(),
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-background-mode",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-sync",
+            ])
+            .spawn()
+        {
+            Ok(mut child) => {
+                crate::log_info(&format!("Launched Tools UI via {exe} (pid={})", child.id()));
                 apply_app_window_icon_once();
-                return Some(child);
+                let mut waited_ms = 0u64;
+                loop {
+                    if st.stop.load(Ordering::Acquire) {
+                        return Some(child);
+                    }
+                    if st.html_served.load(Ordering::Acquire) {
+                        return Some(child);
+                    }
+                    let exited_code = match child.try_wait() {
+                        Ok(Some(status)) => Some(status.code().unwrap_or(-1)),
+                        _ => None,
+                    };
+                    if should_try_next_browser(false, exited_code, waited_ms) {
+                        crate::log_warn(&format!(
+                            "Tools UI browser did not connect ({exe}, exit={exited_code:?}, waited={waited_ms}ms); trying fallback"
+                        ));
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                    waited_ms += 100;
+                }
+            }
+            Err(e) => {
+                crate::log_warn(&format!("Failed to launch {exe}: {e}"));
             }
         }
     }
-    // Fallback to user default browser (one-shot on explicit user click).
-    let _ = Command::new("cmd.exe").args(["/c", "start", "", url]).creation_flags(CREATE_NO_WINDOW).spawn();
+    if open_with_shell_execute(url) {
+        crate::log_info("Opened Tools UI via ShellExecuteW default browser fallback");
+        return None;
+    }
+    // Last-resort fallback (one-shot on explicit user click).
+    match Command::new("cmd.exe")
+        .args(["/c", "start", "", url])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(_) => crate::log_info("Opened Tools UI via cmd start fallback"),
+        Err(e) => crate::log_warn(&format!("All Tools UI launch methods failed: {e}")),
+    }
     None
 }
 
@@ -615,6 +719,9 @@ fn handle_single_request(
             "/" => {
                 st.last_ping_ms.store(telemetry::uptime_ms().max(1), Ordering::Relaxed);
                 st.close_requested_ms.store(0, Ordering::Relaxed);
+                if !st.html_served.swap(true, Ordering::AcqRel) {
+                    crate::log_info("Tools UI page loaded");
+                }
                 let html = UI_HTML.replace("__PL_TOKEN__", &st.token);
                 send_resp(stream, "200 OK", "text/html; charset=utf-8", html.as_bytes(), keep_alive);
                 return keep_alive;
@@ -853,6 +960,15 @@ fn handle_single_request(
         ("GET", "/api/timeline") => {
             send_json(stream, "200 OK", json!({"ok": true, "json": telemetry::export_timeline_json()}), keep_alive);
         }
+        ("GET", "/api/logs/export") => {
+            let bundle = crate::control_bridge::export_obs_receiver_logs_json();
+            let bytes = serde_json::to_vec_pretty(&bundle).unwrap_or_default();
+            let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=PulseLune-OBS-Receiver.json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n";
+            let full = format!("{hdr}Content-Length: {}\r\n\r\n", bytes.len());
+            let _ = stream.write_all(full.as_bytes());
+            let _ = stream.write_all(&bytes);
+            return false;
+        }
         ("POST", "/api/history/toggle") => {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
                 if let Some(b) = v["enabled"].as_bool() {
@@ -960,6 +1076,16 @@ mod tests {
     }
 
     #[test]
+    fn browser_fallback_handles_elevated_stub_exit_and_served_state() {
+        assert!(!should_try_next_browser(true, Some(1), 5000));
+        assert!(should_try_next_browser(false, Some(1), 0));
+        assert!(!should_try_next_browser(false, Some(0), 500));
+        assert!(should_try_next_browser(false, Some(0), 2000));
+        assert!(!should_try_next_browser(false, None, 1500));
+        assert!(should_try_next_browser(false, None, 3500));
+    }
+
+    #[test]
     fn on_demand_panel_enforces_token_and_closes_cleanly() {
         // Bind strictly on loopback ephemeral port inside test (zero browser popup).
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -967,6 +1093,8 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let st = Arc::new(PanelState {
             stop: AtomicBool::new(false),
+            html_served: AtomicBool::new(false),
+            launching: AtomicBool::new(false),
             port: AtomicU16::new(port),
             last_ping_ms: AtomicU64::new(telemetry::uptime_ms().max(1)),
             close_requested_ms: AtomicU64::new(0),
@@ -1000,6 +1128,7 @@ mod tests {
             &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
         );
         assert!(r_html.starts_with("HTTP/1.1 200") && r_html.contains("deadbeef01234567"), "HTML token injection failed");
+        assert!(st.html_served.load(Ordering::Acquire), "html_served flag must be set on GET /");
 
         let denied = raw_http(port, &format!(
             "GET /api/panel/lifecycle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"

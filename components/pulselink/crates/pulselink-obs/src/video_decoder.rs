@@ -830,7 +830,9 @@ impl MfVideoDecoder {
                 fed = true;
             }
             let mut got_buf: Option<IMFMediaBuffer> = None;
-            let wait_ms = (1000u64 / self.fps_hint.max(1) as u64).clamp(6, 20);
+            let base_wait_ms = (1000u64 / self.fps_hint.max(1) as u64).clamp(6, 20);
+            // Give keyframes enough headroom for Intel QSV/D3D11VA IDR re-prime after flush/reset.
+            let wait_ms = if is_keyframe { base_wait_ms.max(80) } else { base_wait_ms };
             let deadline = Instant::now() + Duration::from_millis(wait_ms);
             let mut spins = 0u32;
             while Instant::now() < deadline {
@@ -878,6 +880,9 @@ impl MfVideoDecoder {
                     }
                     Err(e) => return Err(format!("GetEvent: {e}")),
                 }
+            }
+            if !fed {
+                return Err("decoder_input_timeout".into());
             }
             got_buf
         } else {
@@ -1015,10 +1020,18 @@ impl MfVideoDecoder {
                 }
                 if e.code() == MF_E_TRANSFORM_STREAM_CHANGE {
                     self.renegotiate_output();
+                    return self.pull_one_output_retry(1);
                 }
                 Ok(None)
             }
         }
+    }
+
+    unsafe fn pull_one_output_retry(&mut self, depth: u8) -> Result<Option<IMFMediaBuffer>, String> {
+        if depth > 2 {
+            return Ok(None);
+        }
+        self.pull_one_output()
     }
 
     unsafe fn drain_outputs(&mut self) -> Result<Option<IMFMediaBuffer>, String> {

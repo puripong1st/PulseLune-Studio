@@ -633,6 +633,9 @@ pub struct JitterFecReceiver {
     pub packets_received: u64,
     pub packets_recovered: u64,
     pub packets_lost: u64,
+    pub underruns: u64,
+    pub overruns: u64,
+    pub resync_count: u64,
     // RFC 3550 smoothed inter-arrival jitter (microseconds)
     prev_transit_us: Option<i64>,
     jitter_us: f64,
@@ -680,6 +683,9 @@ impl JitterFecReceiver {
             packets_received: 0,
             packets_recovered: 0,
             packets_lost: 0,
+            underruns: 0,
+            overruns: 0,
+            resync_count: 0,
             prev_transit_us: None,
             jitter_us: 0.0,
         }
@@ -779,8 +785,11 @@ impl JitterFecReceiver {
                 Some(play) => {
                     let ahead = hdr.seq.wrapping_sub(play) as i32;
                     if ahead < -40 || ahead > 60 {
+                        self.resync_count += 1;
                         self.next_play_seq = Some(hdr.seq);
                     } else if ahead > self.max_delay_frames as i32 {
+                        let skipped = (ahead - self.target_delay_frames as i32).max(0) as u64;
+                        self.overruns += skipped;
                         self.next_play_seq = Some(hdr.seq.wrapping_sub(self.target_delay_frames));
                     }
                 }
@@ -871,6 +880,7 @@ impl JitterFecReceiver {
         let play = self.next_play_seq?;
         let ahead = latest_rx_seq.wrapping_sub(play) as i32;
         if ahead < self.target_delay_frames as i32 {
+            self.underruns += 1;
             return None;
         }
         let idx = (play as usize) & 63;
@@ -897,6 +907,21 @@ impl JitterFecReceiver {
             }
             None => 0,
         }
+    }
+
+    #[inline]
+    pub fn target_delay_frames(&self) -> u32 {
+        self.target_delay_frames
+    }
+
+    #[inline]
+    pub fn frame_ms(&self) -> u32 {
+        self.frame_ms
+    }
+
+    #[inline]
+    pub fn buffer_fill_ms(&self, latest_rx_seq: u32) -> f32 {
+        (self.buffered_frames(latest_rx_seq) * self.frame_ms) as f32
     }
 
     #[inline]
@@ -946,6 +971,7 @@ pub const VKIND_HELLO: u8 = 1;
 pub const VKIND_PLI: u8 = 2;
 pub const VKIND_BYE: u8 = 3;
 pub const VKIND_PING: u8 = 4;
+pub const VKIND_PONG: u8 = 5;
 
 pub const PLI_REASON_NONE: u8 = 0;
 pub const PLI_REASON_SHARD_LOSS: u8 = 1;
@@ -993,6 +1019,8 @@ pub struct ReceiverFeedbackPacket {
     pub decode_queue_delay_us: u32,
     pub echo_ts_us: u32,
     pub seq: u32,
+    /// Optional stream session identifier (bytes `60..64`; `0` = legacy peer).
+    pub session_id: u32,
 }
 
 impl ReceiverFeedbackPacket {
@@ -1006,7 +1034,7 @@ impl ReceiverFeedbackPacket {
         b[8..12].copy_from_slice(&self.rx_kbps.to_le_bytes());
         b[12..14].copy_from_slice(&self.rx_fps_x10.to_le_bytes());
         b[14..16].copy_from_slice(&self.decode_fps_x10.to_le_bytes());
-        b[16..20].copy_from_slice(&self.loss_ppm.to_le_bytes());
+        b[16..20].copy_from_slice(&self.loss_ppm.min(1_000_000).to_le_bytes());
         b[20..24].copy_from_slice(&self.burst_loss.to_le_bytes());
         b[24..28].copy_from_slice(&self.ooo_packets.to_le_bytes());
         b[28..32].copy_from_slice(&self.jitter_us.to_le_bytes());
@@ -1017,6 +1045,7 @@ impl ReceiverFeedbackPacket {
         b[48..52].copy_from_slice(&self.decode_queue_delay_us.to_le_bytes());
         b[52..56].copy_from_slice(&self.echo_ts_us.to_le_bytes());
         b[56..60].copy_from_slice(&self.seq.to_le_bytes());
+        b[60..64].copy_from_slice(&self.session_id.to_le_bytes());
         b
     }
 
@@ -1027,13 +1056,17 @@ impl ReceiverFeedbackPacket {
         }
         let u32_at = |i: usize| u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]);
         let u16_at = |i: usize| u16::from_le_bytes([buf[i], buf[i + 1]]);
+        let loss_ppm = u32_at(16);
+        if loss_ppm > 1_000_000 {
+            return None;
+        }
         Some(Self {
             pli_reason: buf[5],
             flags: u16_at(6),
             rx_kbps: u32_at(8),
             rx_fps_x10: u16_at(12),
             decode_fps_x10: u16_at(14),
-            loss_ppm: u32_at(16),
+            loss_ppm,
             burst_loss: u32_at(20),
             ooo_packets: u32_at(24),
             jitter_us: u32_at(28),
@@ -1044,6 +1077,7 @@ impl ReceiverFeedbackPacket {
             decode_queue_delay_us: u32_at(48),
             echo_ts_us: u32_at(52),
             seq: u32_at(56),
+            session_id: u32_at(60),
         })
     }
 
@@ -1086,9 +1120,13 @@ impl NetBenchHeader {
         if !matches!(kind, BENCH_KIND_DATA | BENCH_KIND_PING | BENCH_KIND_PONG | BENCH_KIND_END) {
             return None;
         }
+        let payload_len = u16::from_le_bytes([buf[6], buf[7]]);
+        if kind == BENCH_KIND_DATA && buf.len() < NET_BENCH_HEADER_SIZE + payload_len as usize {
+            return None;
+        }
         Some(Self {
             kind,
-            payload_len: u16::from_le_bytes([buf[6], buf[7]]),
+            payload_len,
             session_id: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
             seq: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
             ts_us: u64::from_le_bytes([
@@ -1103,17 +1141,23 @@ impl NetBenchHeader {
 /// avoid ramping FEC down unless loss is genuinely high, preventing FEC amplification spirals.
 #[inline]
 pub fn adaptive_fec_k(any_wifi: bool, loss_pct: f32, burst_loss: u32, congested: bool) -> u8 {
+    let loss = if loss_pct.is_finite() && loss_pct > 0.0 {
+        loss_pct
+    } else {
+        0.0
+    };
     if any_wifi {
-        if loss_pct >= 1.5 || burst_loss >= 2 {
+        // Under active congestion without severe loss, hold k=8 to avoid an FEC amplification spiral.
+        if loss >= 1.5 || (!congested && burst_loss >= 2) || burst_loss >= 4 {
             4
-        } else if loss_pct >= 0.25 {
-            if congested && loss_pct < 0.8 { 8 } else { 6 }
+        } else if loss >= 0.25 {
+            if congested && loss < 0.8 { 8 } else { 6 }
         } else {
             8
         }
-    } else if loss_pct >= 1.5 || burst_loss >= 3 {
+    } else if loss >= 1.5 || (!congested && burst_loss >= 3) || burst_loss >= 5 {
         4
-    } else if loss_pct >= 0.25 || burst_loss >= 2 {
+    } else if loss >= 0.25 || burst_loss >= 2 {
         8
     } else {
         16
@@ -1272,7 +1316,7 @@ impl VideoCtrlPacket {
             return None;
         }
         let kind = buf[4];
-        if !matches!(kind, VKIND_HELLO | VKIND_PLI | VKIND_BYE | VKIND_PING) {
+        if !matches!(kind, VKIND_HELLO | VKIND_PLI | VKIND_BYE | VKIND_PING | VKIND_PONG) {
             return None;
         }
         Some(Self {
@@ -1534,6 +1578,8 @@ pub struct UdpVideoFecAssembler {
     win_fec_recovered: u32,
     win_unrecoverable: u32,
     win_burst_loss: u32,
+    win_frames_completed: u32,
+    win_frame_gaps: u32,
     win_pli_reason: u8,
     pub needs_pli: bool,
 }
@@ -1547,6 +1593,8 @@ pub struct FecWindowStats {
     pub unrecoverable: u32,
     pub max_burst_loss: u32,
     pub incomplete_frames: u32,
+    pub frames_completed: u32,
+    pub frame_gaps: u32,
     pub pli_reason: u8,
 }
 
@@ -1784,6 +1832,8 @@ impl UdpVideoFecAssembler {
             win_fec_recovered: 0,
             win_unrecoverable: 0,
             win_burst_loss: 0,
+            win_frames_completed: 0,
+            win_frame_gaps: 0,
             win_pli_reason: PLI_REASON_NONE,
             needs_pli: false,
         }
@@ -1793,8 +1843,8 @@ impl UdpVideoFecAssembler {
         self.frames.len() as u32
     }
 
-    pub fn take_window_stats(&mut self) -> FecWindowStats {
-        let s = FecWindowStats {
+    pub fn peek_window_stats(&self) -> FecWindowStats {
+        FecWindowStats {
             shards_rx: self.win_shards_rx,
             shards_lost: self.win_shards_lost,
             shards_ooo: self.win_shards_ooo,
@@ -1802,14 +1852,22 @@ impl UdpVideoFecAssembler {
             unrecoverable: self.win_unrecoverable,
             max_burst_loss: self.win_burst_loss,
             incomplete_frames: self.frames.len() as u32,
+            frames_completed: self.win_frames_completed,
+            frame_gaps: self.win_frame_gaps,
             pli_reason: self.win_pli_reason,
-        };
+        }
+    }
+
+    pub fn take_window_stats(&mut self) -> FecWindowStats {
+        let s = self.peek_window_stats();
         self.win_shards_rx = 0;
         self.win_shards_lost = 0;
         self.win_shards_ooo = 0;
         self.win_fec_recovered = 0;
         self.win_unrecoverable = 0;
         self.win_burst_loss = 0;
+        self.win_frames_completed = 0;
+        self.win_frame_gaps = 0;
         self.win_pli_reason = PLI_REASON_NONE;
         s
     }
@@ -1843,6 +1901,8 @@ impl UdpVideoFecAssembler {
         self.last_completed_id = None;
         self.last_seen_frame_id = None;
         self.last_seen_shard_idx = 0;
+        let _ = self.take_window_stats();
+        self.needs_pli = false;
     }
 
     /// Expire stalled incomplete frames (e.g. static screen after a double-loss) and flag PLI.
@@ -1878,7 +1938,15 @@ impl UdpVideoFecAssembler {
             let diff = hdr.frame_id.wrapping_sub(last) as i32;
             // Allow genuine sender restart (frame_id restarts near 1); block all other old/reordered shards.
             let restart = hdr.frame_id < 16 && last > 1000;
-            if diff <= 0 && !restart {
+            if restart {
+                self.last_completed_id = None;
+                self.last_seen_frame_id = None;
+                self.last_seen_shard_idx = 0;
+                for f in &mut self.frames {
+                    f.recycle_into(&mut self.shard_pool);
+                }
+                self.frames.clear();
+            } else if diff <= 0 {
                 return None;
             }
         }
@@ -1886,23 +1954,19 @@ impl UdpVideoFecAssembler {
         // Control/privacy-muted empty frame completes immediately.
         if hdr.data_shards == 0 && !hdr.is_parity() {
             out_payload.clear();
-            let before = self.frames.len();
-            let pool = &mut self.shard_pool;
-            self.frames.retain_mut(|f| {
-                if (f.frame_id.wrapping_sub(hdr.frame_id) as i32) > 0 {
-                    true
+            let mut i = 0;
+            while i < self.frames.len() {
+                if (self.frames[i].frame_id.wrapping_sub(hdr.frame_id) as i32) > 0 {
+                    i += 1;
                 } else {
-                    f.recycle_into(pool);
-                    false
+                    let mut old = self.frames.swap_remove(i);
+                    self.note_dropped_frame(&old, PLI_REASON_STALE_TIMEOUT);
+                    old.recycle_into(&mut self.shard_pool);
                 }
-            });
-            let dropped = before.saturating_sub(self.frames.len());
-            if dropped > 0 {
-                self.frames_dropped += dropped as u64;
-                self.needs_pli = true;
             }
             self.last_completed_id = Some(hdr.frame_id);
             self.frames_completed += 1;
+            self.win_frames_completed = self.win_frames_completed.saturating_add(1);
             return Some(CompletedVideoFrame {
                 frame_id: hdr.frame_id,
                 cam_flags: vshard_flags_to_cam(hdr.flags),
@@ -1910,24 +1974,6 @@ impl UdpVideoFecAssembler {
                 height: hdr.height,
                 fps: hdr.fps,
             });
-        }
-
-        self.shards_received += 1;
-        self.win_shards_rx = self.win_shards_rx.saturating_add(1);
-        if let Some(prev_fid) = self.last_seen_frame_id {
-            let fdiff = hdr.frame_id.wrapping_sub(prev_fid) as i32;
-            if fdiff < 0 || (fdiff == 0 && !hdr.is_parity() && hdr.shard_idx < self.last_seen_shard_idx) {
-                self.shards_ooo += 1;
-                self.win_shards_ooo = self.win_shards_ooo.saturating_add(1);
-            } else if fdiff > 0 {
-                self.last_seen_frame_id = Some(hdr.frame_id);
-                self.last_seen_shard_idx = if hdr.is_parity() { 0 } else { hdr.shard_idx };
-            } else if !hdr.is_parity() {
-                self.last_seen_shard_idx = hdr.shard_idx;
-            }
-        } else {
-            self.last_seen_frame_id = Some(hdr.frame_id);
-            self.last_seen_shard_idx = if hdr.is_parity() { 0 } else { hdr.shard_idx };
         }
 
         // Guard memory against malicious/corrupted shard_total (8192 * 1392 ~= 11.4 MB max frame)
@@ -1952,12 +1998,18 @@ impl UdpVideoFecAssembler {
             }
             None => {
                 if self.frames.len() >= 3 {
-                    if let Some((min_i, _)) = self
+                    // Reject delayed shards older than every live in-flight frame so they cannot
+                    // evict newer frames or double-count losses.
+                    let min_pos = self
                         .frames
                         .iter()
                         .enumerate()
                         .min_by_key(|(_, f)| f.frame_id.wrapping_sub(hdr.frame_id) as i32)
-                    {
+                        .map(|(idx, f)| (idx, hdr.frame_id.wrapping_sub(f.frame_id) as i32));
+                    if let Some((min_i, diff_vs_oldest)) = min_pos {
+                        if diff_vs_oldest <= 0 {
+                            return None;
+                        }
                         let mut old = self.frames.remove(min_i);
                         self.note_dropped_frame(&old, PLI_REASON_SHARD_LOSS);
                         old.recycle_into(&mut self.shard_pool);
@@ -1967,6 +2019,33 @@ impl UdpVideoFecAssembler {
                 self.frames.len() - 1
             }
         };
+
+        let is_duplicate = if hdr.is_parity() {
+            let g = hdr.shard_idx as usize;
+            g < self.frames[pos].parity.len() && self.frames[pos].parity[g].is_some()
+        } else {
+            let si = hdr.shard_idx as usize;
+            si < self.frames[pos].data_shards && self.frames[pos].data[si].is_some()
+        };
+        if !is_duplicate {
+            self.shards_received += 1;
+            self.win_shards_rx = self.win_shards_rx.saturating_add(1);
+            if let Some(prev_fid) = self.last_seen_frame_id {
+                let fdiff = hdr.frame_id.wrapping_sub(prev_fid) as i32;
+                if fdiff < 0 || (fdiff == 0 && !hdr.is_parity() && hdr.shard_idx < self.last_seen_shard_idx) {
+                    self.shards_ooo += 1;
+                    self.win_shards_ooo = self.win_shards_ooo.saturating_add(1);
+                } else if fdiff > 0 {
+                    self.last_seen_frame_id = Some(hdr.frame_id);
+                    self.last_seen_shard_idx = if hdr.is_parity() { 0 } else { hdr.shard_idx };
+                } else if !hdr.is_parity() {
+                    self.last_seen_shard_idx = hdr.shard_idx;
+                }
+            } else {
+                self.last_seen_frame_id = Some(hdr.frame_id);
+                self.last_seen_shard_idx = if hdr.is_parity() { 0 } else { hdr.shard_idx };
+            }
+        }
 
         let frame = &mut self.frames[pos];
         let rec_before = self.shards_recovered;
@@ -2022,8 +2101,15 @@ impl UdpVideoFecAssembler {
             }
             done.assemble_into(out_payload);
             done.recycle_into(&mut self.shard_pool);
+            if let Some(prev) = self.last_completed_id {
+                let step = done.frame_id.wrapping_sub(prev) as i32;
+                if step > 1 && step < 1000 {
+                    self.win_frame_gaps = self.win_frame_gaps.saturating_add((step - 1) as u32);
+                }
+            }
             self.last_completed_id = Some(done.frame_id);
             self.frames_completed += 1;
+            self.win_frames_completed = self.win_frames_completed.saturating_add(1);
             return Some(CompletedVideoFrame {
                 frame_id: done.frame_id,
                 cam_flags: vshard_flags_to_cam(done.flags),
@@ -2448,6 +2534,7 @@ mod tests {
             decode_queue_delay_us: 8_400,
             echo_ts_us: 99_123,
             seq: 42,
+            session_id: 7,
         };
         let dec = ReceiverFeedbackPacket::decode(&fb.encode()).unwrap();
         assert_eq!(dec, fb);
@@ -2461,7 +2548,17 @@ mod tests {
             ts_us: 55_667_788,
             payload_len: 1200,
         };
-        assert_eq!(NetBenchHeader::decode(&bh.encode()), Some(bh));
+        assert_eq!(NetBenchHeader::decode(&bh.encode()), None, "truncated BENCH_KIND_DATA must be rejected");
+        let mut full_bh = vec![0u8; NET_BENCH_HEADER_SIZE + 1200];
+        full_bh[..NET_BENCH_HEADER_SIZE].copy_from_slice(&bh.encode());
+        assert_eq!(NetBenchHeader::decode(&full_bh), Some(bh));
+        // Anti-spiral: congested Wi-Fi with moderate burst keeps k=8 instead of ramping FEC to k=4.
+        assert_eq!(adaptive_fec_k(true, 0.0, 2, true), 8);
+        assert_eq!(win_rt::classify_adapter_kind(6, "Realtek PCIe 2.5GbE"), win_rt::LinkKind::Ethernet);
+        assert_eq!(win_rt::classify_adapter_kind(71, "Intel(R) Wi-Fi 6 AX201"), win_rt::LinkKind::Wifi);
+        assert_eq!(win_rt::classify_adapter_kind(53, "WireGuard Tunnel"), win_rt::LinkKind::Vpn);
+        assert_eq!(win_rt::classify_adapter_kind(6, "Hyper-V Virtual Ethernet"), win_rt::LinkKind::Virtual);
+        assert_eq!(win_rt::classify_adapter_kind(24, "Software Loopback"), win_rt::LinkKind::Loopback);
 
         assert_eq!(adaptive_fec_k(true, 0.0, 0, false), 8);
         assert_eq!(adaptive_fec_k(true, 0.5, 1, false), 6);

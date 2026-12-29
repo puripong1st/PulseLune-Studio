@@ -1414,13 +1414,12 @@ impl HwH264Encoder {
             return Ok(false);
         }
         out_nal.clear();
-        if let Some((buf, kp)) = self.pending_out.pop_front() {
-            out_nal.extend_from_slice(&buf);
+        if let Some((mut buf, kp)) = self.pending_out.pop_front() {
+            std::mem::swap(out_nal, &mut buf);
             self.last_clean_point = kp;
             if self.nal_pool.len() < 8 {
-                let mut recycle = buf;
-                recycle.clear();
-                self.nal_pool.push(recycle);
+                buf.clear();
+                self.nal_pool.push(buf);
             }
             return Ok(true);
         }
@@ -1630,6 +1629,14 @@ impl HwH264Encoder {
                 if let Some(ref mft) = self.mft {
                     if let Ok(new_type) = mft.GetOutputAvailableType(0, 0) {
                         let _ = mft.SetOutputType(0, &new_type, 0);
+                        if let Ok(fsz) = new_type.GetUINT64(&MF_MT_FRAME_SIZE) {
+                            let nw = (fsz >> 32) as u32;
+                            let nh = (fsz & 0xFFFF_FFFF) as u32;
+                            if nw > 0 && nh > 0 {
+                                self.width = nw as usize;
+                                self.height = nh as usize;
+                            }
+                        }
                         if let Ok(info) = mft.GetOutputStreamInfo(0) {
                             self.out_provides_samples = (info.dwFlags & 0x100) != 0;
                             self.out_buf_size = info.cbSize.max(1024 * 1024);

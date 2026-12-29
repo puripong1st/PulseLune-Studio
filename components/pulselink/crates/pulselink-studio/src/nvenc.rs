@@ -297,7 +297,7 @@ pub struct NvencEncoder {
     d3d_context: ID3D11DeviceContext,
     gpu_conv: Option<GpuColorConverter>,
     registered: [Option<*mut c_void>; 8],
-    registered_size: (u32, u32),
+    pic_buf: Box<AlignedBuf<SZ_PIC>>,
     width: u32,
     height: u32,
     fps: u32,
@@ -322,6 +322,9 @@ impl NvencEncoder {
         unsafe {
             if !is_nvidia_device(device) {
                 return Err("not_nvidia".into());
+            }
+            if let Ok(mt) = device.cast::<windows::Win32::Graphics::Direct3D11::ID3D11Multithread>() {
+                let _ = mt.SetMultithreadProtected(true);
             }
             let module = LoadLibraryA(s!("nvEncodeAPI64.dll"))
                 .map_err(|e| format!("nvenc_load:0x{:08X}", e.code().0 as u32))?;
@@ -494,7 +497,7 @@ impl NvencEncoder {
             d3d_context: context.clone(),
             gpu_conv: None,
             registered: [None; 8],
-            registered_size: (0, 0),
+            pic_buf: Box::new(AlignedBuf::<SZ_PIC>::zeroed()),
             width: w,
             height: h,
             fps,
@@ -552,7 +555,6 @@ impl NvencEncoder {
                 }
             }
         }
-        self.registered_size = (0, 0);
     }
 
     pub fn encode_d3d11_texture(
@@ -580,7 +582,6 @@ impl NvencEncoder {
                 self.height,
                 self.fps,
             )?);
-            self.registered_size = (self.width, self.height);
         }
         let conv = self.gpu_conv.as_mut().unwrap();
         conv.set_source_rect(source_rect);
@@ -633,12 +634,14 @@ impl NvencEncoder {
             }
 
             let dur_100ns = 10_000_000u64 / (self.fps.max(1) as u64);
-            let mut pic = Box::new(AlignedBuf::<SZ_PIC>::zeroed());
+            let pic = &mut self.pic_buf;
+            pic.0.fill(0);
             pic.put_u32(PIC_VERSION, VER_PIC);
             pic.put_u32(PIC_WIDTH, self.width);
             pic.put_u32(PIC_HEIGHT, self.height);
             pic.put_u32(PIC_PITCH, 0);
-            let pic_flags = if self.force_idr || self.frame_idx == 0 {
+            let want_idr = self.force_idr || self.frame_idx == 0;
+            let pic_flags = if want_idr {
                 self.force_idr = false;
                 NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS
             } else {
@@ -656,6 +659,9 @@ impl NvencEncoder {
 
             let enc_st = encode_fn(self.encoder, pic.as_mut_ptr());
             if enc_st != NV_ENC_SUCCESS {
+                if want_idr {
+                    self.force_idr = true;
+                }
                 let _ = unmap_fn(self.encoder, mapped);
                 return Err(format!("nvenc_encode:{enc_st}"));
             }
@@ -665,6 +671,9 @@ impl NvencEncoder {
             lock.put_ptr(LOCK_OUTPUT_BS, self.bitstream);
             let lock_st = lock_fn(self.encoder, lock.as_mut_ptr());
             if lock_st != NV_ENC_SUCCESS {
+                if want_idr {
+                    self.force_idr = true;
+                }
                 let _ = unmap_fn(self.encoder, mapped);
                 return Err(format!("nvenc_lock:{lock_st}"));
             }

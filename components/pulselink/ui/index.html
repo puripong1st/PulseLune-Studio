@@ -107,7 +107,7 @@
     <div class="row"><input id="wizBridgePin" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="Bridge PIN 6 หลัก" style="max-width:140px"><button type="button" class="btn sm" id="wizBridgePairBtn">จับคู่ด้วย PIN</button><button type="button" class="btn sm" id="wizBridgeLocalBtn">เครื่องเดียวกัน</button></div>
    </details>
    <details><summary>ยังไม่มีปลั๊กอิน OBS หรือเชื่อมต่อไม่ได้?</summary>
-    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.1.5-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
+    <p class="hint">1) ติดตั้ง PulseLune-Studio-4.1.7-Setup.exe บนเครื่องสตรีม แล้วเปิด OBS Studio</p>
     <p class="hint" data-no-i18n>Ports: Gaming TCP 48380 / UDP 48303, 48309 · Streaming TCP 48286 / UDP 48300–48302, 48304, 48309 + obs64.exe UDP</p>
    </details>
   </div>
@@ -177,7 +177,7 @@
 <!-- MAIN CONSOLE SHELL -->
 <div class="app-shell">
  <aside class="rail">
-  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.1.5</small></div></div>
+  <div class="brand"><img class="brandmark" src="/icon.png" alt=""><div>PulseLune<small data-no-i18n>Studio v4.1.7</small></div></div>
   <nav class="rail-nav" aria-label="เมนูหลัก">
    <button type="button" data-page="overview" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>หน้าแรก</span></button>
    <button type="button" data-page="screen"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg><span>หน้าจอ</span></button>
@@ -187,7 +187,7 @@
   </nav>
   <div class="rail-foot">
    <button type="button" class="btn sm" id="reopenWizardRailBtn" style="width:100%">ตัวช่วยตั้งค่า</button>
-   <div class="rail-ver" id="railVer" data-no-i18n>v4.1.5</div>
+   <div class="rail-ver" id="railVer" data-no-i18n>v4.1.7</div>
   </div>
  </aside>
 
@@ -381,19 +381,23 @@
      <div class="row" style="gap:6px;flex-wrap:wrap">
       <button type="button" class="btn sm primary" id="netBenchBtn">ทดสอบเครือข่าย</button>
       <button type="button" class="btn sm" id="netAutoApplyBtn">เลือกค่าที่เหมาะสมอัตโนมัติ</button>
+      <button type="button" class="btn sm" id="netExportSenderBtn">ส่งออก Sender Logs</button>
+      <button type="button" class="btn sm" id="netExportAudioBtn">ส่งออก Audio Diagnostics</button>
       <button type="button" class="btn sm" id="netExportLogsBtn">ส่งออก Network Logs</button>
+      <button type="button" class="btn sm" id="netExportBundleBtn">ส่งออก Logs ทั้งหมด (.zip)</button>
      </div>
     </div>
     <p class="hint" id="netReasonText" style="margin-bottom:8px">แยกจากความเร็ว Internet Upload · ทดสอบ UDP ภายในบ้านเฉพาะเมื่อกดปุ่ม</p>
     <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin-bottom:10px">
-     <div class="stat-tile"><span>รองรับจริง</span><b id="netCapVal" data-no-i18n>— Mbps</b></div>
-     <div class="stat-tile"><span>กำลังใช้งาน</span><b id="netUsedVal" data-no-i18n>— Mbps</b></div>
-     <div class="stat-tile"><span>Bitrate ภาพ</span><b id="netVideoVal" data-no-i18n>— Mbps</b></div>
-     <div class="stat-tile"><span>FEC overhead</span><b id="netFecVal" data-no-i18n>—</b></div>
-     <div class="stat-tile"><span>Bandwidth ที่เหลือ</span><b id="netHeadroomVal" data-no-i18n>— Mbps</b></div>
-     <div class="stat-tile"><span>Packet loss</span><b id="netLossVal" data-no-i18n>—%</b></div>
-     <div class="stat-tile"><span>Ping / Jitter</span><b id="netRttJitVal" data-no-i18n>— ms</b></div>
-     <div class="stat-tile"><span>การเชื่อมต่อ</span><b id="netAdapterVal" data-no-i18n>—</b></div>
+     <div class="stat-tile"><span>รองรับจริง</span><b id="netCapVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>กำลังใช้งาน</span><b id="netUsedVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>Bitrate ภาพ</span><b id="netVideoVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>FEC overhead</span><b id="netFecVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>Bandwidth ที่เหลือ</span><b id="netHeadroomVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>Packet loss</span><b id="netLossVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>Ping / Jitter</span><b id="netRttJitVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>การเชื่อมต่อ</span><b id="netAdapterVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
+     <div class="stat-tile"><span>A/V Sync</span><b id="netAvSyncVal" data-no-i18n>ยังไม่มีข้อมูล</b></div>
     </div>
     <div style="position:relative;width:100%;height:96px;background:rgba(7,11,18,.55);border:1px solid rgba(148,163,184,.16);border-radius:10px;overflow:hidden">
      <canvas id="netChart60" width="760" height="96" style="width:100%;height:100%;display:block" aria-label="กราฟเครือข่ายย้อนหลัง 60 วินาที"></canvas>
@@ -599,7 +603,7 @@
   <section class="page" id="page-system" hidden>
    <div class="page-head">
     <div><h1>ตั้งค่า</h1><p>ระบบ เครือข่าย โปรไฟล์เกม และการอัปเดต</p></div>
-    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.1.5</span></div>
+    <div class="row"><input id="settingsSearch" placeholder="ค้นหาการตั้งค่า…" aria-label="ค้นหาการตั้งค่า…" style="width:220px"><span class="badge num" id="version" data-no-i18n>v4.1.7</span></div>
    </div>
    <div class="panel stack" data-setting-card="preset quick wifi lan eco ตั้งค่าด่วน">
     <div class="panel-head"><h2>ตั้งค่าด่วนในคลิกเดียว</h2><label class="switch"><input id="advancedMode" type="checkbox"><span>โหมดขั้นสูง</span></label></div>
@@ -1317,7 +1321,7 @@ function renderStatus(s){
   }
   loadedVersion=s.version;
  }
- $("version").textContent=$("railVer").textContent="v"+(s.version||"4.1.5");
+ $("version").textContent=$("railVer").textContent="v"+(s.version||"4.1.7");
  $("audioStream").querySelector("span").textContent=t(s.streaming?"หยุดส่งเสียง":"เริ่มส่งเสียง");
  $("audioStream").className=s.streaming?"btn lg danger":"btn lg live-btn";
  $("undoProfile").disabled=!s.can_undo;
@@ -2205,16 +2209,19 @@ async function refreshNetDash(){
    else if(st==="congested"){badge.className="badge warn";badge.textContent=t("เริ่มติดขัด")}
    else{badge.className="badge ok";badge.textContent=t("ดี")}
   }
+  const noData=t("ยังไม่มีข้อมูล");
   const cap=(m.measured_capacity_mbps>0)?m.measured_capacity_mbps:(lat?lat.capacity_mbps:(m.recommended?m.recommended.capacity_mbps:0));
-  $("netCapVal").textContent=cap?cap.toFixed(1)+" Mbps":"— Mbps";
-  $("netUsedVal").textContent=lat?lat.used_mbps.toFixed(1)+" Mbps":"0.0 Mbps";
-  $("netVideoVal").textContent=lat?((lat.video_kbps||0)/1000).toFixed(1)+" Mbps":"0.0 Mbps";
-  $("netFecVal").textContent=lat?`k=${lat.fec_k} (+${(lat.fec_overhead_pct||0).toFixed(0)}%)`:(m.recommended?`k=${m.recommended.fec_k}`:"—");
-  $("netHeadroomVal").textContent=lat?lat.headroom_mbps.toFixed(1)+" Mbps":(cap?cap.toFixed(1)+" Mbps":"— Mbps");
-  $("netLossVal").textContent=lat?(lat.loss_pct||0).toFixed(2)+"%":"0.00%";
-  $("netRttJitVal").textContent=lat?`${(lat.rtt_ms||0).toFixed(1)} / ${(lat.jitter_ms||0).toFixed(1)} ms`:"— ms";
-  const sig=ad.is_wifi?(ad.signal_pct?` ${ad.signal_pct}%`:""):"";
-  $("netAdapterVal").textContent=(ad.is_wifi?"Wi-Fi":"Ethernet")+(ad.link_speed_mbps?` ${ad.link_speed_mbps}M`:"")+sig;
+  $("netCapVal").textContent=cap?((b.reached_test_ceiling&&m.measured_capacity_mbps>0?t("อย่างน้อย ")+cap.toFixed(1)+" Mbps":cap.toFixed(1)+" Mbps")):noData;
+  $("netUsedVal").textContent=lat?lat.used_mbps.toFixed(1)+" Mbps":noData;
+  $("netVideoVal").textContent=lat?((lat.video_kbps||0)/1000).toFixed(1)+" Mbps":noData;
+  $("netFecVal").textContent=lat?`k=${lat.fec_k} (+${(lat.fec_overhead_pct||0).toFixed(0)}%)`:(m.recommended?`k=${m.recommended.fec_k}`:noData);
+  $("netHeadroomVal").textContent=lat?lat.headroom_mbps.toFixed(1)+" Mbps":(m.available_bw_mbps!=null?Number(m.available_bw_mbps).toFixed(1)+" Mbps":noData);
+  $("netLossVal").textContent=lat?(lat.loss_pct||0).toFixed(2)+"%":noData;
+  $("netRttJitVal").textContent=lat?`${(lat.rtt_ms||0).toFixed(1)} / ${(lat.jitter_ms||0).toFixed(1)} ms`:noData;
+  const sig=ad.is_wifi?(ad.signal_pct?` ${ad.signal_pct}%`:ad.location_services_denied?" (Location off)":""):"";
+  const kindLabel=ad.link_kind==="ethernet"?"Ethernet":ad.link_kind==="wifi"?"Wi-Fi":ad.link_kind==="vpn"?"VPN":ad.link_kind==="virtual"?"Virtual":(ad.is_wifi?"Wi-Fi":"Ethernet");
+  $("netAdapterVal").textContent=ad.name||ad.link_speed_mbps?kindLabel+(ad.link_speed_mbps?` ${ad.link_speed_mbps}M`:"")+sig:noData;
+  if($("netAvSyncVal"))$("netAvSyncVal").textContent=noData;
   const reasonMap={
    configured:"เครือข่ายปกติ · ใช้ค่าที่ตั้งไว้",
    adaptive_disabled:"ปิดโหมดปรับอัตโนมัติ · ใช้ค่าที่กรอกเอง",
@@ -2228,8 +2235,11 @@ async function refreshNetDash(){
   };
   const rtxt=lat?(reasonMap[lat.reason]||lat.reason):"แยกจากความเร็ว Internet Upload · ทดสอบ UDP ภายในบ้านเฉพาะเมื่อกดปุ่ม";
   $("netReasonText").textContent=t(rtxt)+(lat&&lat.pli_reason&&lat.pli_reason!=="none"?` · PLI: ${lat.pli_reason}`:"");
-  if(b.running)$("netBenchSummary").textContent=t("กำลังทดสอบ UDP ภายใน LAN…");
-  else if(b.completed)$("netBenchSummary").textContent=`LAN: ${b.sustainable_mbps} Mbps · Loss ${b.loss_pct}% · RTT ${b.rtt_avg_ms} ms · Jitter ${b.jitter_ms} ms`;
+  if(b.running)$("netBenchSummary").textContent=b.current_step_mbps?`กำลังทดสอบ ${b.current_step_mbps} Mbps (LAN)…`:t("กำลังทดสอบ UDP ภายใน LAN…");
+  else if(b.completed){
+   const capLbl=b.reached_test_ceiling?`อย่างน้อย ${b.sustainable_mbps} Mbps`:`${b.sustainable_mbps} Mbps`;
+   $("netBenchSummary").textContent=`LAN: ${capLbl} · Loss ${b.loss_pct}% · RTT ${b.rtt_avg_ms} ms (+${b.bufferbloat_ms||0} ms bloat) · Jitter ${b.jitter_ms} ms`;
+  }
   else if(b.cancelled)$("netBenchSummary").textContent=t("ยกเลิกการทดสอบแล้ว");
   else if(b.error)$("netBenchSummary").textContent=b.error;
   else $("netBenchSummary").textContent="";
@@ -2240,8 +2250,8 @@ if($("netBenchBtn"))$("netBenchBtn").onclick=()=>run(async()=>{
  if(netBenchRunning){await api("/api/net/bench/cancel",{method:"POST",body:"{}"});toast(t("ยกเลิกการทดสอบแล้ว"));refreshNetDash();return}
  const streaming=!!(state?.screen?.active);
  if(streaming&&!confirm(t("กำลังแชร์หน้าจออยู่ — การทดสอบความเร็ว UDP อาจทำให้ภาพกระตุกชั่วคราว ต้องการทดสอบต่อหรือไม่?")))return;
- await api("/api/net/bench/start",{method:"POST",body:JSON.stringify({duration_ms:3000,target_mbps:40,confirm_during_live:streaming})});
- toast(t("เริ่มทดสอบความเร็วภายใน LAN (3 วิ)…"));
+ await api("/api/net/bench/start",{method:"POST",body:JSON.stringify({adaptive:true,duration_ms:1200,target_mbps:200,confirm_during_live:streaming})});
+ toast(t("เริ่มทดสอบความเร็วแบบไล่ระดับ 10–200 Mbps (LAN)…"));
  refreshNetDash();
  const pollB=setInterval(async()=>{
   await refreshNetDash();
@@ -2255,6 +2265,23 @@ if($("netAutoApplyBtn"))$("netAutoApplyBtn").onclick=()=>run(async()=>{
  toast(`${t("ปรับค่าแนะนำแล้ว")}: ${rec.max_width===1920?"1080p":"720p"}${rec.fps} · ${(rec.bitrate_kbps/1000).toFixed(1)} Mbps`);
  refresh(true);
 },$("netAutoApplyBtn"));
+if($("netExportSenderBtn"))$("netExportSenderBtn").onclick=()=>run(async()=>{
+ const res=await fetch("/api/logs/sender",{cache:"no-store"});
+ if(res.status===204){toast(t("ยังไม่มี Sender Logs — ลองเริ่มแชร์จอก่อน"));return}
+ if(!res.ok)throw new Error("HTTP "+res.status);
+ const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");
+ a.href=url;a.download="PulseLune-Sender-"+new Date().toISOString().replace(/[:.]/g,"-")+".jsonl";
+ document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+ toast(t("ส่งออก Sender Logs แล้ว"));
+},$("netExportSenderBtn"));
+if($("netExportAudioBtn"))$("netExportAudioBtn").onclick=()=>run(async()=>{
+ const res=await fetch("/api/logs/audio",{cache:"no-store"});
+ if(!res.ok)throw new Error("HTTP "+res.status);
+ const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");
+ a.href=url;a.download="PulseLune-Audio-"+new Date().toISOString().replace(/[:.]/g,"-")+".jsonl";
+ document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+ toast(t("ส่งออก Audio Diagnostics แล้ว"));
+},$("netExportAudioBtn"));
 if($("netExportLogsBtn"))$("netExportLogsBtn").onclick=()=>run(async()=>{
  const res=await fetch("/api/logs/network",{cache:"no-store"});
  if(res.status===204){toast(t("ยังไม่มี Network Logs — ลองเริ่มแชร์จอหรือทดสอบเครือข่ายก่อน"));return}
@@ -2264,6 +2291,14 @@ if($("netExportLogsBtn"))$("netExportLogsBtn").onclick=()=>run(async()=>{
  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
  toast(t("ส่งออก Network Logs แล้ว"));
 },$("netExportLogsBtn"));
+if($("netExportBundleBtn"))$("netExportBundleBtn").onclick=()=>run(async()=>{
+ const res=await fetch("/api/logs/bundle",{cache:"no-store"});
+ if(!res.ok)throw new Error("HTTP "+res.status);
+ const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");
+ a.href=url;a.download="PulseLune-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".zip";
+ document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+ toast(t("ส่งออก Full Diagnostic Package (.zip) แล้ว"));
+},$("netExportBundleBtn"));
 
 refresh(true).then(refreshObsBridge);
 localMoonlightCheck();

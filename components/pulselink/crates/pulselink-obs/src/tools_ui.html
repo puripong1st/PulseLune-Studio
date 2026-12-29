@@ -365,6 +365,7 @@ pre{background:var(--recessed);border:1px solid var(--border);border-radius:var(
         <div class="row">
           <button type="button" class="btn sm" id="copyFwCmdBtn"><svg class="ico ico-sm"><use href="#i-copy"/></svg><span data-t="btn_copy_fw">คัดลอกคำสั่งเปิด Firewall (PowerShell)</span></button>
           <button type="button" class="btn sm" id="viewTimelineBtn" data-t="btn_timeline">ดู Event Timeline</button>
+          <button type="button" class="btn sm" id="exportObsLogsBtn">Export OBS Receiver Logs</button>
         </div>
       </div>
 
@@ -978,6 +979,15 @@ $("viewTimelineBtn").onclick = () => run(async () => {
   pre.textContent = r.json || "[]";
   showModal("Event Timeline", pre, [{ label: tr("copy"), cls: "primary", fn: () => navigator.clipboard.writeText(pre.textContent) }, { label: tr("close") }]);
 });
+if ($("exportObsLogsBtn")) $("exportObsLogsBtn").onclick = () => run(async () => {
+  const res = await fetch("/api/logs/export", { headers: { "X-PulseLune-Token": TOKEN }, cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const blob = await res.blob(), a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "PulseLune-OBS-Receiver.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}, lang === "th" ? "ส่งออก OBS Receiver Logs แล้ว" : "Exported OBS Receiver Logs");
 $("copyFwCmdBtn").onclick = async () => {
   const obsExe = (lastState?.obs_exe_path || "C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe").replace(/'/g, "''");
   const cmd = [

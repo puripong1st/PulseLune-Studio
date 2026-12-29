@@ -1078,11 +1078,11 @@ fn run_receiver_thread(source_ptr: ObsSourcePtr, shared: Arc<SourceShared>) {
                     }
                     // Closed-loop negative feedback: if audio_ts_ns > now_ns (sender faster -> buffer growing),
                     // virtual_fill MUST be > target_f so ASRC speeds up consumption (step > 1.0)!
-                    let ahead_frames = ((audio_ts_ns as i128 - now_ns as i128) as f64)
-                        / (last_frame_ns.max(1_000_000) as f64);
-                    let target_f = jitter.target_frames().max(1);
-                    let virtual_fill = ((target_f as f64) + ahead_frames).clamp(0.0, 20.0).round() as u32;
-                    let out_frames = asrc.process_i16(
+                    let ahead_frames = ((audio_ts_ns as i128 - now_ns as i128) as f32)
+                        / (last_frame_ns.max(1_000_000) as f32);
+                    let target_f = jitter.target_frames().max(1) as f32;
+                    let virtual_fill = (target_f + ahead_frames).clamp(0.0, 20.0);
+                    let out_frames = asrc.process_i16_f32(
                         fx_input,
                         channels,
                         virtual_fill,
@@ -3367,9 +3367,26 @@ pub fn apply_sync_offset_ms(target_id: Option<u64>, offset_ms: i64) -> usize {
 }
 
 type ObsFrontendCb = unsafe extern "C" fn(*mut c_void);
-type ObsFrontendAddToolsMenuItemFn = unsafe extern "C" fn(*const c_char, Option<ObsFrontendCb>, *mut c_void) -> *mut c_void;
+type ObsFrontendAddToolsMenuItemFn = unsafe extern "C" fn(*const c_char, Option<ObsFrontendCb>, *mut c_void);
+
+pub(crate) fn log_info(msg: &str) {
+    if let Some(api) = OBS_API.get() {
+        if let Ok(c) = CString::new(msg.replace('\0', " ")) {
+            unsafe { (api.blog)(LOG_INFO, b"[PulseLune] %s\0".as_ptr() as *const c_char, c.as_ptr()); }
+        }
+    }
+}
+
+pub(crate) fn log_warn(msg: &str) {
+    if let Some(api) = OBS_API.get() {
+        if let Ok(c) = CString::new(msg.replace('\0', " ")) {
+            unsafe { (api.blog)(LOG_WARNING, b"[PulseLune] %s\0".as_ptr() as *const c_char, c.as_ptr()); }
+        }
+    }
+}
 
 unsafe extern "C" fn tools_menu_clicked(_private_data: *mut c_void) {
+    log_info("Tools menu clicked: PulseLune Settings");
     tools_panel::open_panel();
 }
 
@@ -3705,7 +3722,10 @@ pub fn trigger_save_replay() -> Result<String, String> {
 
 unsafe fn register_tools_menu_item() -> bool {
     let hmod = GetModuleHandleA(b"obs-frontend-api.dll\0".as_ptr());
-    if hmod == 0 { return false; }
+    if hmod == 0 {
+        log_warn("obs-frontend-api.dll not loaded; Tools menu unavailable");
+        return false;
+    }
     let _ = OBS_FRONTEND_API.set(ObsFrontendApi {
         obs_frontend_get_current_scene: resolve_sym(hmod, b"obs_frontend_get_current_scene\0"),
         obs_frontend_set_current_scene: resolve_sym(hmod, b"obs_frontend_set_current_scene\0"),
@@ -3723,15 +3743,14 @@ unsafe fn register_tools_menu_item() -> bool {
     });
     if !control_bridge::start_bridge(Arc::new(RealObsBackend), pulselink_proto::DEFAULT_OBS_BRIDGE_PORT) {
         let err = control_bridge::last_bind_error();
-        let msg_c = std::ffi::CString::new(format!("[PulseLune] Control Bridge failed to start: {err}")).unwrap_or_default();
-        if let Some(api) = OBS_API.get() {
-            unsafe { (api.blog)(LOG_WARNING, b"%s\0".as_ptr() as *const c_char, msg_c.as_ptr()); }
-        }
+        log_warn(&format!("Control Bridge failed to start: {err}"));
     }
     let Some(add_item): Option<ObsFrontendAddToolsMenuItemFn> = resolve_sym(hmod, b"obs_frontend_add_tools_menu_item\0") else {
+        log_warn("obs_frontend_add_tools_menu_item symbol missing");
         return false;
     };
     add_item(b"PulseLune Settings\0".as_ptr() as *const c_char, Some(tools_menu_clicked), ptr::null_mut());
+    log_info("Registered Tools menu item: PulseLune Settings");
     true
 }
 

@@ -326,12 +326,20 @@ pub struct GpuCursorRenderer {
     uploaded_version: u64,
 }
 
+impl Drop for GpuCursorRenderer {
+    fn drop(&mut self) {}
+}
+
 impl GpuCursorRenderer {
     pub fn new(device: &ID3D11Device) -> Option<Self> {
         unsafe {
-            let hmod = LoadLibraryA(s!("d3dcompiler_47.dll")).ok()?;
-            let proc_addr = GetProcAddress(hmod, s!("D3DCompile"))?;
-            let compile: FnD3DCompile = std::mem::transmute(proc_addr);
+            // Cache d3dcompiler_47.dll proc address once to avoid leaking a module ref per renderer.
+            static D3DCOMPILE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+            let compile_addr = (*D3DCOMPILE.get_or_init(|| {
+                let hmod = LoadLibraryA(s!("d3dcompiler_47.dll")).ok()?;
+                GetProcAddress(hmod, s!("D3DCompile")).map(|f| f as usize)
+            }))?;
+            let compile: FnD3DCompile = std::mem::transmute(compile_addr);
             let vs_bc = compile_shader(compile, b"vs\0", b"vs_4_0\0")?;
             let ps_bc = compile_shader(compile, b"ps\0", b"ps_4_0\0")?;
 

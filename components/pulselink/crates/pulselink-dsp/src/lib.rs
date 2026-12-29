@@ -485,6 +485,14 @@ impl MicDspProcessor {
         }
     }
 
+    pub fn rnnoise_delay_samples(&self) -> usize {
+        self.rn_out.len()
+    }
+
+    pub fn rnnoise_delay_ms(&self) -> f32 {
+        (self.rn_out.len() as f32 * 1000.0) / (self.sr.max(1.0))
+    }
+
     fn sync_eq(&mut self, low: f32, mid: f32, high: f32) {
         let low = sanitize_clamp(low, -12.0, 12.0, 0.0);
         let mid = sanitize_clamp(mid, -12.0, 12.0, 0.0);
@@ -894,6 +902,18 @@ impl ClockDriftAsrc {
         target_frames: u32,
         out: &mut Vec<u8>,
     ) -> usize {
+        self.process_i16_f32(input, channels, buffered_frames as f32, target_frames as f32, out)
+    }
+
+    /// Smooth fractional-frame ASRC variant to avoid integer quantization jumps on Wi-Fi bursts.
+    pub fn process_i16_f32(
+        &mut self,
+        input: &[u8],
+        channels: u8,
+        buffered_frames: f32,
+        target_frames: f32,
+        out: &mut Vec<u8>,
+    ) -> usize {
         let ch = if channels == 1 { 1usize } else { 2usize };
         let bpf = ch * 2;
         let in_frames = input.len() / bpf;
@@ -903,14 +923,14 @@ impl ClockDriftAsrc {
         }
 
         // Smooth jitter fill error (positive = buffer growing / Gaming PC clock faster -> speed up consumption).
-        let raw_err = (buffered_frames as f64) - (target_frames as f64);
+        let raw_err = (buffered_frames - target_frames) as f64;
         self.err_smooth = self.err_smooth * 0.985 + raw_err * 0.015;
 
         // Deadband +/- 0.45 frame keeps matched clocks untouched at exact 1.000000x
-        // and gently relaxes residual integrator back to zero.
+        // and gently relaxes residual integrator back to zero without snapping phase.
         if self.err_smooth.abs() <= 0.45 {
             self.integrator *= 0.995;
-            if self.integrator.abs() < 1e-6 {
+            if self.integrator.abs() < 1e-6 && self.phase.abs() < 1e-6 {
                 self.integrator = 0.0;
                 self.ratio = 1.0;
                 self.phase = 0.0;
